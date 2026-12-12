@@ -26,7 +26,8 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 - **Root order:** Alphabetical is the target proposed by the report; verify its behavior against the installed image before claiming CLI parity. Only configured roots appear, except runtime roots explicitly allowed by the binding principles above.
 - **Branches:** Expand saved nodes and tag values in place on the Configuration page. Use the same path in breadcrumbs, object identity, and copied configuration paths.
 - **Desktop:** The collapsible navigation rail lists operational sections, not every saved branch or `show` noun. Commands remain searchable through the palette.
-- **Width:** The rail is as narrow as its widest label, `configuration`, allows. The gap between that word and the rail's right edge equals the gap between the rail's left edge and the icons (23.5 px), so the width follows the font instead of a fixed pixel value. Collapsed, the rail is 64 px wide and the icons keep their x position. Sub-lists wrap long labels instead of widening the rail.
+- **Width:** The rail is as narrow as its widest label, `configuration`, allows. The gap between that word and the rail's right edge equals the gap between the rail's left edge and the icons (12 px), so the width follows the font instead of a fixed pixel value. Collapsed, the rail is one 48 px icon column plus its 1 px border, and the icons keep their x position. Sub-lists wrap long labels instead of widening the rail.
+- **Icons:** VS Code activity-bar proportions: 24 px Carbon icons centred in 48 px square items, so the icon, its side gaps and the item run 1:2:1. The brand mark is centred over the icon column and the brand name starts where the labels start.
 - **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `log`, and `more`. More lists operational views, configuration, and dashboard tools. It links to a standalone view index when JavaScript is off.
 - **Settings:** The `settings` item is docked directly below `configuration` in the rail and listed in the mobile menu. Its **Tools** card links AI Diagnostics, which has no rail entry of its own. The rail keeps `settings` highlighted while AI Diagnostics is open.
 
@@ -96,23 +97,200 @@ Palette input stays in the browser. History retains only literal installed comma
 
 The lenses and tree are presentation concepts; they do not require new HTTP endpoints. Preserve existing route and query contracts until an implementation deliberately migrates them. A UI label such as `WAN` can map to the existing `/internet` route.
 
+### Existing Page Mappings
+
 | Navigation entry | Purpose and current page mapping |
 | --- | --- |
 | `overview` `/` | Verdict and cross-tree summaries, with full checks at [Health & Alerts](pages/14-health-alerts.md); [Overview](pages/01-overview.md) |
-| `wan` | Reachability, quality, usage, public address, lease/tunnel, and speed-test views; [Internet](pages/20-internet.md) currently uses `/internet` |
+| `wan` | Status, quality, usage, outages, public address, scheduled speed tests, and exposure checks; [WAN](pages/20-internet.md) currently uses `/internet` |
 | `hosts` | Device lookup and talkers; [Traffic & Clients](pages/04-traffic-clients.md) currently uses `/clients` |
 | `log` | Curated events, journal and audit views; [Logs & Events](pages/13-logs-events.md) currently uses `/logs` and `/events` |
-| `interfaces` | Interface state, counters, neighbors, ports, optics, and supported tunnel interfaces; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), and [VPN](pages/07-vpn.md) |
+| `interfaces` | Interface state, counters, neighbors, ports, optics, supported tunnel interfaces, and `map` for topology; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), [VPN](pages/07-vpn.md), and [Topology](pages/16-topology.md) |
 | `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
 | `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
-| `firewall`, `nat`, `nat64`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › acceleration`; [Firewall & NAT](pages/06-firewall-nat.md) |
+| `firewall`, `nat`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › acceleration`; [Firewall & NAT](pages/06-firewall-nat.md) |
 | `qos` | Configured shaping and queue views; [QoS](pages/09-qos.md) |
-| `system` | System identity and resources; separate `conntrack` and `nat` operational links are shown only when the connection-tracking source is available. `conntrack` lists flows and offload path; `nat` lists observed SNAT/DNAT translations from those same entries, not configured NAT rules. Supported acceleration/environment views remain capability-gated; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
+| `system` | System identity and resources; the preview's separate `conntrack` and `nat` operational links require the connection-tracking source. `conntrack` lists flows and offload path; `nat` lists observed SNAT/DNAT translations from those same entries, not configured NAT rules. The target catalogue places conntrack under `system` and NAT under its own root. Supported acceleration/environment views remain capability-gated; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
 | `high-availability`, `load-balancing`, `vrf`, `vpn`, `vpp`, and other roots | Appear only when configured or explicitly allowed as runtime roots and when a supported view has valid data; [Redundancy](pages/18-redundancy.md) maps to `high-availability` where available |
 | `configuration` | Expandable [saved configuration tree](pages/12-configuration.md), redacted set commands, diff, and commit history. |
 | `settings` | UI preferences and read-only integration status; [Settings](pages/17-settings.md), separate from the VyOS configuration tree |
 
-This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, while `Topology` and [AI Diagnostics](pages/19-ai-diagnostics.md) remain cross-cutting vyview views where their sources and route implementations permit; do not force them into a fabricated configuration subtree.
+This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, and `Topology` to `interfaces › map`. [AI Diagnostics](pages/19-ai-diagnostics.md) stays under `settings › Tools`. These are operational navigation paths, not fabricated configuration subtrees.
+
+### Target Navigation Catalogue
+
+This catalogue adopts the supplied hierarchy as **target scope**, not as an implementation inventory or a verified command reference for every VyOS release. The order is four lenses, an operational-root group, Configuration, then Settings. The activity rail's existing docking and responsive rules still apply. Paths below name navigation destinations; they do not introduce HTTP routes or rename saved configuration nodes.
+
+- **`◦` means vyview-derived or supplemental.** It marks history, aggregation, visualization, or a check without a direct CLI equivalent. A mark on a value applies to that value, not necessarily its whole page. It is not a delivery-status indicator.
+- **Commands are reference mappings only.** `<x>`, `<wan>`, `<n>`, `<m>`, `<hook>`, and `<chain>` are placeholders. Options name proposed subviews or filters, not executable command strings. Verify exact spelling, combinations, help, and output against the installed image before offering a CLI-equivalent copy control.
+- **Gate each destination independently.** Configuration/runtime eligibility, an implemented safe view, and valid backing sources are required. CLI-backed views also require installed command metadata; supplemental views need verified sources and derivations, not fabricated CLI leaves. Do not render the whole catalogue as empty pages. Saved roots without a matching operational view remain browsable in Configuration.
+- **Monitor mappings are not launch controls.** Log, bridge, NDP, and protocol monitors map to supported read-only event views. `monitor traceroute <x>` is only a CLI reference; the UI never starts it. Scheduled probes, speed tests, exposure scans, DNSSEC checks, and RBL lookups retain the opt-in, off-page-load contract in [Settings › Checks](pages/17-settings.md).
+- **Sensitive output stays redacted.** Configuration, PKI, SNMP, VPN, login, and audit views follow the [server-side redaction contract](../architecture/security-and-mcp.md#4-server-side-secret-redaction--privacy). A command mapping does not authorize publishing raw secrets or private keys.
+
+#### Cross-Tree Lenses
+
+| Navigation path | CLI reference | Options or supplemental evidence |
+| --- | --- | --- |
+| `overview` | `show version`, `show interfaces`, `show vrrp`, `show log` | Composite summary; expose each supported source separately |
+| `wan › status` | `show interfaces <wan>`, `show dhcp client leases`, `show interfaces pppoe <x>` | Per-uplink link, address, lease, and tunnel state |
+| `wan › quality` ◦ | `monitor traceroute <x>` | Gateway, ISP-hop, and anycast probe results; scheduled path evidence |
+| `wan › usage` ◦ | No single CLI equivalent | Per-uplink totals; plan % using configured QoS rate where valid |
+| `wan › outages` ◦ | No single CLI equivalent | Persisted probe transitions |
+| `wan › address` | `show dns dynamic status` | Public-IP history ◦ and CGNAT assessment ◦ |
+| `wan › speedtest` ◦ | No single CLI equivalent | Scheduled results, not an on-demand action |
+| `wan › exposure` ◦ | No single CLI equivalent | Scheduled scan diff and RBL results |
+| `hosts › all` | `show dhcp server leases`, `show dhcp server static-mappings`, `show ip neighbors`, `show ipv6 neighbors` | Merged device inventory |
+| `hosts › new` ◦ | No single CLI equivalent | First-seen MACs |
+| `hosts › talkers` ◦ | `show flow-accounting interface <x> top <n>` | Conntrack accounting and source-labelled aggregation |
+| `hosts › usage` ◦ | No single CLI equivalent | Per-host daily/monthly bytes |
+| `log › events` ◦ | No single CLI equivalent | Curated timeline |
+| `log › all` | `show log all`; tail: `monitor log` | Category chips discovered from installed `show log` metadata |
+| `log › firewall` | `show log firewall ipv4\|ipv6\|bridge <hook> <chain> rule <n>` | Family, hook, chain, and rule filters |
+| `log › network-event` | `show log network-event` | Network-event log |
+| `log › audit` | `show log audit`, `show log authorization` | Audit and authorization sources remain distinguishable |
+
+#### Operational Roots
+
+| Navigation path | CLI reference | Options or supplemental evidence |
+| --- | --- | --- |
+| `container` | `show container` | `json`; per-container `log <x>` belongs on the container page |
+| `container › images` | `show container image` | Image inventory |
+| `container › networks` | `show container network` | Network inventory |
+| `container › interfaces` | `show container interface` | Container interfaces |
+| `firewall › summary` | `show firewall summary` | Policy summary |
+| `firewall › statistics` | `show firewall statistics` | Rule and policy counters |
+| `firewall › ipv4` | `show firewall ipv4` | Family index |
+| `firewall › ipv4 › forward filter` | `show firewall ipv4 forward filter` | `detail`; `rule <n>` |
+| `firewall › ipv4 › input filter` | `show firewall ipv4 input filter` | Detail and rule drill-down where supported |
+| `firewall › ipv4 › output filter` | `show firewall ipv4 output filter` | Detail and rule drill-down where supported |
+| `firewall › ipv4 › prerouting raw` | `show firewall ipv4 prerouting raw` | Detail and rule drill-down where supported |
+| `firewall › ipv4 › named chains` | `show firewall ipv4 name <x>` | Named-chain drill-down |
+| `firewall › ipv6` | `show firewall ipv6` | Family index |
+| `firewall › ipv6 › forward filter` | `show firewall ipv6 forward filter` | `detail`; `rule <n>` |
+| `firewall › ipv6 › input filter` | `show firewall ipv6 input filter` | Detail and rule drill-down where supported |
+| `firewall › ipv6 › output filter` | `show firewall ipv6 output filter` | Detail and rule drill-down where supported |
+| `firewall › ipv6 › prerouting raw` | `show firewall ipv6 prerouting raw` | Detail and rule drill-down where supported |
+| `firewall › ipv6 › named chains` | `show firewall ipv6 name <x>` | Named-chain drill-down |
+| `firewall › bridge` | `show firewall bridge` | Family index |
+| `firewall › bridge › forward filter` | `show firewall bridge forward filter` | `detail`; `rule <n>` |
+| `firewall › bridge › input filter` | `show firewall bridge input filter` | Detail and rule drill-down where supported |
+| `firewall › bridge › output filter` | `show firewall bridge output filter` | Detail and rule drill-down where supported |
+| `firewall › bridge › prerouting raw` | `show firewall bridge prerouting raw` | Detail and rule drill-down where supported |
+| `firewall › bridge › named chains` | `show firewall bridge name <x>` | Named-chain drill-down |
+| `firewall › zone-policy` | `show firewall zone-policy` | Zone relationships |
+| `firewall › groups` | `show firewall group` | `detail` |
+| `firewall › flowtables` ◦ | No single CLI equivalent | nft flowtable counters |
+| `firewall › check` ◦ | No single CLI equivalent | Read-only security check |
+| `high-availability › vrrp` | `show vrrp`; `monitor log vrrp` | `detail`, `statistics`; state-event history |
+| `high-availability › virtual-server` | `show virtual-server` | Virtual-server state |
+| `high-availability › failover` ◦ | No single CLI equivalent | Hub for conntrack-sync, config-sync, WAN failover, and DHCP HA |
+| `interfaces › summary` | `show interfaces` | `summary`, `detail`, `counters`, `kernel` |
+| `interfaces › neighbors` | `show ip neighbors`, `show ipv6 neighbors`, `show arp`; `monitor ndp` | Neighbor state and supported events |
+| `interfaces › lldp` | `show lldp neighbors` | `detail` |
+| `interfaces › ports` ◦ | No single CLI equivalent | Front-panel strip from verified port identity |
+| `interfaces › map` ◦ | No single CLI equivalent | Topology |
+| `interfaces › bonding` | `show interfaces bonding` | `detail`, `lacp`, `slaves` |
+| `interfaces › bridge` | `show interfaces bridge`, `show bridge`; `monitor bridge` | `vlan`, `spanning-tree`, `vni`; bridge events |
+| `interfaces › ethernet` | `show interfaces ethernet <x>` | `brief`, `physical`, `offload`, `statistics`, `transceiver` |
+| `interfaces › openvpn` | `show interfaces openvpn` | `client`, `server`, `site-to-site`, `detail` |
+| `interfaces › pppoe` | `show interfaces pppoe <x>` | `detail`, `statistics`, `log` |
+| `interfaces › tunnel` | `show interfaces tunnel` | Also `vti`, `geneve`, `l2tpv3`, `vxlan`, with image-specific command mappings |
+| `interfaces › wireguard` | `show interfaces wireguard <x>` | `summary`, `peers`, `endpoints`, `allowed-ips` |
+| `interfaces › wireless` | `show interfaces wireless` | Wireless state |
+| `interfaces › wwan` | `show interfaces wwan` | `detail` |
+| `interfaces › other types` | Image-specific interface leaves | `dummy`, `loopback`, `macsec`, `pseudo-ethernet`, `virtual-ethernet`, `sstpc`, `input` |
+| `load-balancing › wan` | `show wan-load-balance` | `status`, `connection` |
+| `load-balancing › haproxy` | `show haproxy` | HAProxy state |
+| `nat › source` | `show nat source` | `rules`, `statistics`, `translations` |
+| `nat › destination` | `show nat destination` | `rules`, `statistics`, `translations` |
+| `nat › cgnat` | `show nat cgnat allocation` | Allocation state |
+| `nat66` | `show nat66 source`, `show nat66 destination` | `rules`, `statistics`, `translations` |
+| `netns` | `show netns` | Network namespaces |
+| `pki › certificates` | `show pki certificate <x>` | Expiry assessment ◦ |
+| `pki › ca` | `show pki ca <x>` | CA metadata |
+| `pki › crl` | `show pki crl <x>` | Revocation-list metadata |
+| `policy › route` | `show policy route <x>` | IPv4 policy routing |
+| `policy › route6` | `show policy route6 <x>` | IPv6 policy routing |
+| `policy › route-map` | `show route-map <x>` | Route maps |
+| `protocols › routes` | `show ip route`, `show ipv6 route` | `summary`, by protocol, `table`, `vrf`, `forward <x>` |
+| `protocols › nexthops` | `show ip nht`, `show ipv6 nht` | Nexthop tracking |
+| `protocols › babel` | `show babel` | `interface`, `neighbor`, `route` |
+| `protocols › bfd` | `show bfd` | `peers`, `static` |
+| `protocols › bgp` | `show bgp summary`, `show ip bgp ...`; `monitor protocol bgp` | Installed BGP subviews and protocol events |
+| `protocols › isis` | `show isis` | `summary`, `neighbor`, `interface`, `database`, `route`, `topology` |
+| `protocols › mpls` | `show mpls` | `ldp`, `pseudowire`, `table` |
+| `protocols › multicast` | `show ip multicast`, `show ip pim`, `show ip igmp`, `show ipv6 mld`, `show ipv6 pim` | Family-specific multicast views |
+| `protocols › nhrp` | `show ip nhrp` | `cache`, `nhs`, `shortcut` |
+| `protocols › openfabric` | `show openfabric` | OpenFabric state |
+| `protocols › ospf` | `show ip ospf`; `monitor protocol ospf` | `neighbor`, `interface`, `database`, `route` |
+| `protocols › ospfv3` | `show ipv6 ospfv3` | `neighbor`, `interface`, `database`, `route` |
+| `protocols › rip` | `show ip rip`, `show ipv6 ripng` | RIP and RIPng |
+| `protocols › rpki` | `show rpki` | `cache-connection`, `cache-server`, `prefix-table` |
+| `protocols › segment-routing` | `show segment-routing` | `srv6`, `traffic-engineering` |
+| `protocols › static` | `show ip route static`, `show protocols static arp` | Static routes and ARP |
+| `qos › shaper` | `show qos shaper` | `interface <x>`, `detail` |
+| `qos › cake` | `show qos cake interface <x>` | CAKE state |
+| `service › conntrack-sync` | `show conntrack-sync` | `status`, `statistics`, `cache` |
+| `service › console-server` | `show console-server` | `ports`, `user` |
+| `service › dhcp-server` | `show dhcp server` | `leases`, `static-mappings`, `statistics`, `vrf <x>` |
+| `service › dhcpv6-server` | `show dhcpv6 server` | `leases`, `static-mappings`, `statistics` |
+| `service › dns › forwarding` | `show dns forwarding statistics` | Latency ◦ and DNSSEC ◦ |
+| `service › dns › dynamic` | `show dns dynamic status` | Dynamic DNS state |
+| `service › ipoe-server` | `show ipoe-server` | `sessions`, `statistics` |
+| `service › monitoring` | `show monitoring frr` | FRR monitoring |
+| `service › ntp` | `show ntp` | `activity`, `sources`, `system` |
+| `service › pppoe-server` | `show pppoe-server` | `interfaces`, `sessions`, `statistics` |
+| `service › snmp` | `show snmp` | `community`, `mib`, `v3`; redact credentials |
+| `service › ssh` | `show ssh` | `dynamic-protection`, `fingerprints` |
+| `service › webproxy` | `show webproxy` | `blacklist`, `log`, `update-log` |
+| `system › version` | `show version`, `show host`, `show date`, `show system uptime` | Version: `all`, `kernel`, `frr` |
+| `system › cpu` | `show system cpu`, `show hardware cpu` | CPU state and inventory |
+| `system › memory` | `show system memory`, `show hardware memory` | Memory state and inventory |
+| `system › storage` | `show system storage`, `show disk <x>`, `show raid <x>`, `show hardware storage` | Storage state and inventory |
+| `system › environment` | `show environment sensors` | Valid sensor readings only |
+| `system › hardware` | `show hardware` | `dmi`, `pci`, `usb` |
+| `system › processes` | `show system processes` | Process state |
+| `system › connections` | `show system connections` | System socket connections, distinct from conntrack |
+| `system › routing-daemons` | `show system routing-daemons` | Routing-daemon state |
+| `system › kernel` | `show system kernel-messages`, `show kernel modules`, `show system kdump` | Kernel logs, modules, and dump status |
+| `system › conntrack` | `show conntrack` | `table ipv4`, `table ipv6`, `statistics` |
+| `system › flow-accounting` | `show flow-accounting interface <x>` | `host`, `port`, `top` |
+| `system › sflow` | `show sflow` | sFlow state |
+| `system › acceleration` | `show system acceleration qat` | `status`, `interrupts`; ASK2 ◦ where a verified source exists |
+| `system › image` | `show system image` | `details`; inspection only |
+| `system › updates` | `show system updates` | Update status only; no update action |
+| `system › login` | `show system login users`, `show login`, `show users` | Login and session views |
+| `system › secure-boot` | `show secure-boot` | `detail`, `keys`; public metadata only |
+| `system › license` | `show license`, `show system activation` | License and activation status only |
+| `vpn › ipsec` | `show vpn ipsec` | `sa`, `connections`, `state`, `policy`, `status`, `remote-access` |
+| `vpn › ike` | `show vpn ike` | `sa`, `status` |
+| `vpn › openconnect` | `show openconnect-server sessions` | OpenConnect sessions |
+| `vpn › l2tp` | `show l2tp-server` | `sessions`, `statistics` |
+| `vpn › pptp` | `show pptp-server` | `sessions`, `statistics` |
+| `vpn › sstp` | `show sstp-server` | `sessions`, `statistics` |
+| `vpp` | `show vpp`, `show interfaces vpp` | `acl`, `ipfix`, `nat`, `runtime`, `sflow` |
+| `vrf` | `show vrf` | `vni` |
+
+#### Configuration and Settings
+
+| Navigation path | CLI reference | Options or supplemental evidence |
+| --- | --- | --- |
+| `configuration › tree` | `show configuration` | `all` includes defaults only when a verified source supplies them |
+| `configuration › commands` | `show configuration commands` | Redacted command representation |
+| `configuration › json` | `show configuration json pretty` | Native JSON only when available; label any other representation |
+| `configuration › history` | `show system commit` | `diff <n>`; `file <n> compare <m>` |
+| `configuration › saved vs running` ◦ | No single CLI equivalent | `/config/config.boot` against a verified running snapshot |
+| `configuration › secondary sync` | `show configuration secondary sync` | Config-sync peer state |
+| `settings` ◦ | No direct CLI equivalent | Read-only `service dashboard` overrides where supported; browser-local UI preferences |
+
+#### Interpretation and Validation Boundaries
+
+- **QoS and plan %.** QoS may provide a configured per-uplink rate, not an ISP billing allowance or proof of purchased speed. Label that denominator and direction; use `100 × measured rate / configured rate` only for a valid positive rate. Byte totals and billing quotas are separate quantities; do not derive a quota from shaping configuration.
+- **Log categories.** The supplied inventory's `45 show log categories` is an unverified count, not a fixed chip count. Discover categories and family/hook/chain/rule combinations on each supported image.
+- **Firewall families.** The repeated five-screen family layout is requested scope, not evidence that every family supports every hook. In particular, verify bridge and raw-chain mappings independently; do not synthesize a leaf just because IPv4 has one.
+- **Accounting.** Host totals, talkers, and WAN totals identify their measurement source, interval, resets, and offload coverage. First-seen MACs mean first observed by vyview, not necessarily new devices. Follow the [two-plane accounting contract](../architecture/system-architecture.md#2-two-plane-hardware-offload-model).
+- **Configuration provenance.** `tree`, `commands`, and `json` label saved versus running data. The current saved snapshot and path-to-values JSON map are not native running configuration or a saved/running comparison. Native JSON, defaults, and semantic diffs need verified sources; a timestamp/hash heuristic must not be presented as a configuration diff. See [Configuration](pages/12-configuration.md).
+- **Shared evidence, separate destinations.** The failover hub links service/config-sync/WAN/DHCP evidence; WAN address can reuse dynamic-DNS evidence; host talkers can reuse flow-accounting evidence. These links do not create duplicate collectors or new configuration nodes. `service dashboard` remains image-dependent and read-only here, not a newly invented settings schema.
 
 ### Route and State Contract
 
@@ -133,6 +311,6 @@ The product's optional MCP write model remains separate and not implemented in t
 
 ## 5. Evidence and Migration Status
 
-The current target follows the proposal summarized in [VyOS-Native IA Research](../reviews/vyos-native-ia-research.md). Its sample references to rolling op-mode definitions are useful evidence, not a substitute for fixtures from each supported image. Before release, test the installed definition loader, configured-root ordering, tab support, CLI columns, and status codes on representative 1.5 LTS and rolling images.
+The [target navigation catalogue](#target-navigation-catalogue) specifies the supplied hierarchy. [VyOS-Native IA Research](../reviews/vyos-native-ia-research.md) supports its overall direction, but its sample references to rolling op-mode definitions do not validate every catalogue command or replace fixtures from each supported image. Before release, test the installed definition loader, configured-root ordering, tab support, CLI columns, and status codes on representative 1.5 LTS and rolling images. Adding an entry to this specification does not implement its navigation, collector, storage, or route.
 
 `/tree?node=…` lists operational evidence; `/config?node=…` inspects the redacted **saved** configuration at a branch. Both are ordinary destinations in the same read-only UI. Missing CLI definitions, a missing saved configuration, or an unavailable collector do not justify substituting fixture data. The earlier [Operate IA Research](../reviews/operate-ia-research.md) still informs the questions the lenses answer.

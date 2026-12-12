@@ -114,7 +114,7 @@ vyview embeds **IBM Plex Sans** (1.3.6) and **IBM Plex Mono** (2.5.0) locally as
 **IBM Carbon SVGs** from the pinned `@carbon/icons` package are the source of record for navigation, status, controls, and interface types. [`scripts/build-icons.js`](../../scripts/build-icons.js) maps upstream drawings to stable semantic `icon-*` IDs and generates the single embedded [`icons.html`](../../internal/demo/templates/icons.html) sprite. Run `npm run build:icons` or `make icons`.
 
 - Ship only used drawings and the upstream Apache 2.0 license. Public and private builds use the same sprite; no Pro build tag, token, hosted kit, runtime icon JavaScript, or icon webfont is needed.
-- Preserve upstream paths and viewBoxes. The selected upstream assets use a 32-unit viewBox; render at appropriate optical sizes, including 20 px navigation/status icons, without nonuniform scaling.
+- Preserve upstream paths and viewBoxes. The selected upstream assets use a 32-unit viewBox; render at Carbon's optical sizes without nonuniform scaling: 24 px in the navigation rail, 20 px for status icons and utility controls.
 - Use `currentColor`. Decorative SVGs use `aria-hidden="true"`; icon-only controls require accessible names. Healthy, warning, critical, informational and unknown states have distinct symbols plus text, not color-only dots.
 - Use `npm ci --ignore-scripts` for dependency installation; the icon subsetter needs no dependency lifecycle scripts or build telemetry.
 

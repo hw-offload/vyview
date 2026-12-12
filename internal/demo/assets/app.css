@@ -207,19 +207,24 @@ summary:focus-visible {
 }
 
 .app {
+  /* VS Code activity-bar proportions: 24 px icons centred in 48 px square items.
+     The widest label ends --rail-gap from the right edge, as the icons sit from the left. */
+  --rail-icon: 24px;
+  --rail-gap: 12px;
+  --rail-slot: calc(var(--rail-icon) + 2 * var(--rail-gap));
+  --rail-indicator: 3px;
+  --rail-mark: 32px;
   min-height: 100vh;
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
 }
 
 html[data-rail="collapsed"] .app {
-  grid-template-columns: 64px minmax(0, 1fr);
+  /* One icon column plus the rail's 1 px right border. */
+  grid-template-columns: calc(var(--rail-slot) + 1px) minmax(0, 1fr);
 }
 
 .rail {
-  /* The icons sit this far from the rail's left edge, and the widest label ends the same distance from its right edge. */
-  --rail-gap: 23.5px;
-  --rail-slot: calc(20px + 2 * (var(--rail-gap) - 3px));
   position: sticky;
   top: 0;
   height: 100dvh;
@@ -242,12 +247,14 @@ html[data-rail="collapsed"] .app {
 }
 
 .brand {
+  /* Centres the mark over the icon column and starts the name where the labels start. */
+  --brand-inset: calc((var(--rail-slot) - var(--rail-mark)) / 2);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--brand-inset);
   min-height: 60px;
   text-decoration: none;
-  padding: 8px 12px 8px 16px;
+  padding: 8px 4px 8px var(--brand-inset);
   font-size: 16px;
   min-width: 0;
   flex: 1;
@@ -269,8 +276,8 @@ html[data-rail="collapsed"] .app {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: var(--rail-mark);
+  height: var(--rail-mark);
   flex-shrink: 0;
   color: var(--accent);
   background: var(--surface-2);
@@ -285,7 +292,7 @@ html[data-rail="collapsed"] .app {
 .rail-toggle {
   display: grid;
   place-items: center;
-  width: 44px;
+  width: 32px;
   flex-shrink: 0;
   border: 0;
   border-left: 1px solid var(--border);
@@ -326,25 +333,27 @@ html[data-rail="collapsed"] .app {
 .rail nav a {
   display: flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--rail-slot);
   padding: 0 var(--rail-gap) 0 0;
   text-decoration: none;
-  border-left: 3px solid transparent;
+  border-left: var(--rail-indicator) solid transparent;
   color: var(--muted);
   white-space: nowrap;
 }
 
+/* The square slot overlaps the active-indicator border so the icon is centred in the full column. */
 .nav-icon-slot {
   width: var(--rail-slot);
-  height: 44px;
+  height: var(--rail-slot);
+  margin-left: calc(-1 * var(--rail-indicator));
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
 .nav-icon {
-  width: 20px;
-  height: 20px;
+  width: var(--rail-icon);
+  height: var(--rail-icon);
   display: block;
 }
 
@@ -361,7 +370,7 @@ html[data-rail="collapsed"] .app {
 
 .rail nav .nav-active {
   background: var(--accent-soft);
-  border-left: 3px solid var(--accent);
+  border-left: var(--rail-indicator) solid var(--accent);
   color: var(--text);
   font-weight: 600;
 }
@@ -387,7 +396,7 @@ html[data-rail="collapsed"] .app {
 .rail nav .nav-sub a {
   min-height: 34px;
   padding-block: 6px;
-  padding-left: var(--rail-slot);
+  padding-left: calc(var(--rail-slot) - var(--rail-indicator));
   white-space: normal;
 }
 

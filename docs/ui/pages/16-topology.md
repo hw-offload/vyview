@@ -1,6 +1,6 @@
 # Topology
 
-> **Primary Question:** *"How are WAN, VPNs, VLANs, switches, APs, firewall zones, and client segments physically and logically connected?"* · **Route:** `/topology`
+> **Primary Question:** *"How are WAN, VPNs, VLANs, switches, APs, firewall zones, and client segments physically and logically connected?"* · **Target navigation:** `interfaces › map` ◦ · **Route:** `/topology`
 
 ---
 

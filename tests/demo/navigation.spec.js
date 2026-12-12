@@ -159,11 +159,19 @@ const railGeometry = async page => {
     }
     const links = [...rail.querySelectorAll('nav a')].filter(link => !link.closest('.nav-sub'))
     const labelOf = link => link.querySelector('.nav-label')
+    const icon = links[0].querySelector('.nav-icon').getBoundingClientRect()
+    const mark = rail.querySelector('.brand-mark').getBoundingClientRect()
+    const brandText = rail.querySelector('.brand-text')
     return {
       width: rect.width, bottom: rect.bottom, inner,
       header: rail.querySelector('.rail-header').getBoundingClientRect().height,
       byLabel: Object.fromEntries(links.map(link => [labelOf(link).textContent, link.getBoundingClientRect()])),
-      iconGap: links[0].querySelector('.nav-icon').getBoundingClientRect().left - rect.left,
+      icon: { width: icon.width, height: icon.height, center: icon.left + icon.width / 2 - rect.left, rightGap: inner - icon.right },
+      markCenter: mark.left + mark.width / 2 - rect.left,
+      labelLeft: labelOf(links[0]).getBoundingClientRect().left - rect.left,
+      brandTextLeft: brandText.getBoundingClientRect().left - rect.left,
+      brandTextClipped: brandText.scrollWidth > brandText.clientWidth,
+      iconGap: icon.left - rect.left,
       wordGap: inner - Math.max(...links.map(link => textRight(labelOf(link)))),
       iconLefts: links.map(link => link.querySelector('.nav-icon').getBoundingClientRect().left),
       overflowX: rail.scrollWidth - rail.clientWidth,
@@ -184,8 +192,26 @@ test('rail docks Configuration above Settings in the bottom corner like an activ
   }
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
   const collapsed = await railGeometry(page)
-  expect(collapsed.width).toBe(64)
+  expect(collapsed.width).toBe(49)
   expect(Math.abs(collapsed.byLabel.settings.bottom - collapsed.bottom)).toBeLessThanOrEqual(1)
+})
+
+test('rail icons keep VS Code activity-bar proportions: 24 px icons centred in 48 px items', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/')
+  const at = await railGeometry(page)
+  expect(at.icon).toMatchObject({ width: 24, height: 24 })
+  for (const [label, row] of Object.entries(at.byLabel)) expect(row.height, label).toBe(48)
+  expect(at.iconGap).toBe(12)
+  expect(at.labelLeft).toBe(48)
+  expect(at.markCenter).toBe(at.icon.center)
+  expect(at.brandTextLeft).toBe(at.labelLeft)
+  expect(at.brandTextClipped).toBe(false)
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click()
+  const collapsed = await railGeometry(page)
+  expect(collapsed.inner).toBe(48)
+  expect(collapsed.icon.rightGap).toBe(collapsed.iconGap)
+  expect(collapsed.markCenter).toBe(collapsed.icon.center)
 })
 
 test('rail is as narrow as its widest word allows, with equal gaps beside icon and word', async ({ page }) => {
