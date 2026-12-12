@@ -35,6 +35,7 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 | Document | Scope |
 | --- | --- |
 | [Installation Guide](install.md) | Prerequisites, quick install, `scripts/install.sh` options, router changes (units, Nginx, boot hook, `vyview.ring`), sign-in, verification, upgrade, uninstall, local builds, troubleshooting, and optional hourly bandwidth tests. |
+| [Release Notes](releases/) | Notes for each release, published by the release workflow from `releases/<tag>.md` together with checksums and verification steps; see [Deployment & Packaging §5](architecture/deployment-and-packaging.md#5-build-release--upgrade-hygiene). |
 
 ### Architecture & Engineering Specs (`docs/architecture/`)
 

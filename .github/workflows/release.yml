@@ -1,0 +1,207 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag on main to release, for example v0.1.6
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Verify and build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not vMAJOR.MINOR.PATCH[-PRERELEASE]."; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::$TAG does not point at a commit on main."; exit 1; }
+
+      - name: Read the toolchain pinned in mise.toml
+        id: tools
+        run: |
+          go=$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)
+          node=$(sed -n 's/^node = "\(.*\)"$/\1/p' mise.toml)
+          [[ -n "$go" && -n "$node" ]] || { echo "::error::mise.toml must pin go and node."; exit 1; }
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.tools.outputs.go }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          cache: npm
+
+      - name: Install tooling
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Generated assets match the tag
+        run: |
+          make css
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git status --short
+            echo "::error::Generated assets differ from the tag. Run make css and commit the result."
+            exit 1
+          fi
+
+      - name: Go checks
+        run: |
+          go vet ./...
+          go test ./...
+          go tool govulncheck ./...
+
+      - name: Browser tests
+        run: npm run test:browser
+
+      # -buildvcs=false keeps the digest equal to a build of the same tree
+      # exported without .git, so releases can be compared with deployments.
+      - name: Build release binaries
+        run: |
+          rm -rf dist
+          GOFLAGS=-buildvcs=false make -o css release-binaries
+          make sbom
+          cp LICENSE NOTICE dist/
+          (cd dist && sha256sum LICENSE NOTICE go-sbom.json npm-sbom.json >> SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/vyview-linux-*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    name: Run ${{ matrix.arch }} binary
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, machine: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, machine: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+
+      - name: Serve the fixture demo and fetch a page and an asset
+        working-directory: dist
+        env:
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          sha256sum -c SHA256SUMS
+          [[ "$(uname -m)" == "$MACHINE" ]]
+          file "vyview-linux-$ARCH" | grep -q 'statically linked'
+          chmod +x "vyview-linux-$ARCH"
+          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 & pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 1; done
+          curl -fsS -o /dev/null -w "page %{http_code}\n" http://127.0.0.1:18080/
+          curl -fsS -o /dev/null -w "asset %{http_code}\n" http://127.0.0.1:18080/assets/app.css
+
+  publish:
+    name: Publish release
+    needs: [build, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+
+      - name: Write release notes
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Delete it or release a new tag."
+            exit 1
+          fi
+          notes="docs/releases/$TAG.md"
+          title="vyview $TAG"
+          if [[ -f "$notes" ]]; then
+            first=$(head -n 1 "$notes")
+            if [[ "$first" == "# "* ]]; then
+              title=${first#\# }
+              tail -n +2 "$notes" | sed '/./,$!d' > body.md
+            else
+              cp "$notes" body.md
+            fi
+          else
+            echo "::warning::$notes not found; using generated notes."
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body > body.md
+          fi
+          go_version=$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)
+          {
+            echo
+            echo "---"
+            echo
+            echo "## Verify this release"
+            echo "The binaries were built and attested by the [release workflow]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) from tag \`$TAG\`."
+            echo '```sh'
+            echo 'sha256sum -c --ignore-missing SHA256SUMS'
+            echo "gh attestation verify vyview-linux-arm64 --repo $GH_REPO   # or vyview-linux-amd64"
+            echo '```'
+            echo
+            echo "## Checksums (SHA-256)"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo "Static, stripped (\`-trimpath -s -w\`) and reproducible with Go $go_version from tag \`$TAG\`: \`GOFLAGS=-buildvcs=false make -o css release-binaries\`."
+          } >> body.md
+          echo "TITLE=$title" >> "$GITHUB_ENV"
+
+      - name: Create the release
+        run: |
+          flags=(--verify-tag --title "$TITLE" --notes-file body.md)
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
+          gh release create "$TAG" dist/* "${flags[@]}"
+
+      - name: Download and check the published assets
+        run: |
+          mkdir published
+          gh release download "$TAG" --dir published
+          (cd published && sha256sum -c SHA256SUMS)
+          gh release view "$TAG" --json url,isDraft,isPrerelease --jq '"\(.url) draft=\(.isDraft) prerelease=\(.isPrerelease)"'
