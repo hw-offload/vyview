@@ -39,6 +39,15 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			}
 			series["vitals"] = demoSpeedtestSeries()
 			page.Series = series
+		} else if path == ContainersPath {
+			snap := fixtureContainers(scenario)
+			if scenario == "unavailable" {
+				snap = nil
+			}
+			page, _ = ContainersPage(snap, fixtureTree, fixtureNow)
+			if snap == nil {
+				page.Source = "vyview-probe · Podman not answering"
+			}
 		} else {
 			page = pages[path]
 		}
@@ -59,6 +68,10 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.PhysicalPorts = nil
 		page.InterfaceDetail = nil
 		page.Series = nil
+		page.ContainerMap = nil
+		if path == ContainersPath {
+			page.Summaries = nil
+		}
 	}
 	if scenario == "normal" && path == "/health" {
 		page.Sections[0].Records = nil

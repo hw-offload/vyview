@@ -20,6 +20,7 @@ const manifest = {
   'icon-qos': 'settings--adjust',
   'icon-topology': 'network--enterprise',
   'icon-services': 'bare-metal-server',
+  'icon-container': 'container-services',
   'icon-acceleration': 'chip',
   'icon-configuration': 'compare',
   'icon-logs': 'list',

@@ -11,7 +11,59 @@ import (
 )
 
 // Keep the fixture independent of the workstation's configuration and CLI.
-var fixtureTree = vyosconfig.Parse(`interfaces {
+var fixtureTree = vyosconfig.Parse(`container {
+ name adguard {
+  image docker.io/adguard/adguardhome:v0.107.55
+  network services {
+   address 172.16.10.2
+  }
+  port dns {
+   destination 53
+   protocol udp
+   source 53
+  }
+ }
+ name homeassistant {
+  image ghcr.io/home-assistant/home-assistant:2026.1
+  network iot {
+   address 192.168.50.20
+  }
+ }
+ name node-exporter {
+  allow-host-networks
+  image quay.io/prometheus/node-exporter:v1.9.1
+ }
+ name speedtest {
+  image docker.io/openspeedtest/latest:2.0
+  network services {
+   address 172.16.10.4
+  }
+ }
+ name unifi {
+  image docker.io/jacobalberty/unifi:v9.0
+  network services {
+   address 172.16.10.3
+  }
+  port https {
+   destination 8443
+   protocol tcp
+   source 8443
+  }
+ }
+ network iot {
+  prefix 192.168.50.0/24
+  type {
+   macvlan {
+    mode bridge
+    parent eth3
+   }
+  }
+ }
+ network services {
+  prefix 172.16.10.0/24
+ }
+}
+interfaces {
  ethernet eth0 {
   address 203.0.113.42/24
  }
@@ -63,6 +115,7 @@ var rootPages = map[string][]string{
 	"interfaces": {"/interfaces", "/vpn/wireguard", "/topology"},
 	"system":     {"/system", "/conntrack", "/nat", "/dataplane"},
 	"firewall":   {"/firewall"}, "protocols": {"/routing"}, "service": {"/services"}, "qos": {"/qos"},
+	"container": {ContainersPath},
 }
 
 func configFor(meta ShellMeta, scenario string) *vyosconfig.Node {

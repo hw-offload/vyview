@@ -15,6 +15,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/clients"
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/containers"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/logs"
@@ -68,6 +69,9 @@ type Provider struct {
 	wgCache          probe.WGSnapshot
 	wgCachedAt       time.Time
 	hasWGCache       bool
+	podCache         containers.Snapshot
+	podCachedAt      time.Time
+	hasPodCache      bool
 	dpCache          probe.DataplaneSnapshot
 	dpCachedAt       time.Time
 	hasDPCache       bool
@@ -196,6 +200,12 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	if cfg, ok := p.loadConfigCached(); ok {
 		config = cfg.Root
 	}
+	pod, podman := p.loadContainersCached(ctx)
+	var podSnap *containers.Snapshot
+	if podman {
+		podSnap = &pod
+	}
+	hidden[demo.ContainersPath] = !demo.HasContainers(podSnap, config)
 	ifaces := make(map[string]bool, len(snap.Interfaces.Interfaces))
 	for _, iface := range snap.Interfaces.Interfaces {
 		if !iface.KernelInternal {
@@ -209,6 +219,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
 			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
 			"system":     hasSnap || !hidden["/dataplane"] || conntrack,
+			"container":  podman && len(pod.Containers) > 0,
 		},
 		Live:        true,
 		Hostname:    host,
@@ -667,6 +678,8 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.topologyPage(ctx, snap, hasSnap), nil
 	case path == "/services":
 		return p.servicesPage(ctx, snap, hasSnap), nil
+	case path == demo.ContainersPath:
+		return p.containersPage(ctx)
 	case path == "/firewall":
 		return p.firewallPage(ctx), nil
 	case path == "/conntrack":
@@ -2343,9 +2356,11 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	}
 
 	// Tab 3: Podman containers.
-	var fetchContainers services.ContainerFetcher
-	if p.Probe != nil {
-		fetchContainers = p.Probe.Containers
+	fetchContainers := func(ctx context.Context) (containers.Snapshot, error) {
+		if snap, ok := p.loadContainersCached(ctx); ok {
+			return snap, nil
+		}
+		return containers.Snapshot{}, containers.ErrUnavailable
 	}
 	conts := services.CollectContainers(ctx, fetchContainers, cfgRoot)
 	for i, ct := range conts {
@@ -2363,7 +2378,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 			Name:    ct.Name,
 			Status:  st,
 			Detail:  fmt.Sprintf("Container %s (%s): %s via %s.", ct.Name, ct.Image, ct.Status, ct.Source),
-			Related: "/system",
+			Related: demo.ContainersPath,
 			Values:  []string{ct.Image, ct.Status, ct.Network, ct.Source},
 		})
 	}
@@ -2490,6 +2505,48 @@ func (p *Provider) loadQdiscsCached(ctx context.Context) ([]probe.Qdisc, bool) {
 	p.hasQdiscCache = true
 	p.cacheMu.Unlock()
 	return s, true
+}
+
+// loadContainersCached reads the probe's Podman snapshot at most every 10 s.
+func (p *Provider) loadContainersCached(ctx context.Context) (containers.Snapshot, bool) {
+	if p.Probe == nil {
+		return containers.Snapshot{}, false
+	}
+	p.cacheMu.Lock()
+	if p.hasPodCache && time.Since(p.podCachedAt) < 10*time.Second {
+		s := p.podCache
+		p.cacheMu.Unlock()
+		return s, true
+	}
+	p.cacheMu.Unlock()
+	s, err := p.Probe.Containers(ctx)
+	if err != nil {
+		return containers.Snapshot{}, false
+	}
+	p.cacheMu.Lock()
+	p.podCache = s
+	p.podCachedAt = time.Now()
+	p.hasPodCache = true
+	p.cacheMu.Unlock()
+	return s, true
+}
+
+// containersPage shows live Podman state, or the saved `container` configuration
+// when vyview-probe cannot reach Podman.
+func (p *Provider) containersPage(ctx context.Context) (demo.Page, error) {
+	var live *containers.Snapshot
+	if snap, ok := p.loadContainersCached(ctx); ok {
+		live = &snap
+	}
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	page, ok := demo.ContainersPage(live, cfgRoot, time.Now())
+	if !ok {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	return page, nil
 }
 
 func (p *Provider) loadWGCached(ctx context.Context) (probe.WGSnapshot, bool) {
