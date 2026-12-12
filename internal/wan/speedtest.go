@@ -192,9 +192,11 @@ type SpeedTester struct {
 	FirstDelay time.Duration
 	OnRun      func(SpeedRun)
 
-	exec   func(ctx context.Context, bin string, args []string, stderr io.Writer) error
-	mu     sync.Mutex
-	status SpeedStatus
+	exec    func(ctx context.Context, bin string, args []string, stderr io.Writer) error
+	mu      sync.Mutex
+	status  SpeedStatus
+	kick    chan struct{}
+	looping bool
 }
 
 // NewSpeedTester validates bin as an absolute path to an executable regular file.
@@ -229,11 +231,40 @@ func (t *SpeedTester) Status() SpeedStatus {
 	return st
 }
 
-// Run waits FirstDelay, then measures every Interval until ctx ends.
+// KickFirstRun starts the scheduled first run now if Run is waiting for it.
+// It never adds a run: once any run has finished or one is measuring, it does nothing.
+func (t *SpeedTester) KickFirstRun() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.looping || t.status.HasRun || t.status.Running != "" || len(t.Providers) == 0 {
+		return false
+	}
+	select {
+	case t.kick <- struct{}{}:
+		t.status.Running = t.Providers[0].Name
+		return true
+	default:
+		return false
+	}
+}
+
+// Run waits FirstDelay, or until KickFirstRun, then measures every Interval until ctx ends.
 func (t *SpeedTester) Run(ctx context.Context) {
 	if t == nil || t.Interval <= 0 {
 		return
 	}
+	kick := make(chan struct{}, 1)
+	t.mu.Lock()
+	t.kick, t.looping = kick, true
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.looping, t.status.Running = false, ""
+		t.mu.Unlock()
+	}()
 	next := time.Now().Add(t.FirstDelay)
 	for {
 		t.mu.Lock()
@@ -245,6 +276,12 @@ func (t *SpeedTester) Run(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
+		case <-kick:
+			timer.Stop()
+			if t.Status().HasRun {
+				continue
+			}
+			next = time.Now()
 		}
 		t.RunOnce(ctx)
 		next = next.Add(t.Interval)

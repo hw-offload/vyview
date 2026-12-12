@@ -62,7 +62,9 @@ func NewService(speed *SpeedTester) *Service {
 }
 
 // Vitals returns cached vitals inside TTL; speed-test status is always current.
+// Opening vitals before the first scheduled speed test starts that test now.
 func (s *Service) Vitals(ctx context.Context) Vitals {
+	s.Speed.KickFirstRun()
 	s.mu.Lock()
 	if !s.cachedAt.IsZero() && time.Since(s.cachedAt) < s.TTL {
 		v := s.cached

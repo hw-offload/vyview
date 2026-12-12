@@ -15,4 +15,4 @@
       <tbody>{{range .Rows}}<tr>{{range $i, $cell := .Cells}}{{if eq $i 0}}<th scope="row">{{$cell}}</th>{{else}}<td>{{$cell}}</td>{{end}}{{end}}{{if .State}}<td class="vitals-state">{{if .Status}}{{template "status-icon" .Status}}{{end}}{{.State}}</td>{{end}}</tr>{{end}}</tbody>
     </table>
   </div>{{else}}<p class="empty"{{if eq .Empty `Loading…`}} data-pending{{end}}>{{.Empty}}</p>{{end}}
-</section>{{end}}{{if .Updated}}<p class="muted wan-vitals-updated"{{if .Placeholder}} data-async-status{{end}}>{{.Updated}}</p>{{end}}{{end}}
+</section>{{end}}{{if .Updated}}<p class="muted wan-vitals-updated"{{if .Placeholder}} data-async-status{{end}}{{if .Refresh}} data-async-refresh="{{.Refresh}}"{{end}}>{{.Updated}}</p>{{end}}{{end}}

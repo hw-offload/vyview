@@ -3,6 +3,7 @@ package wan
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -80,13 +81,77 @@ func TestServiceVitalsReportsSpeedStatusUncached(t *testing.T) {
 	tester := &SpeedTester{Bin: "/opt/netspeed"}
 	svc := &Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Hour,
 		ProbeDNS: func(context.Context, Resolver) (time.Duration, error) { return 0, nil }}
-	if v := svc.Vitals(context.Background()); !v.Speed.Enabled || v.Speed.HasRun {
-		t.Fatalf("speed = %+v", v.Speed)
+	if v := svc.Vitals(context.Background()); !v.Speed.Enabled || v.Speed.HasRun || v.Speed.Running != "" {
+		t.Fatalf("speed without a running scheduler = %+v", v.Speed)
 	}
 	tester.mu.Lock()
 	tester.status.HasRun = true
 	tester.mu.Unlock()
 	if v := svc.Vitals(context.Background()); !v.Speed.HasRun {
 		t.Fatal("speed status was served from the vitals cache")
+	}
+}
+
+func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	ran := make(chan SpeedRun, 2)
+	tester := &SpeedTester{
+		Bin:        "/opt/netspeed",
+		Providers:  []SpeedProvider{{Name: "fastly", Args: []string{"fastly"}, Timeout: time.Minute}},
+		Interval:   time.Hour,
+		FirstDelay: 2 * time.Hour,
+		OnRun:      func(r SpeedRun) { ran <- r },
+	}
+	tester.exec = func(_ context.Context, _ string, _ []string, stderr io.Writer) error {
+		calls.Add(1)
+		<-release
+		_, _ = io.WriteString(stderr, fastlyStderr)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go tester.Run(ctx)
+	waitUntil(t, "scheduler start", func() bool { return !tester.Status().Next.IsZero() })
+	svc := &Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Hour,
+		ProbeDNS: func(context.Context, Resolver) (time.Duration, error) { return 0, nil }}
+
+	opened := time.Now()
+	if v := svc.Vitals(context.Background()); v.Speed.HasRun || v.Speed.Running != "fastly" {
+		t.Fatalf("opening vitals before any run = %+v, want the first run in progress", v.Speed)
+	}
+	for range 3 {
+		svc.Vitals(context.Background())
+	}
+	waitUntil(t, "netspeed start", func() bool { return calls.Load() == 1 })
+	close(release)
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first run did not finish")
+	}
+	waitUntil(t, "next run scheduled from the opened run", func() bool {
+		return tester.Status().Next.Before(opened.Add(time.Hour + time.Second))
+	})
+	if next := tester.Status().Next; next.Before(opened.Add(time.Hour - time.Second)) {
+		t.Fatalf("next run %s, want one interval after %s", next, opened)
+	}
+	if v := svc.Vitals(context.Background()); !v.Speed.HasRun || v.Speed.Running != "" {
+		t.Fatalf("after the first run = %+v", v.Speed)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("netspeed ran %d times, want 1", n)
+	}
+}
+
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

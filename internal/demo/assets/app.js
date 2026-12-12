@@ -189,6 +189,17 @@ if (replay) {
 }
 
 // Sections rendered as placeholders fetch their data once the page is shown.
+// A fragment marked data-async-refresh="<seconds>" is fetched again after that delay.
+const asyncHTML = new WeakMap()
+const scheduleAsyncRefresh = (section) => {
+  const delay = Number.parseInt(section.querySelector('[data-async-refresh]')?.dataset.asyncRefresh ?? '', 10)
+  if (!(delay > 0)) return
+  setTimeout(() => {
+    if (!section.isConnected) return
+    delete section.dataset.loaded
+    loadAsyncSections()
+  }, Math.min(delay, 300) * 1000)
+}
 const loadAsyncSections = () => {
   const scenario = new URLSearchParams(window.location.search).get('scenario')
   for (const section of document.querySelectorAll('[data-async-src]')) {
@@ -203,10 +214,21 @@ const loadAsyncSections = () => {
         return resp.text()
       })
       .then((html) => {
-        section.innerHTML = html
+        // Skip unchanged refreshes so the aria-live region is not re-announced.
+        if (asyncHTML.get(section) !== html) {
+          section.innerHTML = html
+          asyncHTML.set(section, html)
+        }
         section.dataset.loaded = 'true'
+        scheduleAsyncRefresh(section)
       })
       .catch(() => {
+        // A failed refresh keeps the last good content and tries again later.
+        if (asyncHTML.has(section)) {
+          section.dataset.loaded = 'true'
+          scheduleAsyncRefresh(section)
+          return
+        }
         section.dataset.failed = 'true'
         section.querySelectorAll('[data-pending]').forEach((el) => { el.textContent = 'Not loaded' })
         const note = section.querySelector('[data-async-status]')
