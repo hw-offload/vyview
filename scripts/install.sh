@@ -10,6 +10,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
+#   sudo bash scripts/install.sh --netspeed ./netspeed   # optional hourly bandwidth tests
 #   sudo bash scripts/install.sh --uninstall
 
 set -euo pipefail
@@ -24,8 +25,12 @@ DATA_DIR=""
 PERSIST_UPGRADE=1
 SKIP_NGINX=0
 UNINSTALL=0
+NETSPEED_SRC="${VYVIEW_NETSPEED:-}"
+SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
+SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
 
 BIN_PATH="/usr/local/bin/vyview"
+NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
 PROBE_UNIT="/etc/systemd/system/vyview-probe.service"
 WEB_UNIT="/etc/systemd/system/vyview.service"
 NGINX_SNIPPET="/etc/nginx/snippets/vyview.conf"
@@ -46,6 +51,11 @@ Options:
   --auth <mode>       Auth mode: vyos (default), mtls, or off
   --interval <dur>    Telemetry sample interval (default: 500ms)
   --data-dir <path>   Override persistent vyview.ring directory
+  --netspeed <path>   Enable scheduled bandwidth tests with this netspeed binary
+  --speedtest-providers <list>
+                      Comma-separated netspeed providers (default: all six)
+  --speedtest-interval <dur>
+                      Bandwidth test interval, e.g. 1h or 6h (default: 1h)
   --no-persist        Do not install /config/user-data upgrade survival hook
   --skip-nginx        Do not modify VyOS service https Nginx configuration
   --uninstall         Remove vyview services, binary, Nginx snippet, and boot hook
@@ -53,7 +63,7 @@ Options:
 EOF
 }
 
-log()  { printf '[vyview] %s\n' "$*"; }
+log()  { printf '[vyview] %s\n' "$*" >&2; }
 warn() { printf '[vyview] WARN: %s\n' "$*" >&2; }
 die()  { printf '[vyview] ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -66,6 +76,9 @@ while [ $# -gt 0 ]; do
     --auth)       AUTH_MODE="${2:-}"; shift 2 ;;
     --interval)   INTERVAL="${2:-}"; shift 2 ;;
     --data-dir)   DATA_DIR="${2:-}"; shift 2 ;;
+    --netspeed)   NETSPEED_SRC="${2:-}"; shift 2 ;;
+    --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
+    --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
     --no-persist) PERSIST_UPGRADE=0; shift ;;
     --skip-nginx) SKIP_NGINX=1; shift ;;
     --uninstall)  UNINSTALL=1; shift ;;
@@ -73,6 +86,22 @@ while [ $# -gt 0 ]; do
     *)            die "Unknown option: $1 (use --help)" ;;
   esac
 done
+
+if [ "$UNINSTALL" -eq 0 ]; then
+  if [ -z "$NETSPEED_SRC" ] && { [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; }; then
+    die "--speedtest-providers and --speedtest-interval require --netspeed"
+  fi
+  if [ -n "$NETSPEED_SRC" ]; then
+    case "$NETSPEED_SRC" in
+      /*) ;;
+      *) NETSPEED_SRC="$(pwd)/$NETSPEED_SRC" ;;
+    esac
+  fi
+  [[ -z "$SPEEDTEST_PROVIDERS" || "$SPEEDTEST_PROVIDERS" =~ ^[a-z]+(,[a-z]+)*$ ]] ||
+    die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (expected e.g. ookla,fastly)"
+  [[ -z "$SPEEDTEST_INTERVAL" || "$SPEEDTEST_INTERVAL" =~ ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$ ]] ||
+    die "Invalid --speedtest-interval: $SPEEDTEST_INTERVAL (expected a Go duration such as 1h or 90m)"
+fi
 
 [ "$(id -u)" -eq 0 ] || die "Please run as root (e.g., sudo bash ...)."
 
@@ -125,7 +154,7 @@ do_uninstall() {
   log "Uninstalling vyview..."
   systemctl stop vyview.service vyview-probe.service 2>/dev/null || true
   systemctl disable vyview.service vyview-probe.service 2>/dev/null || true
-  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$BIN_PATH"
+  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$BIN_PATH" "$NETSPEED_PATH"
   systemctl daemon-reload 2>/dev/null || true
 
   if [ "$SKIP_NGINX" -eq 0 ]; then
@@ -168,6 +197,16 @@ verify_elf() {
   local magic
   magic="$(od -An -tx1 -N4 "$f" | tr -d ' \n')"
   [ "$magic" = "7f454c46" ] || die "File is not a valid Linux ELF binary: $f (check release asset or token)"
+}
+
+verify_elf_arch() {
+  local f="$1" arch="$2" want machine
+  case "$arch" in
+    arm64) want=183 ;;
+    amd64) want=62 ;;
+  esac
+  machine="$(od -An -tu2 -j18 -N2 "$f" | tr -d ' \n')"
+  [ "$machine" = "$want" ] || die "$f is not a linux/${arch} binary (ELF machine ${machine}); build netspeed with GOARCH=${arch}"
 }
 
 download_release_binary() {
@@ -259,6 +298,35 @@ install_binary() {
   log "Installed binary at $BIN_PATH"
 }
 
+install_netspeed() {
+  local arch="$1"
+  [ -n "$NETSPEED_SRC" ] || return 0
+  [ -f "$NETSPEED_SRC" ] || die "netspeed binary not found: $NETSPEED_SRC"
+  verify_elf "$NETSPEED_SRC"
+  verify_elf_arch "$NETSPEED_SRC" "$arch"
+  local flags
+  flags="$("$BIN_PATH" -h 2>&1 || true)"
+  grep -q -- '-netspeed' <<<"$flags" ||
+    die "$BIN_PATH has no -netspeed flag; bandwidth tests need vyview v0.1.5 or later (--version v0.1.5)."
+  if [ "$(realpath "$NETSPEED_SRC")" != "$(realpath -m "$NETSPEED_PATH")" ]; then
+    install -D -m 0755 "$NETSPEED_SRC" "$NETSPEED_PATH"
+  fi
+  log "Installed bandwidth-test binary at $NETSPEED_PATH"
+}
+
+# speedtest_flags <prefix> prints the speed-test options for vyview ("-") or this installer ("--").
+speedtest_flags() {
+  local p="$1" path="$2" out
+  out=" ${p}netspeed ${path}"
+  if [ -n "$SPEEDTEST_PROVIDERS" ]; then
+    out="${out} ${p}speedtest-providers ${SPEEDTEST_PROVIDERS}"
+  fi
+  if [ -n "$SPEEDTEST_INTERVAL" ]; then
+    out="${out} ${p}speedtest-interval ${SPEEDTEST_INTERVAL}"
+  fi
+  printf '%s' "$out"
+}
+
 setup_storage() {
   local ddir="$1"
   local run_user="$2"
@@ -325,6 +393,18 @@ MemoryMax=32M
 WantedBy=multi-user.target
 EOF
 
+  # netspeed runs inside this unit's cgroup with GOMEMLIMIT=64MiB; with waveform the unit peaked
+  # at 148 MB (about 250 MB for waveform alone without the limit). OOMPolicy=continue keeps the dashboard up if a child is
+  # OOM-killed anyway; vyview marks netspeed as the preferred victim.
+  local speed_flags="" memory_max="64M"
+  if [ -n "$NETSPEED_SRC" ]; then
+    speed_flags="$(speedtest_flags - "$NETSPEED_PATH")"
+    memory_max="96M"
+    if [ -z "$SPEEDTEST_PROVIDERS" ] || [[ ",${SPEEDTEST_PROVIDERS}," == *,waveform,* ]]; then
+      memory_max="192M"
+    fi
+  fi
+
   cat > "$WEB_UNIT" <<EOF
 [Unit]
 Description=vyview read-only VyOS telemetry dashboard
@@ -338,7 +418,7 @@ Group=${run_group}
 ${supp_groups:+SupplementaryGroups=${supp_groups}}
 RuntimeDirectory=vyview-web
 RuntimeDirectoryMode=0755
-ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval ${INTERVAL} -auth ${AUTH_MODE} -data-path ${ddir}/vyview.ring
+ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval ${INTERVAL} -auth ${AUTH_MODE} -data-path ${ddir}/vyview.ring${speed_flags}
 Restart=on-failure
 RestartSec=3s
 AmbientCapabilities=
@@ -349,7 +429,8 @@ PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=${ddir}
-MemoryMax=64M
+MemoryMax=${memory_max}
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
@@ -488,6 +569,16 @@ install_upgrade_persistence() {
     curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" -o "${CONFIG_PERSIST_DIR}/install.sh" 2>/dev/null && chmod 0755 "${CONFIG_PERSIST_DIR}/install.sh" || true
   fi
 
+  local speed_args=""
+  if [ -n "$NETSPEED_SRC" ]; then
+    if [ "$(realpath "$NETSPEED_PATH")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/netspeed")" ]; then
+      install -m 0755 "$NETSPEED_PATH" "${CONFIG_PERSIST_DIR}/netspeed"
+    fi
+    speed_args="$(speedtest_flags -- "${CONFIG_PERSIST_DIR}/netspeed")"
+  else
+    rm -f "${CONFIG_PERSIST_DIR}/netspeed"
+  fi
+
   if [ ! -f "$BOOTUP_SCRIPT" ]; then
     printf '#!/bin/sh\n' > "$BOOTUP_SCRIPT"
     chmod 0755 "$BOOTUP_SCRIPT"
@@ -497,7 +588,7 @@ install_upgrade_persistence() {
   cat >> "$BOOTUP_SCRIPT" <<EOF
 # BEGIN VYVIEW
 if [ ! -x ${BIN_PATH} ] && [ -x ${CONFIG_PERSIST_DIR}/install.sh ] && [ -x ${CONFIG_PERSIST_DIR}/vyview ]; then
-  ${CONFIG_PERSIST_DIR}/install.sh --local ${CONFIG_PERSIST_DIR}/vyview --auth ${AUTH_MODE} --interval ${INTERVAL} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
+  ${CONFIG_PERSIST_DIR}/install.sh --local ${CONFIG_PERSIST_DIR}/vyview --auth ${AUTH_MODE} --interval ${INTERVAL}${speed_args} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
 fi
 # END VYVIEW
 EOF
@@ -527,6 +618,7 @@ main() {
   setup_storage "$ddir" "$run_user" "$run_group"
   configure_sysctl
   install_binary "$src_bin"
+  install_netspeed "$arch"
   install_systemd_units "$ddir" "$run_user" "$run_group"
 
   if [ "$SKIP_NGINX" -eq 0 ]; then

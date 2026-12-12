@@ -16,7 +16,7 @@ Built around scheduled, fixed-target cached probes (keeping the web GUI strictly
   ```
   Paired directly with recent WAN events and the latest configuration commit so outages correlate with changes immediately.
 - **Explicit Probe Context & Historical Trends:** Every probe card states **exactly what it tests** (target IP/host, DNS query name and resolver), the **threshold** it is judged against, **consistent units** (`ms`, `%`, `Mb/s`), **full dated timestamps with timezone**, and **historical trend charts** (latency, jitter, and packet loss over time — never isolated single-point numbers).
-- **Path Diffs (`mtr`) & Optional Speed Tests:** Displays `30 d` traceroute hop changes and optional scheduled nightly speed tests (off by default, `90 d` retention).
+- **Path Diffs (`mtr`) & Speed Tests:** Displays `30 d` traceroute hop changes. Scheduled speed-test results live on [WAN → Vitals](20-internet.md) (off by default, hourly when enabled, `90 d` of medians).
 
 ---
 
@@ -26,16 +26,16 @@ Built around scheduled, fixed-target cached probes (keeping the web GUI strictly
 - **DNS resolution (`60 s`):** Fixed configured test query against local/upstream resolvers.
 - **Traceroute (`15 min`):** Allowlisted `mtr --json` against fixed configured targets only (never user-supplied inputs).
 
-### Scheduled WAN speed measurements (planned)
+### Scheduled WAN speed measurements
 
-Reuse the Go measurement workers from [mihakralj/ookla-cli](https://github.com/mihakralj/ookla-cli/tree/76df8fde0e3b5b95e777c704e40a29b9b75f3b85), not the `netspeed` executable. Its providers are under Go's `internal/` boundary. Before integration, expose a small public package upstream that accepts a `context.Context` and returns typed results without Cobra, terminal output, or a subprocess. Keep provider-specific protocols and statistics upstream.
+Implemented on [WAN → Vitals](20-internet.md); setup is in the [Install guide](../../install.md#12-optional-bandwidth-tests). vyview runs the `netspeed` executable from [mihakralj/ookla-cli](https://github.com/mihakralj/ookla-cli) through an allowlisted exec instead of linking its workers. The providers sit under Go's `internal/` boundary, and a child process returns its transfer buffers to the system when it exits instead of growing vyview's heap. Provider protocols and statistics stay upstream.
 
 | Decision | Requirement |
 | --- | --- |
-| First provider | Evaluate the compact Cloudflare HTTPS schedule against an operator-approved endpoint first. It supports a single transfer at a time and a payload budget; it is not a full line-rate benchmark. Keep native Ookla as a separate adapter and record provider, endpoint identity, and profile with each result. Do not silently substitute providers. |
-| Execution | Run only in an explicitly enabled nightly window, independently of the reachability loop. Limit concurrent runs to one; enforce worker, payload-byte, and wall-clock limits. Opening Diagnostics only reads cached results. Do not publish results; review provider terms and data handling before enabling external targets. |
-| Results | Record download and upload independently in decimal `Mb/s`, with timestamp, observed bytes, and available idle/loaded latency in `ms`. Distinguish cancellation, budget exhaustion, and missing measurements. A completed schedule with no eligible download sample means **download unavailable**, not `0 Mb/s`; preserve a valid upload. Apply the `90 d` retention to summaries, not raw request traces. |
-| Acceptance | Use loopback HTTP/TLS or native-protocol fixtures in CI, never public bandwidth tests. Cover a successful transfer, a missing direction, byte exhaustion, and cancellation with no workers left running. Before enabling a provider on a router, measure CPU, peak memory, and forwarding impact on the target hardware. |
+| Providers | `ookla`, `fast`, `fastly`, `cloudflare`, `mlab`, and `waveform` by default, selectable with `-speedtest-providers`. Each result names its provider; vyview never substitutes one provider for another. |
+| Execution | Off unless `-netspeed` names the binary by absolute path. The first run starts `5 min` after vyview starts, then every `-speedtest-interval` (default `1 h`), independently of the reachability loop. One provider and one run at a time. Byte and duration caps are passed where netspeed offers them, and each provider has a `3 min` timeout that ends it with `SIGTERM`. Opening a page only reads cached results. vyview never passes `--share`, but M-Lab publishes every NDT7 measurement with the client IP; leave `mlab` out where results must not be published. |
+| Results | Per provider: download and upload in bits per second, latency in `ms`, bytes transferred, and `complete`, `partial` with netspeed's stop reason (still counted), or failed with the error. Provider medians are the only history: `wan:speedtest:down_bps`, `up_bps`, and `latency_ms`, `90 d` in RAM and in the `vyview.ring` rollups. A run with no usable download reads *No provider measured it*, not `0 Mb/s`; a valid upload is kept. |
+| Acceptance | Tests use a fake executor and recorded instrumentation, never public bandwidth tests, and cover partial results, missing directions, timeouts, and cancellation. netspeed runs in the dashboard's cgroup with `GOMEMLIMIT=64MiB` and `oom_score_adj` `1000`; the unit sets `OOMPolicy=continue`, so an out-of-memory kill fails only that provider. Peak memory measured per provider: `13–20 MB`, except `waveform` (about `250 MB` without the limit). With the limit, the unit peaked at `148 MB` during a full run on a 1 Gb/s link; the installer sizes `MemoryMax` for it. |
 
 ---
 

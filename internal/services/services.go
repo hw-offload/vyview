@@ -15,7 +15,8 @@ import (
 type ChronyStatus struct {
 	Reference string
 	Stratum   int
-	OffsetMs  float64
+	OffsetMs  float64 // positive when the system clock is slow of NTP time
+	FreqPPM   float64 // positive when the uncorrected system clock runs fast
 	SkewPPM   float64
 	Leap      string
 }
@@ -58,6 +59,7 @@ func ParseChronyTrackingCSV(line string) *ChronyStatus {
 		return nil
 	}
 	offsetSec, _ := strconv.ParseFloat(strings.TrimSpace(fields[4]), 64)
+	freq, _ := strconv.ParseFloat(strings.TrimSpace(fields[7]), 64)
 	skew, _ := strconv.ParseFloat(strings.TrimSpace(fields[9]), 64)
 	ref := strings.TrimSpace(fields[1])
 	if ref == "" {
@@ -67,6 +69,7 @@ func ParseChronyTrackingCSV(line string) *ChronyStatus {
 		Reference: ref,
 		Stratum:   stratum,
 		OffsetMs:  offsetSec * 1000.0,
+		FreqPPM:   freq,
 		SkewPPM:   skew,
 		Leap:      strings.TrimSpace(fields[13]),
 	}

@@ -32,7 +32,10 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | Running config | `show configuration json` | config session | `/run/vyatta/config/config.json` if present (verify), else `/opt/vyatta/etc/config/config.boot` (saved, may be stale) | file read |
 | WAN load-balancing | `load-balancing_wan.py` | reads `/run/wlb_status.json` | same file | `fsnotify` |
 | Routing protocols (BGP/OSPF/BFD) | `bgp.py`, `ospf.py` | `vtysh -c "show ... json"` | FRR daemon vty sockets `/run/frr/<daemon>.vty` (text vty, `-c`-equivalent, JSON via `... json`), skipping the `vtysh` binary. Kernel routes by `RTPROT` via netlink need no FRR at all | `net.Dial("unix")` speaking vty; fall back to `vtysh` exec |
-| NTP | `ntp.py` | `chronyc -c ...` | chrony cmdmon via unix socket `/run/chrony/chronyd.sock` (binary protocol, REQ_/RPY_) | native client, else exec `chronyc -c` |
+| NTP | `ntp.py` | `chronyc -c ...` | chrony cmdmon via unix socket `/run/chrony/chronyd.sock` (binary protocol, REQ_/RPY_) | native client, else exec `chronyc -c` (`tracking`; `-n -c sources` for the WAN time-source table) |
+| Upstream DNS resolvers | `dns.py` | `rec_control`, config session | `/etc/resolv.conf`; with the recursor, `/run/pdns-recursor/recursor.conf` and its `forward-zones-file` | `os.ReadFile`; liveness by one DNS query per resolver (TCP connect for DoT) |
+| Public IP | none | n/a | HTTPS echo services (ipify, ident.me, SeeIP) over forced `tcp4`/`tcp6` | `net/http`, on demand, cached `1 min` |
+| WAN bandwidth | none | n/a | `netspeed <provider> --format json` from [mihakralj/ookla-cli](https://github.com/mihakralj/ookla-cli); results from stderr instrumentation | allowlisted exec in `internal/exec` (`RunNetspeed`), scheduled only |
 | LLDP | `lldp.py` | `lldpcli -f json show neighbors` | lldpd socket `/run/lldpd.socket` (private protobuf-like format) | exec `lldpcli` (no stable direct API) |
 | DNS recursor | `dns.py` | `rec_control get-all` | recursor control socket in its `socket-dir` | native client, else exec |
 | Logs | `log.py` | `journalctl -o json` | journal files / `sd_journal` | exec one `journalctl -f -o json` child (pure-Go reader of journal format is unstable) |

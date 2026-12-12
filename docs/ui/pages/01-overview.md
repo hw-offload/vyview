@@ -115,8 +115,8 @@ Sources are native: netlink, `/proc`, `/sys`, and approved local sockets, per th
 | Reachability (ISP hop, two anycast targets per family) | Own ICMP/UDP probes | Target `1 s` per target; Diagnostics currently specifies `10 s`, open decision |
 | Interface rates and link | `RTM_GETLINK` `IFLA_STATS64` / `/sys/class/net/*/statistics` | `1 s`; chart fast loop is separately budgeted |
 | Outage history | Persisted probe-state transitions | On change |
-| Public IP | Netlink; external HTTPS/STUN echo only when required to identify external address/change | Netlink event-driven; echo `5–15 min` when required |
-| Speed test | One scheduled provider, preferably a LAN host/container runner | Daily, off-peak |
+| Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when WAN Vitals opens, cached `1 min` |
+| Speed test | Scheduled `netspeed` providers, medians only ([WAN](20-internet.md)) | Off by default; hourly when enabled |
 | Hosts | `RTM_GETNEIGH` plus Kea control socket for leases/reservations | `5–10 s` |
 | New devices | First-seen MAC store | Event-driven |
 | Top talkers | Bounded ctnetlink accounting or per-host nftables counters | `1–2 s`, subject to profiling |

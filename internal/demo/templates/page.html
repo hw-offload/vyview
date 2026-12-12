@@ -38,6 +38,7 @@
       </section>{{end}}
       </div>
       {{else}}
+      {{$vitalsTab := and .Vitals (eq .TabID `vitals`)}}{{if $vitalsTab}}<section id="wan-vitals" class="wan-vitals" aria-labelledby="wan-vitals-title" aria-live="polite" aria-busy="true" data-async-src="/fragments/wan/vitals">{{template "wan-vitals" .Vitals}}</section>{{end}}
       {{if .SummaryMetrics}}<section aria-label="Snapshot summary">
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
@@ -67,11 +68,11 @@
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
         {{else}}
-        {{if .TXPath}}<div class="legend"><span><i class="legend-dot rx"></i> Receive</span><span><i
-              class="legend-dot tx"></i> Transmit</span><span>{{.Annotation}} · illustrative</span></div>{{end}}
+        {{if .TXPath}}<div class="legend"><span><i class="legend-dot rx"></i> {{or .RXLabel `Receive`}}</span><span><i
+              class="legend-dot tx"></i> {{or .TXLabel `Transmit`}}</span><span>{{.Annotation}} · illustrative</span></div>{{end}}
         <svg class="chart detail-chart" viewBox="0 0 800 220" role="img" aria-labelledby="sample-title sample-desc">
-          <desc id="sample-desc">Simulated {{.Range}} {{if .TX}}receive {{end}}samples: {{range .Points}}{{.}};
-            {{end}}{{if .TX}} transmit samples: {{range .TX}}{{.}}; {{end}}{{end}}</desc>
+          <desc id="sample-desc">Simulated {{.Range}} {{if .TX}}{{or .RXLabel `receive`}} {{end}}samples: {{range .Points}}{{.}};
+            {{end}}{{if .TX}} {{or .TXLabel `transmit`}} samples: {{range .TX}}{{.}}; {{end}}{{end}}</desc>
           <g class="grid-lines">
             <path d="M40 20H760 M40 65H760 M40 110H760 M40 155H760 M40 200H760"></path>
           </g>{{if .Bars}}{{range .Columns}}<rect class="chart-bar" x="{{.X}}" y="{{.Y}}" width="{{.Width}}"
@@ -81,8 +82,8 @@
         </svg>
         <details>
           <summary>View samples</summary>
-          <p>{{if .TX}}Receive{{else}}Samples{{end}} · {{.Unit}}</p>
-          <ol class="sample-list">{{range .Points}}<li>{{.}} {{$.Chart.Unit}}</li>{{end}}</ol>{{if .TX}}<p>Transmit ·
+          <p>{{if .TX}}{{or .RXLabel `Receive`}}{{else}}Samples{{end}} · {{.Unit}}</p>
+          <ol class="sample-list">{{range .Points}}<li>{{.}} {{$.Chart.Unit}}</li>{{end}}</ol>{{if .TX}}<p>{{or .TXLabel `Transmit`}} ·
             {{.Unit}}</p>
           <ol class="sample-list">{{range .TX}}<li>{{.}} {{$.Chart.Unit}}</li>{{end}}</ol>{{end}}
         </details>
@@ -336,7 +337,7 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet $vitalsTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else}}Records{{end}}</h2>

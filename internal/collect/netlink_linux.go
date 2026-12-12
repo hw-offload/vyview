@@ -50,17 +50,21 @@ func CollectInterfaces() (InterfaceSnapshot, error) {
 		indexToName[iface.Index] = iface.Name
 	}
 
-	var defRoute *DefaultRoute
+	var defRoute, defRoute6 *DefaultRoute
 	if routeBuf, err := syscall.NetlinkRIB(syscall.RTM_GETROUTE, syscall.AF_UNSPEC); err == nil {
-		defRoute = ParseDefaultRoute(routeBuf, indexToName)
+		defRoute, defRoute6 = ParseDefaultRoutes(routeBuf, indexToName)
+		if defRoute == nil {
+			defRoute = defRoute6
+		}
 	}
 
 	neighs, _ := CollectNeighbors(indexToName)
 
 	return InterfaceSnapshot{
-		Interfaces:   ordered,
-		DefaultRoute: defRoute,
-		Neighbors:    neighs,
+		Interfaces:    ordered,
+		DefaultRoute:  defRoute,
+		DefaultRoute6: defRoute6,
+		Neighbors:     neighs,
 	}, nil
 }
 

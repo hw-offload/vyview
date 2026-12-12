@@ -1,7 +1,11 @@
 package exec
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,5 +47,44 @@ func TestVerifyUnixPasswordRejectsBadInput(t *testing.T) {
 func TestRunAllowlistedMissingBinary(t *testing.T) {
 	if _, err := runAllowlisted(context.Background(), "/nonexistent/vyview-missing-bin", nil); err == nil {
 		t.Fatal("expected error for missing binary")
+	}
+}
+
+func TestRunNetspeedRejectsUnsafeInvocations(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		bin  string
+		args []string
+	}{
+		{"netspeed", []string{"ookla"}},
+		{"/usr/local/bin/netspeed", nil},
+		{"/usr/local/bin/netspeed", []string{"--help"}},
+		{"/usr/local/bin/netspeed", []string{"ookla", "--format", "json;reboot"}},
+		{"/usr/local/bin/netspeed", []string{"ookla", "--out", "/tmp/x"}},
+	} {
+		if err := RunNetspeed(ctx, tc.bin, tc.args, io.Discard); err == nil || !strings.Contains(err.Error(), "netspeed") {
+			t.Errorf("RunNetspeed(%q, %q) = %v, want rejection", tc.bin, tc.args, err)
+		}
+	}
+}
+
+// netspeed shares the dashboard's cgroup: it must run with a Go soft memory limit
+// (waveform's heap otherwise grows to ~250 MB of garbage on a 20 MB live set), and
+// under memory pressure the kernel must pick it, never the dashboard.
+func TestRunNetspeedBoundsChildMemory(t *testing.T) {
+	if _, err := os.Stat("/proc/self/oom_score_adj"); err != nil {
+		t.Skip("no /proc oom_score_adj")
+	}
+	bin := filepath.Join(t.TempDir(), "netspeed")
+	script := "#!/bin/sh\ni=0\nwhile [ \"$(cat /proc/$$/oom_score_adj)\" != 1000 ] && [ $i -lt 200 ]; do sleep 0.01; i=$((i+1)); done\necho \"$(cat /proc/$$/oom_score_adj) $GOMEMLIMIT\" >&2\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if err := RunNetspeed(context.Background(), bin, []string{"ookla"}, &stderr); err != nil {
+		t.Fatalf("RunNetspeed: %v (stderr %q)", err, stderr.String())
+	}
+	if got := strings.TrimSpace(stderr.String()); got != "1000 64MiB" {
+		t.Fatalf("child oom_score_adj and GOMEMLIMIT = %q, want \"1000 64MiB\"", got)
 	}
 }

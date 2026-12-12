@@ -218,3 +218,73 @@ func TestTotalInterfacesSumNoDoubleCount(t *testing.T) {
 		t.Fatalf("iface:all columnar mismatch: got TX=%v RX=%v, want TX=48000 RX=32000", col.Values[0][1], col.Values[1][1])
 	}
 }
+
+func TestSpeedtestSeriesKeepsGapsAndSurvivesRestart(t *testing.T) {
+	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
+	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(60)
+	store.AttachStorage(rf, "")
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	first := now.Add(-2 * time.Hour)
+	second := now.Add(-time.Hour)
+	store.RecordSpeedtest(SpeedPoint{At: first, DownBps: 9e8, UpBps: math.NaN(), LatencyMs: 4})
+	if err := store.FlushStorage(); err != nil {
+		t.Fatal(err)
+	}
+	store.RecordSpeedtest(SpeedPoint{At: second, DownBps: 8e8, UpBps: 3e8, LatencyMs: 5})
+	if err := store.FlushStorage(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The 5-minute live range still shows at least a day of hourly speed tests.
+	col := store.SpeedtestSeries("live")
+	if col.Metric != "wan:speedtest" || col.WindowSec != 86400 || len(col.Timestamps) != 2 || len(col.Values) != 2 {
+		t.Fatalf("RAM series = %+v", col)
+	}
+	if col.Values[0][0] != nil || col.Values[1][0] == nil || *col.Values[1][0] != 9e8 || *col.Values[0][1] != 3e8 {
+		t.Fatalf("upload gap must stay null, values = %v / %v", col.Values[0], col.Values[1])
+	}
+	if !col.Points {
+		t.Fatal("sparse hourly series must ask the chart to draw points")
+	}
+	if err := rf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rf2, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rf2.Close()
+	store2 := NewStore(60)
+	store2.AttachStorage(rf2, "")
+	third := now
+	store2.RecordSpeedtest(SpeedPoint{At: third, DownBps: 7e8, UpBps: 2e8, LatencyMs: 6})
+	col = store2.SpeedtestSeries("24h")
+	if len(col.Timestamps) != 3 {
+		t.Fatalf("persisted + RAM points = %d, want 3: %+v", len(col.Timestamps), col.Timestamps)
+	}
+	if col.Timestamps[0] != float64(first.Unix()) || col.Timestamps[2] != float64(third.Unix()) {
+		t.Fatalf("timestamps = %v", col.Timestamps)
+	}
+	if col.Values[0][0] != nil || *col.Values[1][1] != 8e8 || *col.Values[1][2] != 7e8 {
+		t.Fatalf("merged values = %v / %v", col.Values[0], col.Values[1])
+	}
+}
+
+func TestSpeedtestSeriesWithoutStorage(t *testing.T) {
+	store := NewStore(10)
+	if col := store.SpeedtestSeries("7d"); col.WindowSec != 7*86400 || len(col.Timestamps) != 0 || len(col.Values) != 2 {
+		t.Fatalf("empty series = %+v", col)
+	}
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	store.RecordSpeedtest(SpeedPoint{At: old, DownBps: 1, UpBps: 1, LatencyMs: 1})
+	store.RecordSpeedtest(SpeedPoint{At: time.Now().UTC(), DownBps: 2, UpBps: 2, LatencyMs: 1})
+	if col := store.SpeedtestSeries("24h"); len(col.Timestamps) != 1 || *col.Values[1][0] != 2 {
+		t.Fatalf("24h window kept %d points", len(col.Timestamps))
+	}
+}

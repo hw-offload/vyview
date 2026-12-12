@@ -8,24 +8,13 @@ Help choose the dashboard's icon style: [compare 260 semantic slots and share yo
 
 ## Installing on VyOS (Mono Gateway ARM64 & x86_64)
 
-On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), run the installer to download the latest release binary (`arm64` or `amd64`), verify its SHA-256 checksum, set up the hardened `vyview-probe` and `vyview` systemd units, wire VyOS Nginx with HTTP/2 + gzip + unbuffered SSE, and register an upgrade-safe boot hook in `/config/scripts/vyos-postconfig-bootup.script`:
+On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), the installer downloads the release binary for `arm64` or `amd64`. It checks the binary against the release's `SHA256SUMS`, sets up the hardened `vyview-probe` and `vyview` systemd units, and publishes the dashboard through VyOS's Nginx. It also registers a boot hook in `/config/scripts/vyos-postconfig-bootup.script` that reinstalls vyview after VyOS image upgrades. To pin a release, append `-s -- --version v0.1.5` to `sudo bash`. Then open `https://<router-address>/` and sign in with your VyOS account.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
 ```
 
-Useful options:
-
-```sh
-# Install a specific release tag (or pass --token / GITHUB_TOKEN for private releases)
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
-
-# Install from a locally built binary
-sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
-
-# Uninstall (preserves historical vyview.ring by default)
-sudo bash /config/user-data/vyview/install.sh --uninstall
-```
+**For prerequisites, installer options, verification, upgrade, uninstall, local builds, and troubleshooting, see the [Installation Guide](docs/install.md).**
 
 ## Target Deployment Footprint: Two Files on the Router
 
@@ -83,6 +72,8 @@ The experimental `live` mode reads telemetry from the local host. Both the insta
 
 For local development without authentication, persistent storage, or the privileged helper, run `go run ./cmd/vyview -mode live -auth off -data-path none -probe-sock none` and keep the default loopback binding. Password mode refuses non-loopback HTTP listeners even with `-allow-lan`; use the HTTPS proxy with `-unix` for LAN access. The fixture demo never asks for router credentials.
 
+In `live` mode, **WAN** opens on **Vitals**: WAN and public IPv4/IPv6 addresses, upstream DNS resolvers with latency and protocol, NTP sources and clock offset, and the latest bandwidth medians. The address, DNS, and time checks run when the tab opens, at most once a minute; the public-address check contacts ipify, ident.me, or SeeIP. Bandwidth tests are optional and run hourly with [`netspeed`](https://github.com/mihakralj/ookla-cli); see [Bandwidth tests](docs/install.md#12-optional-bandwidth-tests).
+
 The interface uses locally embedded [IBM Plex Sans 1.3.6](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-sans%401.3.6) and [IBM Plex Mono 2.5.0](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0). Both are licensed under the [SIL Open Font License 1.1](internal/demo/assets/fonts/LICENSE.txt). No font requests are sent to external services.
 
 Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://mihakralj.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. The demo covers those destinations and their main drill-down paths, but does not reproduce every widget or control. Live SSE subscriptions and some live collectors exist in `live` mode; they are not part of the fixture-only demo. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
@@ -121,6 +112,7 @@ mise exec -- make browser
 
 All architecture specifications, UI standards, page specs, roadmap milestones, review logs, and original reference mockups are organized under **[docs/README.md](docs/README.md)**:
 
+- **[Installation Guide](docs/install.md)** — Prerequisites, quick install, installer options, router changes, sign-in, verification, upgrade, uninstall, local builds, and troubleshooting.
 - **[Product Overview](docs/architecture/overview.md)** — Vision, five UX principles, personas (`P1`–`P6`), question workflows, and success metrics.
 - **[System Architecture](docs/architecture/system-architecture.md)** — Target two-process runtime, Two-Plane Offload Model, collector catalogue, presentation options, and Local vs. Remote differences.
 - **[Storage Format (`vyview.ring`)](docs/architecture/storage-format.md)** — Binary multi-ring specification (`200 ms`–`2 y`), flash-wear math, statistical rollups, and crash recovery.

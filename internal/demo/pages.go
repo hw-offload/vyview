@@ -94,6 +94,47 @@ type Page struct {
 	ConfigTree                       []ConfigNode
 	SetBlock, SnapshotJSON           string
 	ResourceCharts                   []Series
+	Vitals                           *WANVitals // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
+}
+
+// WANVitals is the WAN page's key-vitals region, loaded after the page renders.
+type WANVitals struct {
+	Metrics     []KPI
+	Tables      []VitalsTable
+	Updated     string
+	Placeholder bool
+}
+
+type VitalsTable struct {
+	ID, Title, Caption, Empty string
+	Columns                   []string
+	Rows                      []VitalsRow
+}
+
+type VitalsRow struct {
+	Cells  []string
+	State  string // last column, drawn with the Status icon
+	Status string // ok, warning, critical, info
+}
+
+// WANVitalsProvider collects WAN vitals on request. Page renders never call it.
+type WANVitalsProvider interface {
+	WANVitals(ctx context.Context, scenario string) (WANVitals, error)
+}
+
+// WANVitalNames are the key-vitals cards, in display order.
+var WANVitalNames = []string{"WAN IPv4", "WAN IPv6", "Public IPv4", "Public IPv6", "DNS", "Clock offset", "Download", "Upload"}
+
+// WANVitalsPlaceholder keeps the loaded layout while collection runs.
+func WANVitalsPlaceholder() *WANVitals {
+	v := &WANVitals{Placeholder: true, Updated: "Checking addresses, resolvers, time sources, and the latest speed test…"}
+	for _, name := range WANVitalNames {
+		v.Metrics = append(v.Metrics, KPI{Name: name, Value: "—", Status: "pending"})
+	}
+	for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}, {"speed", "Bandwidth by provider"}} {
+		v.Tables = append(v.Tables, VitalsTable{ID: t[0], Title: t[1], Empty: "Loading…"})
+	}
+	return v
 }
 
 type ZonePolicy struct {
@@ -150,6 +191,8 @@ type Series struct {
 	Bars        bool
 	TX          []int
 	Annotation  string
+	RXLabel     string // legend for Points when TX is set; default "Receive"
+	TXLabel     string // legend for TX; default "Transmit"
 	Metric      string // optional live <vy-chart> metric key, e.g. "iface:eth3", "sys:cpu"
 	Mode        string // optional live <vy-chart> mode: "dual", "mirrored", "line"
 }

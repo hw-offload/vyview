@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -74,6 +77,59 @@ func RunVtyshJSON(ctx context.Context, query string) ([]byte, error) {
 // RunChronyTracking executes read-only `chronyc -c tracking`.
 func RunChronyTracking(ctx context.Context) ([]byte, error) {
 	return runAllowlisted(ctx, ChronycPath, []string{"-c", "tracking"})
+}
+
+// RunChronySources executes read-only `chronyc -n -c sources` (numeric addresses, no DNS lookups).
+func RunChronySources(ctx context.Context) ([]byte, error) {
+	return runAllowlisted(ctx, ChronycPath, []string{"-n", "-c", "sources"})
+}
+
+var netspeedProviders = map[string]bool{"ookla": true, "fast": true, "fastly": true, "cloudflare": true, "mlab": true, "waveform": true}
+
+// RunNetspeed runs the operator-configured netspeed binary for one provider.
+// stdout is discarded; stderr (instrumentation JSONL) goes to the caller's bounded
+// writer. Cancellation sends SIGTERM so netspeed can stop its transfers cleanly.
+func RunNetspeed(ctx context.Context, bin string, args []string, stderr io.Writer) error {
+	if !filepath.IsAbs(bin) {
+		return fmt.Errorf("netspeed path %q must be absolute", bin)
+	}
+	if len(args) == 0 || !netspeedProviders[args[0]] {
+		return fmt.Errorf("disallowed netspeed provider %v", args)
+	}
+	for _, a := range args[1:] {
+		if !isSafeNetspeedArg(a) {
+			return fmt.Errorf("disallowed netspeed argument %q", a)
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	// waveform's live heap stays near 20 MB, but under the default GOGC its garbage
+	// pushed the cgroup to ~250 MB; with the soft limit the unit peaked at 148 MB.
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin", "GOMEMLIMIT=64MiB"}
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// netspeed runs in the dashboard's cgroup: if a measurement outgrows MemoryMax,
+	// the kernel must kill netspeed, not the dashboard. Raising one's own child's
+	// score needs no privilege; failure only loses this preference.
+	_ = os.WriteFile(fmt.Sprintf("/proc/%d/oom_score_adj", cmd.Process.Pid), []byte("1000"), 0)
+	return cmd.Wait()
+}
+
+func isSafeNetspeedArg(a string) bool {
+	if a == "" || len(a) > 32 {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		c := a[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // RunSystemctlServices lists systemd service states read-only.

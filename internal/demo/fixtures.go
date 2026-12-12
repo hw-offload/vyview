@@ -31,6 +31,14 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			page.Sections = append(page.Sections, Section{"link", "WAN link", []string{"RX", "TX"}, []Record{
 				row("uplink", o.WANName, o.WANState, "Default-route interface in the example topology.", "/interfaces/"+o.WANName, o.WANRX, o.WANTX),
 			}})
+			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
+			page.Vitals = WANVitalsPlaceholder()
+			series := make(map[string]*Series, len(page.Series)+1)
+			for k, v := range page.Series {
+				series[k] = v
+			}
+			series["vitals"] = demoSpeedtestSeries()
+			page.Series = series
 		} else {
 			page = pages[path]
 		}

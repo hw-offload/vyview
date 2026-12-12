@@ -188,6 +188,38 @@ if (replay) {
   })
 }
 
+// Sections rendered as placeholders fetch their data once the page is shown.
+const loadAsyncSections = () => {
+  const scenario = new URLSearchParams(window.location.search).get('scenario')
+  for (const section of document.querySelectorAll('[data-async-src]')) {
+    if (section.dataset.loaded || section.dataset.loading) continue
+    const url = new URL(section.dataset.asyncSrc, window.location.origin)
+    if (url.origin !== window.location.origin) continue
+    if (scenario) url.searchParams.set('scenario', scenario)
+    section.dataset.loading = 'true'
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then((resp) => {
+        if (!resp.ok || resp.redirected) throw new Error(`HTTP ${resp.status}`)
+        return resp.text()
+      })
+      .then((html) => {
+        section.innerHTML = html
+        section.dataset.loaded = 'true'
+      })
+      .catch(() => {
+        section.dataset.failed = 'true'
+        section.querySelectorAll('[data-pending]').forEach((el) => { el.textContent = 'Not loaded' })
+        const note = section.querySelector('[data-async-status]')
+        if (note) note.textContent = 'These checks could not be loaded. Reload the page to try again.'
+      })
+      .finally(() => {
+        delete section.dataset.loading
+        section.removeAttribute('aria-busy')
+      })
+  }
+}
+loadAsyncSections()
+
 // Real-time SSE fragment updates in live router mode (strict CSP, zero eval).
 if (document.body.dataset.live === 'true' && typeof EventSource === 'function') {
   const path = window.location.pathname
@@ -254,6 +286,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
             cur.dataset.range === next.dataset.range) {
           continue
         }
+        // Async sections own their content after the first fetch; a re-render only has the placeholder.
+        if (cur.dataset.asyncSrc && cur.dataset.asyncSrc === next.dataset.asyncSrc) continue
         // Preserve active form inputs so typing or column toggles never reset.
         if (cur.matches('input, select, textarea')) {
           if (document.activeElement === cur || cur.hasAttribute('data-column-choice')) continue
@@ -297,6 +331,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
+        loadAsyncSections()
         if (openPaths) {
           for (const branch of main.querySelectorAll('[data-config-path]')) {
             branch.open = openPaths.has(branch.dataset.configPath)

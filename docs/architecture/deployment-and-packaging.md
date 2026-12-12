@@ -139,7 +139,7 @@ MemoryMax=32M
 ## 5. Build, Release & Upgrade Hygiene
 
 - **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w'`.
-- **Reproducible supply chain:** Pin Go and Node versions in `mise.toml`, lock dependencies in `go.sum` and `package-lock.json`, publish SHA-256 checksums (`SHA256SUMS.txt`) and CycloneDX SBOMs (`dist/`).
+- **Reproducible supply chain:** Pin Go and Node versions in `mise.toml`, lock dependencies in `go.sum` and `package-lock.json`, publish SHA-256 checksums (`SHA256SUMS`) and CycloneDX SBOMs (`dist/`).
 - **Schema upgrades:** Ring headers carry `format_version`. On a version bump, vyview initializes `vyview.vN.ring` and mounts the previous file read-only until expiry.
 - **Quick evaluation on a router (demo binary):** Copy `vyview-linux-arm64` to `/tmp/vyview` and launch a transient unit without modifying persistent router state:
   ```sh

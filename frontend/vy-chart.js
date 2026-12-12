@@ -184,7 +184,8 @@ class VyChart extends HTMLElement {
         dash: seriesDash(sm.label || '', i),
         width: isBtop ? 1.75 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
         fill: showFill ? hexToRgba(stroke, isBtop ? 0.22 : 0.16) : undefined,
-        points: { show: false },
+        points: payload.points === true ? { show: true, size: 6, width: 1.5 } : { show: false },
+        spanGaps: payload.points === true,
         value: (_u, raw) => formatUnit(raw, unit),
       }
       seriesOpts.push(sOpt)
@@ -290,7 +291,7 @@ class VyChart extends HTMLElement {
     if (!this._readout || !this._data || !this._meta) return
     const tsArr = this._data[0]
     if (!tsArr || tsArr.length === 0) {
-      this._readout.textContent = 'Waiting for live samples…'
+      this._readout.textContent = this._meta.emptyText || 'Waiting for live samples…'
       return
     }
     const i = idx != null && idx >= 0 && idx < tsArr.length ? idx : tsArr.length - 1

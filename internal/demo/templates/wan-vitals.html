@@ -1,0 +1,18 @@
+{{define "wan-vitals"}}<h2 id="wan-vitals-title" class="sr-only">Key vitals</h2><div class="kpi-grid wan-vitals-kpis">{{range .Metrics}}<article class="card kpi status-{{.Status}}">
+    <h3>{{.Name}}</h3>
+    <p class="kpi-value">{{.Value}}</p>
+    {{if .Detail}}<p class="muted">{{.Detail}}</p>{{end}}{{if eq .Status `pending`}}<span class="status-label" data-pending>Loading…</span>{{else}}<span class="status-label">{{template "status-icon" .Status}}{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else if eq .Status `critical`}}Critical{{else if eq .Status `info`}}Info{{else}}Unknown{{end}}</span>{{end}}
+  </article>{{end}}</div>
+{{range .Tables}}<section class="card analytics wan-vitals-table" aria-labelledby="vitals-{{.ID}}-title">
+  <div class="card-heading">
+    <h2 id="vitals-{{.ID}}-title">{{.Title}}</h2>{{with .Caption}}<span class="source">{{.}}</span>{{end}}
+  </div>
+  {{if .Rows}}<div class="table-wrap" tabindex="0" role="region" aria-label="{{.Title}} entries">
+    <table>
+      <thead>
+        <tr>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}</tr>
+      </thead>
+      <tbody>{{range .Rows}}<tr>{{range $i, $cell := .Cells}}{{if eq $i 0}}<th scope="row">{{$cell}}</th>{{else}}<td>{{$cell}}</td>{{end}}{{end}}{{if .State}}<td class="vitals-state">{{if .Status}}{{template "status-icon" .Status}}{{end}}{{.State}}</td>{{end}}</tr>{{end}}</tbody>
+    </table>
+  </div>{{else}}<p class="empty"{{if eq .Empty `Loading…`}} data-pending{{end}}>{{.Empty}}</p>{{end}}
+</section>{{end}}{{if .Updated}}<p class="muted wan-vitals-updated"{{if .Placeholder}} data-async-status{{end}}>{{.Updated}}</p>{{end}}{{end}}
