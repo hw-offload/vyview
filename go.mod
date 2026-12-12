@@ -1,6 +1,6 @@
 module github.com/mihakralj/vyview
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/mozilla-ai/any-llm-go v0.10.0
