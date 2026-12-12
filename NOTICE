@@ -1,0 +1,64 @@
+vyview
+Copyright 2026 Miha Kralj
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+vyview includes the third-party components below. Each remains under its
+own license; versions are pinned in go.mod, go.sum and package-lock.json.
+
+Web assets embedded in the vyview binary
+----------------------------------------
+
+IBM Plex Sans and IBM Plex Mono fonts
+  Copyright 2017 IBM Corp. with Reserved Font Name "Plex"
+  SIL Open Font License 1.1: internal/demo/assets/fonts/LICENSE.txt
+
+IBM Carbon icons (@carbon/icons), subset as SVG symbols
+  Copyright IBM Corp.
+  Apache License 2.0: internal/demo/assets/CARBON-LICENSE.txt
+
+uPlot, bundled into internal/demo/assets/vy-chart.js and uplot.css
+  Copyright (c) 2022 Leon Sorokin
+  MIT License: https://github.com/leeoniya/uPlot/blob/master/LICENSE
+
+Go modules linked into the vyview binary
+----------------------------------------
+
+github.com/anthropics/anthropic-sdk-go     Copyright 2023 Anthropic, PBC.          MIT
+github.com/bahlo/generic-list-go           Copyright (c) 2009 The Go Authors       BSD-3-Clause
+github.com/buger/jsonparser                Copyright (c) 2016 Leonid Bugaev        MIT
+github.com/invopop/jsonschema              Copyright (C) 2014 Alec Thomas          MIT
+github.com/mozilla-ai/any-llm-go           Copyright 2024 Mozilla AI               Apache-2.0
+github.com/openai/openai-go                Copyright 2025 OpenAI                   Apache-2.0
+github.com/pb33f/ordered-map/v2            pb33f ordered-map authors               Apache-2.0
+github.com/standard-webhooks/standard-webhooks/libraries
+                                           Copyright (c) 2023 Svix                 MIT
+github.com/tidwall/gjson                   Copyright (c) 2016 Josh Baker           MIT
+github.com/tidwall/match                   Copyright (c) 2016 Josh Baker           MIT
+github.com/tidwall/pretty                  Copyright (c) 2017 Josh Baker           MIT
+github.com/tidwall/sjson                   Copyright (c) 2016 Josh Baker           MIT
+go.yaml.in/yaml/v4                         Copyright 2011-2016 Canonical Ltd.      Apache-2.0
+                                           Copyright (c) 2006-2011 Kirill Simonov  MIT (libyaml port)
+golang.org/x/sync                          Copyright 2009 The Go Authors           BSD-3-Clause
+
+Each module's full license text is in its source at the pinned version.
+
+NOTICE of go.yaml.in/yaml/v4:
+
+  Copyright 2011-2016 Canonical Ltd.
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+Documentation galleries under docs/ embed icon artwork from IBM Carbon,
+VS Code Codicons, Material Sharp, Primer Octicons, Radix Icons, Remix Icon
+and Tabler Icons with each upstream license text alongside.
