@@ -1,0 +1,262 @@
+# semantic slot | ordered upstream-name candidates (not guaranteed semantic equivalents)
+# Names are normalized across --, _, case, and the library's size/line suffix.
+overview | dashboard, gauge, dashboard-reference
+health | pulse, activity, health-cross, vital-signs, monitor-heart, heart-pulse, heart
+interfaces | ethernet, ethernet-port, settings-ethernet, network-wired, port, plug-connected, plug, network, hub
+clients | network, chart-network, devices, users, group, people, person
+connections | arrows-left-right, connection-two-way, arrow-left-right, arrows-horizontal, sync, link
+routing | route, router, routing, directions, git-branch, share-2, share-1
+firewall | firewall, firewall-classic, shield, shield-lock, security
+vpn | vpn, vpn-connection, lock-keyhole, lock, lock-closed, shield-lock
+qos | sliders, settings-adjust, adjustments-horizontal, equalizer, mixer-horizontal, settings
+topology | diagram-project, chart-network, hierarchy, account-tree, git-merge, share-2
+redundancy | high-availability, network-4, switch, switch-camera, arrows-exchange, sync, layers
+services | server, container-services, dns, layers, stack
+acceleration | chip, microchip, cpu, memory, circuit-board, lightning-bolt, bolt
+system | router, bare-metal-server, server, desktop, computer, circuit-board
+configuration | settings, document-configuration, code, code-compare, file-code, file-text
+logs | list-timeline, list, activity-log, list-unordered, list-bullet, subject
+diagnostics | radar, stethoscope, inspect, troubleshoot, pulse, activity, magnifying-glass
+settings | settings, gear, cog, settings-3, gear-six
+search | search, magnifying-glass, zoom-in
+command | command, command-palette, keyboard-command-key, command-line, terminal
+menu | menu, three-bars, hamburger-menu
+more | more-horizontal, overflow-menu-horizontal, ellipsis, dots-horizontal, more-horiz, more, dots
+close | close, x, cross-1
+chevron-left | chevron-left, arrow-left-s, keyboard-arrow-left
+chevron-right | chevron-right, arrow-right-s, keyboard-arrow-right
+chevron-up | chevron-up, arrow-up-s, keyboard-arrow-up
+chevron-down | chevron-down, arrow-down-s, keyboard-arrow-down
+sidebar-collapse | side-panel-close, layout-sidebar-left-off, sidebar-collapse, panel-left-close, menu-fold, chevron-left
+sidebar-expand | side-panel-open, layout-sidebar-left, sidebar-expand, panel-left, menu-unfold, chevron-right
+external-link | launch, link-external, external-link, open-in-new, arrow-top-right
+permalink | link, link-1, insert-link
+pin | pin, pinned, pushpin, push-pin, drawing-pin
+unpin | pin-off, pinned-off, unpin, pin-slash, pushpin-off, drawing-pin-filled, drawing-pin
+fullscreen | maximize, screen-full, fullscreen, enter-full-screen, expand
+exit-fullscreen | minimize, screen-normal, fullscreen-exit, exit-full-screen, collapse
+user | user, account, person, avatar
+sign-in | login, sign-in, login-box, log-in, enter
+sign-out | logout, sign-out, logout-box, log-out, exit
+keyboard | keyboard, keyboard-keys, keyboard-o
+help | help, question, question-mark-circled, help-outline, question-mark, question-line
+theme-dark | moon, moon-clear, dark-mode, asleep
+theme-light | sun, sunny, light-mode, light
+theme-system | color-switch, color-mode, brightness-auto, desktop, monitor, display
+density-comfortable | row, rows, list-flat, list, view-agenda, table-rows, rows-spacing
+density-compact | row-collapse, rows, list, list-unordered, density-small, table-rows, row-spacing
+display-wall | screen, display, monitor, desktop, tv, device-tv, window, video-display
+reduced-motion | reduce-motion, pause, debug-pause, motion-sensor-off, animation, stop, accessibility
+clock | time, clock, clockface, time-1, timer
+calendar | calendar, calendar-today
+timezone | earth, globe, globe2, language, clock
+live | connection-signal, radio-tower, broadcast, rss, dot-filled, dot, dot-fill
+pause | pause, debug-pause, player-pause
+resume | play, play-arrow, debug-start, player-play, triangle-right
+refresh | renew, refresh, sync, reload, refresh-cw
+history | recently-viewed, history, clock, counter-clockwise-clock
+compare | compare, compare-arrows, diff, git-compare, columns, copy
+copy | copy, content-copy, copy-1, file-copy, files
+copy-done | document-tasks, clipboard-check, checklist, check, check-circled, checkmark
+export | document-export, export, download, file-download
+import | document-import, import, upload, cloud-upload, file-upload
+document | document, file, description, file-text
+image | image, file-media, photo, image-2
+filter | filter, filter-list, list-filter, mixer-horizontal
+filter-clear | filter-remove, filter-off, filter-x, filter-list-off, list-filter, cross-1
+sort | arrows-vertical, arrow-swap, arrow-both, sort, sort-by-alpha, arrow-up-down
+sort-ascending | sort-ascending, sort-asc, arrow-up, arrow-up-wide-short
+sort-descending | sort-descending, sort-desc, arrow-down, arrow-down-wide-short
+columns | column, columns, layout-columns, view-column, table
+view-table | table, table-chart, table-2, grid-on, rows
+view-tree | tree-view, list-tree, account-tree, folder-tree, hierarchy, share-2, workflow
+view-chart | chart-line, graph-line, graph, chart, show-chart, line-chart, bar-chart
+zoom-in | zoom-in, add-zoom, magnify-plus
+zoom-out | zoom-out, subtract-zoom, magnify-minus
+fit-view | fit-to-screen, screen-full, center-focus-strong, focus-3, zoom-scan, reset
+pan | touch-1, grabber, pan-tool, hand, drag-move, drag-pan, hand-stop
+legend | list-boxes, list-unordered, list-bullet, list, format-list-bulleted
+baseline | chart-average, graph-line, chart-line, graph, show-chart, line-chart, bar-chart
+status-ok | checkmark-outline, pass, check-circle, circle-check, check-circled, task-alt, check
+status-warning | warning-alt, warning, triangle-exclamation, alert-triangle, triangle-alert, exclamation-triangle, report-problem, alert
+status-critical | error-outline, error, x-circle, circle-x, cross-circled, cancel, close-circle, alert-octagon
+status-info | information, info, info-circle, info-circled
+status-unknown | help, question, question-mark-circled, help-outline, circle-question
+status-stale | time, history, clock, timer
+status-unavailable | connection-signal-off, debug-disconnect, plug-disconnected, cloud-offline, link-off, link-break-2, link-off
+status-unsupported | misuse-outline, mis-use, not-supported, block, circle-slash, slash, ban, prohibited
+status-unconfigured | checkbox, circle-outline, circle, square, checkbox-blank
+status-disabled | misuse-outline, mis-use, circle-slash, slash, block, prohibited
+status-standby | pause-outline, debug-pause, pause, pause-circle, player-pause
+status-idle | circle-outline, circle, dot, radio-button-unchecked, circle-small
+status-recovered | checkmark-outline, pass, check-circle, check-circled, circle-check, check
+status-partial | circle-dash, circle-half, circle-half-2, contrast, pie-chart, circle-dotted
+read-only | view, eye, visibility, lock, lock-closed
+redacted | document-security, lock, lock-closed, file-lock, shield-lock
+privacy | security, shield, verified-user, shield-check, person
+acknowledged | notification-off, bell-check, check-all, check, checkmark, check-circled
+threshold | meter, dashboard, gauge, horizontal-rule, dash, minus
+drift | compare, diff-modified, diff, difference, git-compare, update
+port-ethernet | ethernet, ethernet-port, settings-ethernet, network-wired, plug-connected, port, network, plug, hub
+port-sfp | fiber-optic, network-wired, port, plug, cable, input
+fiber | fiber-optic, cable, link, connection, plug-connected, plug
+vlan | layers, layers-2, layers-triple, stack, tag-group
+bridge | network-bridge, bridge, connection-two-way, git-merge, share-2, link
+bond | connection-two-way, link, link-1, git-merge, merge
+pppoe | plug, plug-connected, cable, power-cord
+tunnel | vpn-connection, vpn, tunnel, link, link-2, link-1
+loopback | direction-loop-left, arrow-uturn-left, arrow-u-turn-up, arrow-go-back, rotate, reload, redo
+interface-dummy | network-public, circuit-board, square-dashed, square, crop-square
+vrf | network-4, layers, split, layers-2, stack
+address | tag, location, map-pin, pin, label
+mac-address | chip, circuit-board, cpu, memory, id-card, badge
+prefix | subnet-acl-rules, network-3, network, lan, table, grid
+gateway | gateway, gateway-api, door-open, sign-out, exit, logout
+neighbor | connection, network-2, people, users, person, group
+download | arrow-down, download, arrow-downward
+upload | arrow-up, upload, arrow-upward
+bidirectional | arrows-horizontal, arrows-left-right, arrow-both, arrow-left-right, swap-horiz, sync
+link-connected | link, link-1, link-check, plug-connected, connection
+link-disconnected | unlink, link-off, debug-disconnect, link-break-2, plug-disconnected, link-2-off
+link-flap | connection-signal-off, arrows-exchange, pulse, sync, update, compare-arrows
+link-speed | meter, speed, dashboard, gauge, speedometer, bolt
+packet-error | data-error, error, x-circle, cross-circled, file-alert, file-x
+packet-drop | data-error, arrow-down, cloud-off, cloud-offline, inbox, download
+optical-power | light, lightbulb, light-bulb, sun, bulb, wb-incandescent
+voltage | flash, zap, bolt, lightning-bolt, thunderbolt, electric-bolt
+current | lightning, flash, zap, bolt, lightning-bolt, thunderbolt
+internet | earth, globe, globe2, world, language
+router | router, router-wireless, network-wired, server, circuit-board, desktop, share-2
+switch | switch-layer-2, switch-layer-3, network-switch, server, dns, circuit-board, share-2
+access-point | wifi, wi-fi, wifi-tethering, broadcast, radio-tower, rss, connection-signal
+modem | modem, router, router-wireless, server, circuit-board, desktop
+ont | edge-device, router, router-wireless, server, circuit-board, desktop
+site | building, building-2, organization, home, home-2, location-city
+client-group | group, users, people, person, devices
+laptop | laptop, device-laptop, laptop-2, computer, desktop
+desktop | desktop, devices-pc, device-desktop, computer, monitor, screen, window, desktop-tower
+server | bare-metal-server, server, dns, desktop, stack
+nas | data-volume, storage, database, device-desktop, server, archive
+phone | mobile, device-mobile, phone, smartphone, mobile-phone
+tablet | tablet, device-tablet, tablet-android, device-mobile, mobile
+printer | printer, print, file, reader
+camera | camera, device-camera, camera-video, video-camera, videocam
+television | tv, television, screen, device-desktop, desktop, monitor
+game-console | game-console, game, device-gamepad, sports-esports, gamepad, controller, rocket
+iot-device | iot-platform, network-1, devices, device-desktop, circuit-board, component-1
+plc | edge-device, chip, circuit-board, cpu, memory, component-1
+hmi | screen, dashboard, device-desktop, monitor-dashboard, desktop, computer
+industrial-io | ibm-cloud-direct-link-1-connect, circuit-board, input-output, input, plug, component-1
+industrial-drive | motor, engine, settings, gear, cog, component-1
+sensor | sensor, sensors, circuit-board, radio-tower, broadcast, target, component-1
+industrial-robot | bot, bot-2, robot, smart-toy, hub, component-1
+device-unknown | unknown, device-unknown, devices, question, question-mark-circled, help-outline, device-desktop
+route-static | route, router, pin, pinned, push-pin, drawing-pin
+route-dynamic | flow-branch, route, git-branch, account-tree, share-2
+route-lookup | search-locate, route, search, search-check, magnifying-glass
+next-hop | direction-right-01, arrow-right, arrow-forward
+ecmp | split, flow-branch, git-branch, share-2, alt-route, arrows-split
+routing-peer | network-2, connection, link, link-1, hub
+route-churn | flow-stream, pulse, activity, timeline, update, arrows-exchange
+policy-route | flow-conditional, rule, checklist, route, account-tree, share-2
+rule-accept | checkmark, check, check-circle, check-circled, shield-check
+rule-drop | misuse-outline, mis-use, block, circle-slash, slash, ban, prohibited
+rule-reject | undo, arrow-left, arrow-back, arrow-back-up
+rule-log | document, output, file-text, subject, reader
+rule-stateful | flow-sequence, workflow, git-merge, account-tree, link, link-1
+rule-unused | document-unknown, history, clock, timer, file-question
+rule-group | tag-group, group-by-ref-type, group, layers, stack
+nat | connection-two-way, arrows-horizontal, arrow-left-right, arrow-both, swap-horiz
+flowtable | flow-data, table, table-chart, table-2, rows
+security-check | security, shield-check, verified-user, verified, shield, check-circled
+exposed-service | security-services, shield-off, warning, report-problem, shield-x, exclamation-triangle
+dns-bypass | flow-branch, route, git-branch, alt-route, share-2
+key-public | password, key, key-1, vpn-key
+handshake | partnership, handshake, workspace-trusted, link, link-1
+encryption | locked, lock, lock-closed, shield-lock
+rekey | password, key, key-1, vpn-key
+certificate | certificate, verified, workspace-trusted, badge, file-certificate, id-card
+high-availability | high-availability, layers, network-4, server, stack, dns
+state-sync | data-sharing, sync, arrows-exchange, update, refresh, renew
+wan-failover | flow-branch, git-branch, route, alt-route, share-2
+ring | network-4, circle-outline, circle, circle-dashed, radio-button-unchecked
+ring-open | incomplete, circle-dash, circle-dotted, broken-image, circle, update
+blocked-link | connection-signal-off, debug-disconnect, link-off, link-break-2, block, slash
+container | container-software, container, package, deployed-code, cube, box, archive
+container-image | container-image, package, layers, stack, deployed-code
+dhcp | network-3, network, account-tree, hub, share-2, symbol-property
+address-pool | data-table, table, table-chart, table-2, grid, grid-on
+lease | document, calendar, file-text, event, reader
+dns | dns-services, dns, globe, globe2, world, language
+cache | data-backup, database, archive, layers, stack
+time-sync | time, sync, clock, timer, update
+precision-clock | time, watch, clock, timer
+terminal | terminal, command-line, code, code-1
+discovery | connection-signal, radio-tower, broadcast, rss, share-2
+router-advertisement | connection-signal, radio-tower, broadcast, rss, router, share-2
+dynamic-dns | dns-services, globe, globe2, world, language
+port-mapping | connection-two-way, arrow-both, arrow-left-right, swap-horiz, link-1
+metrics | chart-line, graph, monitoring, bar-chart, graph-line
+socket | plug, plug-connected, debug-disconnect, power-cord, link, link-1
+source-netlink | connection, network, circuit-board, hub, share-2
+source-file | document, file, file-text, description
+source-api | api, code, code-1, webhook, brackets, integration
+collector | data-collection, dashboard, pulse, activity, bar-chart
+mcp | plug, plug-connected, extensions, extension, component-1, hub
+cpu | chip, cpu, circuit-board, memory, developer-board
+memory | chip, memory, circuit-board, cpu, developer-board
+temperature | temperature, thermometer, temperature-half, device-thermostat, symbol-numeric, bar-chart
+fan | fan, cyclone, sync, reload, update
+storage | storage, hard-drive, database, device-hdd, archive, save
+emmc | chip, sd-card, sd-storage, circuit-board, memory, archive
+usb-storage | usb, usb-drive, device-usb, save, archive
+datastore | data-base, database, database-2, storage, archive
+storage-integrity | data-check, database-check, verified, pass, check-circled, check
+write-rate | data-volume, database-import, save, download, file-download
+boot-image | boot-volume, package, disc, album, archive
+boot-current | play, debug-start, triangle-right, play-arrow, player-play
+boot-next | skip-forward, debug-step-over, arrow-right, skip-next, track-next
+process | application, server-process, processes, memory, cpu, component-1
+system-unit | service-desk, server, settings, gear, component-1
+kernel | chip, circuit-board, developer-board, cpu, memory, component-1
+interrupt | flow-branch, git-branch, bolt, zap, lightning-bolt, thunderbolt
+pressure | meter, dashboard, speed, gauge, bar-chart
+queue | query-queue, list-ordered, list-numbered, format-list-numbered, list-bullet, list-numbers
+shaper | settings-adjust, filter, filter-list, adjustments-horizontal, mixer-horizontal
+latency | time, clock, clockface, timer, timer-2
+jitter | activity, pulse, timeline, line-chart, bar-chart
+packet-loss | data-error, error, cloud-off, cloud-offline, circle-slash, slash
+ecn | warning-alt, warning, exclamation-triangle, report-problem, alert-triangle
+traffic-bulk | data-set, package, boxes, deployed-code, cube, box, archive
+traffic-best-effort | data-1, file, article, file-text, document
+traffic-video | video, device-camera-video, videocam, video-camera, movie
+traffic-voice | microphone, mic, mic-2, unmute, speaker-loud
+hardware-path | chip, cpu, memory, circuit-board, developer-board
+software-path | application, code, code-1, terminal
+offload-bypass | flow-branch, git-branch, route, alt-route, share-2
+crypto-accelerator | security, shield-lock, lock, lock-closed, verified-user
+buffer-pool | data-set, layers, database, stack
+zero-copy | connection-two-way, arrow-right, arrow-forward, arrow-up-right
+shunt | flow-branch, git-branch, route, alt-route, share-2
+config-tree | tree-view, list-tree, account-tree, folder-tree, hierarchy, share-2
+code | code, code-1, terminal
+json | json, json-reference, json-file, bracket, code-json, data-object, code, code-1
+diff | compare, diff, file-diff, difference, columns
+diff-added | add, diff-added, diff-add, plus, file-plus
+diff-removed | subtract, diff-removed, diff-remove, minus, remove, file-minus
+diff-changed | compare, diff-modified, diff, difference, update
+commit | version, git-commit, commit, commit-horizontal, dot
+commit-confirmed | task-approved, verified, pass, check-circled, check
+comment | chat, comment, message, chat-bubble, mode-comment
+audit-source | document-import, git-pull-request, history, input, enter, file-import
+event | event, calendar, timeline, activity-log, history
+notification | notification, bell, notifications
+log-line | document, output, file-text, subject, reader
+reboot-event | restart, debug-restart, refresh, sync, reload, update
+probe-target | target, target-2, gps-fixed, location, circle, crosshair-1
+traceroute | flow-sequence, route, git-branch, account-tree, share-2
+speed-test | meter, dashboard, speed, gauge, speedometer
+connectivity-chain | connection, link, link-1, linked-services, link-2
+first-failure | error-outline, error, alert-circle, exclamation-triangle, warning, report-problem
+no-results | search, search-off, magnifying-glass, zoom-cancel
+no-data | chart-line, graph, bar-chart, insert-chart, show-chart

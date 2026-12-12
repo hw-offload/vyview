@@ -12,6 +12,10 @@
     "build:demo:css": "unocss 'internal/demo/templates/*.html' -o internal/demo/assets/utilities.css --config uno.config.ts",
     "build:charts": "node scripts/build-charts.js",
     "build:icons": "node scripts/build-icons.js",
+    "build:icon-gallery": "node scripts/build-icon-gallery.js",
+    "build:icon-gallery:community": "node scripts/build-icon-gallery.js --public && cp dist/icon-comparison.html docs/icon-comparison.html",
+    "test:icon-gallery": "node --test scripts/icon-gallery/*.test.js",
+    "test:icon-gallery:browser": "playwright test --config=scripts/icon-gallery/playwright.config.js",
     "test:browser": "playwright test"
   },
   "devDependencies": {
