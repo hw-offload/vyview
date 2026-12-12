@@ -83,7 +83,7 @@ Every local socket's reachability, last success timestamp, and error count are s
 | --- | --- | --- | --- |
 | **Kea DHCPv4 / DHCPv6** | `/run/kea/dhcp4-ctrl.sock`, `dhcp6-ctrl.sock` (JSON) | `lease4-get-all`, `lease6-get-all`, `stat-lease4-get`, `statistic-get-all` | `30 s` |
 | **strongSwan IPsec** | `/run/charon.vici` (pure-Go VICI client) | `list-sas` only (no initiate/terminate) | `10 s` |
-| **Podman containers** (`set container`) | `/run/podman/podman.sock` or `/run/user/<uid>/podman/podman.sock` (HTTP-over-UNIX, `GET` only) | `GET /libpod/containers/json`, `GET /libpod/containers/{id}/stats?stream=false` (read-only status, image, uptime, CPU/mem/net; no start/stop/exec) | `10–30 s` |
+| **Podman containers** (`set container`) | `vyview-probe` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, and `/containers/{hex-id}/json`. Only selected runtime fields leave the probe; no start/stop/exec. | On Services request; `10–30 s` refresh target |
 | **Suricata** *(optional)* | `eve.json` stats tail or UNIX socket | `dump-counters` (verdict summaries only) | `10 s` |
 
 ### 3.3 Allowlisted Read-Only Executables (No Shell)

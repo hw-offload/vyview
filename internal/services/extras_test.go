@@ -2,14 +2,11 @@ package services
 
 import (
 	"context"
-	"net"
-	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 	"testing/fstest"
 
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/containers"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
@@ -89,32 +86,29 @@ vpn {
 		t.Fatalf("unexpected IPsec peers: %+v", peers)
 	}
 
-	// Config fallback when podman.sock does not exist.
-	cfgConts := CollectContainers(context.Background(), "/nonexistent/podman.sock", cfg)
-	if len(cfgConts) != 1 || cfgConts[0].Name != "pihole" || cfgConts[0].Source != "config.boot" {
-		t.Fatalf("unexpected fallback containers: %+v", cfgConts)
+	// Config fallback when vyview-probe cannot reach Podman.
+	unavailable := func(context.Context) (containers.Snapshot, error) {
+		return containers.Snapshot{}, containers.ErrUnavailable
+	}
+	for _, fetch := range []ContainerFetcher{nil, unavailable} {
+		cfgConts := CollectContainers(context.Background(), fetch, cfg)
+		if len(cfgConts) != 1 || cfgConts[0].Name != "pihole" || cfgConts[0].Source != "config.boot" {
+			t.Fatalf("unexpected fallback containers: %+v", cfgConts)
+		}
 	}
 
-	// Live podman.sock mock round-trip.
-	dir, err := os.MkdirTemp("", "vypod-*")
-	if err != nil {
-		t.Fatal(err)
+	// Live snapshot from vyview-probe.
+	live := func(context.Context) (containers.Snapshot, error) {
+		return containers.Snapshot{Containers: []containers.Container{
+			{Name: "adguard", Image: "adguard/adguardhome:latest", State: "running", Status: "Up 4 days", Networks: []containers.Attachment{{Network: "lan"}}},
+			{Name: "node-exporter", Image: "prom/node-exporter", State: "running", HostNetwork: true},
+		}}, nil
 	}
-	defer os.RemoveAll(dir)
-	sock := filepath.Join(dir, "pod.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"Names":["/adguard"],"Image":"adguard/adguardhome:latest","State":"running","Status":"Up 4 days","Networks":["lan"]}]`))
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	defer srv.Close()
-
-	liveConts := CollectContainers(context.Background(), sock, cfg)
-	if len(liveConts) != 1 || liveConts[0].Name != "adguard" || liveConts[0].State != "running" || liveConts[0].Source != "podman.sock" {
+	liveConts := CollectContainers(context.Background(), live, cfg)
+	if len(liveConts) != 2 || liveConts[0].Name != "adguard" || liveConts[0].State != "running" || liveConts[0].Network != "lan" || liveConts[0].Source != "podman.sock" {
 		t.Fatalf("unexpected live podman containers: %+v", liveConts)
+	}
+	if liveConts[1].Network != "host" || liveConts[1].Status != "running" {
+		t.Fatalf("unexpected host-network container: %+v", liveConts[1])
 	}
 }

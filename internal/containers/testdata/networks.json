@@ -1,0 +1,4 @@
+[
+ {"name":"iot","id":"b1","driver":"macvlan","network_interface":"eth2","created":"2026-12-01T00:00:00Z","subnets":[{"subnet":"192.168.50.0/24","gateway":"192.168.50.1"}],"ipv6_enabled":false,"internal":false,"dns_enabled":false,"options":{"mode":"bridge"},"labels":{"secret":"SUPER-SECRET-NETLABEL"}},
+ {"name":"services","id":"a1","driver":"bridge","network_interface":"pod-services","created":"2026-12-01T00:00:00Z","subnets":[{"subnet":"172.16.10.0/24","gateway":"172.16.10.1"}],"ipv6_enabled":false,"internal":false,"dns_enabled":true}
+]

@@ -8,7 +8,7 @@ The live preview shows the scheduled connectivity chain, probe targets and histo
 
 ## Layout & Key Views
 
-The section groups everything that describes the path to the internet. It answers the ISP-versus-local question first, then usage and history. Sub-views:
+The section groups everything that describes the path to the internet. It answers the ISP-versus-local question first, then usage and history. The [target navigation catalogue](../information-architecture.md#target-navigation-catalogue) names its subviews `status`, `quality`, `usage`, `outages`, `address`, `speedtest`, and `exposure`; these names do not introduce routes by themselves. Sub-views:
 
 - **Reachability & Quality:** IPv4 and IPv6 per-target results for the **ISP first hop**, **anycast A**, and **anycast B**, with loss, RTT, jitter, and the loaded-latency delta when utilization is above `70 %`. The attribution line states *local*, *ISP*, or *upstream* and the evidence behind it. Starting thresholds: latency `200 ms` warn / `500 ms` down; loss `10 %` warn / `20 %` down. The step-by-step chain from [Diagnostics](15-diagnostics.md) is embedded here.
 - **Throughput & Usage:** Live RX/TX as `%` of the configured plan, then `24 h`, `30 d`, and billing-cycle totals. Windows `10m` / `1h` / `24h`; `30d` is a drill-down.
@@ -16,6 +16,7 @@ The section groups everything that describes the path to the internet. It answer
 - **Public IP:** IPv4 and IPv6 external addresses, last-changed timestamp, change history, ISP and ASN, reverse DNS, and a **CGNAT** warning when the WAN address is in `100.64.0.0/10` or RFC 1918 space. Persisted public-IP change log.
 - **Speed Tests:** One provider, scheduled (daily, off-peak), results labelled **router-originated** with down/up, loaded and unloaded latency, and timestamp. On-box results read low when the router CPU is the bottleneck, so the view says so and prefers a LAN host or container as the runner. No on-demand test button.
 - **Link:** DHCPv4 and DHCPv6-PD lease remaining versus total, PPPoE uptime and last reconnect, or WAN tunnel state.
+- **Exposure:** Scheduled scan differences and RBL results, reusing the evidence and limits in [Firewall & NAT](06-firewall-nat.md). External exposure needs an outside vantage point; opening the view never starts a scan or lookup.
 
 ---
 
