@@ -36,7 +36,6 @@ type Provider struct {
 	Probe          *probe.Client
 	Diag           *diag.Collector
 	ConfigRoot     fs.FS
-	PodmanSock     string
 	JournalFn      func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
 	RoutingFn      func(ctx context.Context) (routing.Snapshot, error)
 	ServicesFn     func(ctx context.Context) services.Snapshot
@@ -2333,7 +2332,11 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	}
 
 	// Tab 3: Podman containers.
-	conts := services.CollectContainers(ctx, p.PodmanSock, cfgRoot)
+	var fetchContainers services.ContainerFetcher
+	if p.Probe != nil {
+		fetchContainers = p.Probe.Containers
+	}
+	conts := services.CollectContainers(ctx, fetchContainers, cfgRoot)
 	for i, ct := range conts {
 		st := "Healthy"
 		switch strings.ToLower(ct.State) {

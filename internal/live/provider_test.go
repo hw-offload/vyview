@@ -830,7 +830,6 @@ func TestLiveFirewallMatrixSecurityAndServicesDepth(t *testing.T) {
 	})
 
 	prov := NewProvider(store)
-	prov.PodmanSock = "/nonexistent/podman.sock"
 	prov.ConfigRoot = fstest.MapFS{
 		"config/config.boot": {Data: []byte(`firewall {
   ipv4 {

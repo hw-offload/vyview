@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/containers"
 	vyexec "github.com/mihakralj/vyview/internal/exec"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	ConntrackPath string   // defaults to /proc/net/nf_conntrack
 	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
 	VerifyFn      func(ctx context.Context, user, pass string) error
+	PodmanSock    string // defaults to containers.DefaultSocketPath
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -133,6 +135,17 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CollectDataplane(r.Context()))
+	})
+	podman := &containers.Source{SocketPath: s.PodmanSock, Timeout: time.Second}
+	mux.HandleFunc("GET /v1/containers", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
+		defer cancel()
+		snap, err := podman.Collect(ctx)
+		if err != nil {
+			http.Error(w, "podman unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, snap)
 	})
 	mux.HandleFunc("POST /v1/auth", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -281,6 +294,13 @@ func (c *Client) Module(ctx context.Context, iface string) (ModuleInfo, error) {
 func (c *Client) Dataplane(ctx context.Context) (DataplaneSnapshot, error) {
 	var out DataplaneSnapshot
 	err := c.getJSON(ctx, "/v1/dataplane", &out)
+	return out, err
+}
+
+// Containers returns the read-only Podman snapshot collected by vyview-probe.
+func (c *Client) Containers(ctx context.Context) (containers.Snapshot, error) {
+	var out containers.Snapshot
+	err := c.getJSON(ctx, "/v1/containers", &out)
 	return out, err
 }
 

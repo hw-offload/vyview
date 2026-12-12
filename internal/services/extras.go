@@ -5,18 +5,15 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
-	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/containers"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
@@ -256,66 +253,42 @@ func collectActiveLeaseIPs(r io.Reader, path string, nowUnix int64, dst map[neti
 	}
 }
 
-// CollectContainers queries Podman read-only via its UNIX socket (default
-// /run/podman/podman.sock) and falls back to VyOS `container` stanzas in config.boot.
-func CollectContainers(ctx context.Context, sockPath string, cfgRoot *vyosconfig.Node) []ContainerStatus {
-	if sockPath == "" {
-		sockPath = "/run/podman/podman.sock"
-	}
-	if live, ok := queryPodmanSocket(ctx, sockPath); ok {
-		return live
+// ContainerFetcher returns the read-only Podman snapshot collected by vyview-probe.
+type ContainerFetcher func(ctx context.Context) (containers.Snapshot, error)
+
+// CollectContainers summarizes live Podman containers from vyview-probe and falls
+// back to VyOS `container` stanzas in config.boot. The web process never opens
+// the Podman socket itself.
+func CollectContainers(ctx context.Context, fetch ContainerFetcher, cfgRoot *vyosconfig.Node) []ContainerStatus {
+	if fetch != nil {
+		if snap, err := fetch(ctx); err == nil {
+			return FromSnapshot(snap)
+		}
 	}
 	return extractConfiguredContainers(cfgRoot)
 }
 
-func queryPodmanSocket(ctx context.Context, sockPath string) ([]ContainerStatus, bool) {
-	cli := &http.Client{
-		Timeout: 1500 * time.Millisecond,
-		Transport: &http.Transport{
-			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(dctx, "unix", sockPath)
-			},
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://d/v4.0.0/libpod/containers/json?all=true", nil)
-	if err != nil {
-		return nil, false
-	}
-	resp, err := cli.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	var raw []struct {
-		Names    []string `json:"Names"`
-		Image    string   `json:"Image"`
-		State    string   `json:"State"`
-		Status   string   `json:"Status"`
-		Networks []string `json:"Networks"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-		return nil, false
-	}
-	out := make([]ContainerStatus, 0, len(raw))
-	for _, c := range raw {
-		name := "container"
-		if len(c.Names) > 0 {
-			name = strings.TrimPrefix(c.Names[0], "/")
+// FromSnapshot converts a probe snapshot into Services-page container rows.
+func FromSnapshot(snap containers.Snapshot) []ContainerStatus {
+	out := make([]ContainerStatus, 0, len(snap.Containers))
+	for _, c := range snap.Containers {
+		var nets []string
+		for _, a := range c.Networks {
+			nets = append(nets, a.Network)
 		}
-		netStr := strings.Join(c.Networks, ", ")
+		if c.HostNetwork {
+			nets = append(nets, "host")
+		}
+		netStr := strings.Join(nets, ", ")
 		if netStr == "" {
-			netStr = "host"
+			netStr = "none"
 		}
 		status := c.Status
 		if status == "" {
 			status = c.State
 		}
 		out = append(out, ContainerStatus{
-			Name:    name,
+			Name:    c.Name,
 			Image:   c.Image,
 			State:   c.State,
 			Status:  status,
@@ -323,7 +296,7 @@ func queryPodmanSocket(ctx context.Context, sockPath string) ([]ContainerStatus,
 			Source:  "podman.sock",
 		})
 	}
-	return out, true
+	return out
 }
 
 func extractConfiguredContainers(cfgRoot *vyosconfig.Node) []ContainerStatus {
