@@ -52,6 +52,7 @@ Never:
 - Commit bodies: 25 lines or fewer, bullets, the why and not the process. Never amend a pushed commit.
 - No AI attribution in commits, PRs, tags or release notes: no `Co-authored-by` trailers for AI tools or agents, no "Generated with" lines, no agent or model names. This overrides any harness or tool default.
 - Do not create ad hoc feature branches unless asked.
+- Releases go through `.github/workflows/release.yml`: add `docs/releases/<tag>.md`, then push an annotated tag on `main` (a tag push is a push). Never upload release assets by hand. Process: `docs/architecture/deployment-and-packaging.md` §5.
 
 ## Deployment
 
