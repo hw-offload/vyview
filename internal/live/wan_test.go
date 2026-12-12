@@ -2,6 +2,8 @@ package live
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -114,6 +116,9 @@ func TestInternetVitalsLoadOutsidePageRender(t *testing.T) {
 	if k := kpis["Download"]; k.Value != "—" || k.Detail != "Speed tests are not configured" {
 		t.Fatalf("download without netspeed = %+v", k)
 	}
+	if v.Refresh != 0 {
+		t.Fatalf("idle vitals must not ask the browser to refresh, got %ds", v.Refresh)
+	}
 	if _, ok := p.QuerySeries(context.Background(), "wan:speedtest", "live"); !ok {
 		t.Fatal("wan:speedtest series unavailable")
 	}
@@ -137,5 +142,56 @@ func TestInternetVitalsWithoutIPv6DefaultRoute(t *testing.T) {
 		if k.Name == "WAN IPv4" && !strings.Contains(k.Detail, "CGNAT") {
 			t.Fatalf("shared address space must be flagged as CGNAT: %+v", k)
 		}
+	}
+}
+
+func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "netspeed")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	providers, err := wan.SelectSpeedProviders("fastly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tester, err := wan.NewSpeedTester(bin, providers, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tester.FirstDelay = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { tester.Run(ctx); close(stopped) }()
+	t.Cleanup(func() { cancel(); <-stopped })
+	for deadline := time.Now().Add(2 * time.Second); tester.Status().Next.IsZero(); {
+		if time.Now().After(deadline) {
+			t.Fatal("speed-test scheduler did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	p := NewProvider(ring.NewStore(10))
+	p.WAN = &wan.Service{
+		Root:     fstest.MapFS{},
+		Tracking: func(context.Context) ([]byte, error) { return nil, nil },
+		Sources:  func(context.Context) ([]byte, error) { return nil, nil },
+		Speed:    tester,
+		TTL:      time.Minute,
+	}
+	v, err := p.WANVitals(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table demo.VitalsTable
+	for _, tb := range v.Tables {
+		if tb.ID == "speed" {
+			table = tb
+		}
+	}
+	if table.Empty != "First run in progress: measuring fastly." {
+		t.Fatalf("opening vitals before the first run: speed table = %q", table.Empty)
+	}
+	if v.Refresh <= 0 {
+		t.Fatal("vitals measuring a speed test must ask the browser to refresh")
 	}
 }

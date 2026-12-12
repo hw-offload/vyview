@@ -336,14 +336,14 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 | Speed-test row shows `Failed · signal: killed` | netspeed exceeded the unit's `MemoryMax` and the kernel stopped it; the dashboard keeps running. Confirm with `sudo journalctl -k \| grep -i oom`, then raise the limit with `sudo systemctl edit vyview` (`[Service]` and `MemoryMax=256M`) or drop `waveform` from `--speedtest-providers` ([§12.3](#123-data-volume-and-privacy)). |
 | `/usr/local/bin/vyview has no -netspeed flag; bandwidth tests need vyview v0.1.5 or later (--version v0.1.5).` | The downloaded or `--local` vyview predates bandwidth tests. Rerun with `--version v0.1.5` or a newer local build. |
 | Log line `speed tests disabled: ...` | vyview runs without bandwidth tests. `stat <path>: no such file or directory` or `is not an executable file` means the netspeed binary is missing; re-run the installer with `--netspeed`. `unknown speed-test provider "<name>"` means a misspelled `--speedtest-providers` entry. |
-| **WAN → Vitals** shows `Speed tests are not configured` | Install with `--netspeed` ([§12](#12-optional-bandwidth-tests)). Once enabled, the cards show `First run at <time> UTC` until the first run, five minutes after the service starts. |
+| **WAN → Vitals** shows `Speed tests are not configured` | Install with `--netspeed` ([§12](#12-optional-bandwidth-tests)). Once enabled, the cards show `First run at <time> UTC` until the first run, which starts five minutes after the service starts or as soon as **WAN → Vitals** is opened, whichever comes first. |
 | vyview is missing after a VyOS image upgrade | Read `/var/log/vyview-boot-install.log`. Confirm that `/config/user-data/vyview/` contains `vyview` and `install.sh`, and that the hook block exists in `/config/scripts/vyos-postconfig-bootup.script`. |
 
 ---
 
 ## 12. Optional: Bandwidth Tests
 
-**WAN → Vitals** can show scheduled download and upload measurements. vyview runs [`netspeed`](https://github.com/mihakralj/ookla-cli) once per interval, one provider after another, shows each provider's result, and keeps only the medians across providers as history in `vyview.ring`. Tests run on the schedule only; opening the page never starts one. Without `--netspeed`, no bandwidth tests run and the Vitals cards read *Speed tests are not configured*.
+**WAN → Vitals** can show scheduled download and upload measurements. vyview runs [`netspeed`](https://github.com/mihakralj/ookla-cli) once per interval, one provider after another, shows each provider's result, and keeps only the medians across providers as history in `vyview.ring`. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. Without `--netspeed`, no bandwidth tests run and the Vitals cards read *Speed tests are not configured*.
 
 > **Warning:** These tests saturate the WAN link and can transfer many gigabytes per run. Read [§12.3](#123-data-volume-and-privacy) before enabling them on a metered, capped or shared connection.
 
@@ -379,7 +379,7 @@ To run fewer providers or run less often:
 curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --netspeed ./netspeed --speedtest-providers ookla,fastly --speedtest-interval 6h
 ```
 
-The first run starts five minutes after vyview starts; later runs follow the interval. Confirm the schedule in the log:
+The first run starts five minutes after vyview starts, or as soon as a signed-in user opens **WAN → Vitals**, whichever comes first. Later runs follow the interval from the start of the first run. Every service restart, including an upgrade, schedules a new first run. Confirm the schedule in the log:
 
 ```sh
 sudo journalctl -u vyview | grep 'WAN speed tests'
@@ -404,7 +404,7 @@ Each provider runs with the limits below. Volume grows with link speed; the esti
 - Other traffic on the link slows down during a run, and a busy link lowers the results.
 - Results are measured from the router and can read low when the router's CPU, not the link, is the bottleneck.
 - The router's public IP address is visible to every provider. **M-Lab publishes its raw measurement records, including the public IP address, indefinitely and without opt-out** ([M-Lab privacy policy](https://www.measurementlab.net/privacy/)). Leave `mlab` out of `--speedtest-providers` to avoid this. vyview never passes netspeed's `--share` options.
-- netspeed runs inside `vyview.service` with `GOMEMLIMIT=64MiB`. Measured on a 1 Gb/s link, each provider alone peaks at `13–20 MB`, except `waveform` (about `250 MB` without the limit); during a full run the whole unit, dashboard included, peaked at `148 MB`. The installer therefore raises `MemoryMax` to `192M` when `waveform` is selected. If a run still exceeds the limit, the kernel kills netspeed (vyview sets its `oom_score_adj` to `1000`), `OOMPolicy=continue` keeps the dashboard running, and that provider is recorded as failed.
+- netspeed runs inside `vyview.service` with `GOMEMLIMIT=64MiB`. Measured on a 1 Gb/s link, each provider alone peaks at `13–20 MB`, except `waveform` (about `250 MB` without the limit); during a full run the whole unit, dashboard included, peaked at `148–164 MB`. The installer therefore raises `MemoryMax` to `192M` when `waveform` is selected. If a run still exceeds the limit, the kernel kills netspeed (vyview sets its `oom_score_adj` to `1000`), `OOMPolicy=continue` keeps the dashboard running, and that provider is recorded as failed.
 
 ### 12.4 Check the Results
 

@@ -103,6 +103,7 @@ type WANVitals struct {
 	Tables      []VitalsTable
 	Updated     string
 	Placeholder bool
+	Refresh     int // seconds until the browser fetches the fragment again; 0 = never
 }
 
 type VitalsTable struct {

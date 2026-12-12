@@ -44,3 +44,24 @@ test('WAN vitals show scenario states and a failed load', async ({ page }) => {
   await expect(vitals.getByText('These checks could not be loaded. Reload the page to try again.')).toBeVisible()
   await expect(vitals.getByText('Loading…')).toHaveCount(0)
 })
+
+test('WAN vitals refresh themselves while a speed test is measuring', async ({ page }) => {
+  let calls = 0
+  await page.route('**/fragments/wan/vitals*', (route) => {
+    calls++
+    if (calls === 2) return route.fulfill({ status: 503, body: 'restarting' })
+    const body = calls === 1
+      ? '<article class="kpi"><p class="kpi-value">904 Mb/s</p></article><p class="empty">First run in progress: measuring fastly.</p><p class="muted wan-vitals-updated" data-async-refresh="1">Checked 21:33:10 UTC</p>'
+      : '<p class="empty">Run at 21:36 UTC</p><p class="muted wan-vitals-updated">Checked 21:36:10 UTC</p>'
+    return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body })
+  })
+  await page.goto('/internet')
+  const vitals = page.locator('#wan-vitals')
+  await expect(vitals.getByText('First run in progress: measuring fastly.')).toBeVisible()
+  await expect.poll(() => calls).toBe(2)
+  await expect(vitals).not.toHaveAttribute('data-failed')
+  await expect(vitals.getByText('904 Mb/s')).toBeVisible()
+  await expect(vitals.getByText('Run at 21:36 UTC')).toBeVisible()
+  await page.waitForTimeout(1500)
+  expect(calls).toBe(3)
+})

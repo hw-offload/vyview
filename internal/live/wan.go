@@ -12,6 +12,10 @@ import (
 	"github.com/mihakralj/vyview/internal/wan"
 )
 
+// vitalsRefreshWhileMeasuring is how often, in seconds, an open WAN page
+// re-fetches vitals while a speed test runs. Network checks stay cached by TTL.
+const vitalsRefreshWhileMeasuring = 15
+
 // WANVitals collects the /internet key vitals for the async fragment. Page
 // renders only show the placeholder, so SSE re-renders never touch the network.
 func (p *Provider) WANVitals(ctx context.Context, _ string) (demo.WANVitals, error) {
@@ -32,6 +36,9 @@ func (p *Provider) WANVitals(ctx context.Context, _ string) (demo.WANVitals, err
 	down, up := speedKPIs(v.Speed)
 	out.Metrics = append(out.Metrics, down, up)
 	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil), speedTable(v.Speed)}
+	if v.Speed.Running != "" {
+		out.Refresh = vitalsRefreshWhileMeasuring
+	}
 	if p.WAN == nil {
 		out.Updated = "Interface data only; network checks are off"
 	} else {
