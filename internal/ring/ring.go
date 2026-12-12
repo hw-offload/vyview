@@ -109,6 +109,8 @@ type Store struct {
 	persistAdvisory string
 	minuteBucketSec int64
 	minuteAcc       map[string]*bucketAcc
+
+	speed []SpeedPoint // hourly bandwidth runs, oldest first, capped at maxSpeedPoints
 }
 
 type bucketAcc struct {

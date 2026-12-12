@@ -25,6 +25,7 @@ import (
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/mihakralj/vyview/internal/wan"
 )
 
 // Provider adapts live router telemetry from a ring.Store into the read-only
@@ -39,6 +40,7 @@ type Provider struct {
 	JournalFn      func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
 	RoutingFn      func(ctx context.Context) (routing.Snapshot, error)
 	ServicesFn     func(ctx context.Context) services.Snapshot
+	WAN            *wan.Service
 
 	cacheMu          sync.Mutex
 	journalCache     map[string]cachedJournal
@@ -111,6 +113,9 @@ func (p *Provider) Subscribe() (<-chan struct{}, func()) {
 }
 
 func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	if metric == "wan:speedtest" {
+		return p.store.SpeedtestSeries(rangeID), true
+	}
 	snap, hasSnap := p.store.Latest()
 	if rangeID == "live" && !sensorMetricAvailable(metric, snap, hasSnap) {
 		return nil, false
@@ -709,6 +714,12 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 				}})
 			}
 		}
+		page.Sections = append([]demo.Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
+		page.Vitals = demo.WANVitalsPlaceholder()
+		if page.Series == nil {
+			page.Series = map[string]*demo.Series{}
+		}
+		page.Series["vitals"] = &demo.Series{Title: "Bandwidth history · median of providers", Unit: "bps", Metric: "wan:speedtest", Mode: "btop"}
 		return page, nil
 	case path == "/settings":
 		return demo.Page{

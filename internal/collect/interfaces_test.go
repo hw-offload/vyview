@@ -225,3 +225,37 @@ system {
 		t.Fatalf("unexpected default route: %+v", def)
 	}
 }
+
+func TestParseDefaultRoutesReturnsBothFamilies(t *testing.T) {
+	route := func(family byte, oif uint32, gw string, prio uint32) []byte {
+		hdr := make([]byte, 12)
+		hdr[0] = family
+		hdr[4] = rtTableMain
+		hdr[7] = rtnUnicast
+		p := append(hdr, buildAttr(rtaOIF, u32Bytes(oif))...)
+		p = append(p, buildAttr(rtaGateway, netip.MustParseAddr(gw).AsSlice())...)
+		p = append(p, buildAttr(rtaPriority, u32Bytes(prio))...)
+		return buildNLMsg(rtmNewRoute, p)
+	}
+	names := map[int]string{2: "eth0", 3: "eth1", 4: "wg0"}
+	var buf []byte
+	buf = append(buf, route(afInet6, 4, "fe80::2", 1024)...)
+	buf = append(buf, route(afInet, 2, "203.0.113.1", 20)...)
+	buf = append(buf, route(afInet6, 3, "fe80::1", 100)...)
+	buf = append(buf, route(afInet, 3, "198.51.100.1", 210)...)
+
+	v4, v6 := ParseDefaultRoutes(buf, names)
+	if v4 == nil || v4.IfName != "eth0" || v4.Gateway != "203.0.113.1" || v4.Family != 4 {
+		t.Fatalf("v4 default = %+v", v4)
+	}
+	if v6 == nil || v6.IfName != "eth1" || v6.Gateway != "fe80::1" || v6.Family != 6 {
+		t.Fatalf("v6 default = %+v", v6)
+	}
+	if def := ParseDefaultRoute(buf, names); def == nil || def.IfName != "eth0" {
+		t.Fatalf("ParseDefaultRoute must keep preferring IPv4: %+v", def)
+	}
+	v4, v6 = ParseDefaultRoutes(route(afInet6, 3, "fe80::1", 100), names)
+	if v4 != nil || v6 == nil {
+		t.Fatalf("v6-only table: v4=%+v v6=%+v", v4, v6)
+	}
+}

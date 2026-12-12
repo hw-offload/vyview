@@ -79,9 +79,10 @@ const (
 )
 
 type InterfaceSnapshot struct {
-	Interfaces   []Interface
-	DefaultRoute *DefaultRoute
-	Neighbors    []Neighbor
+	Interfaces    []Interface
+	DefaultRoute  *DefaultRoute // best IPv4 default, or the IPv6 default when no IPv4 default exists
+	DefaultRoute6 *DefaultRoute // best IPv6 default, if any
+	Neighbors     []Neighbor
 }
 
 type DefaultRoute struct {
@@ -340,7 +341,15 @@ func ParseAddrs(buf []byte) map[int][]Address {
 
 // ParseDefaultRoute returns the best IPv4 (or IPv6 fallback) unicast default route in the main table.
 func ParseDefaultRoute(buf []byte, indexToName map[int]string) *DefaultRoute {
-	var bestV4, bestV6 *DefaultRoute
+	v4, v6 := ParseDefaultRoutes(buf, indexToName)
+	if v4 != nil {
+		return v4
+	}
+	return v6
+}
+
+// ParseDefaultRoutes returns the lowest-metric IPv4 and IPv6 unicast default routes in the main table.
+func ParseDefaultRoutes(buf []byte, indexToName map[int]string) (bestV4, bestV6 *DefaultRoute) {
 	for _, msg := range splitNetlinkMessages(buf) {
 		if msg.msgType != rtmNewRoute || len(msg.payload) < 12 {
 			continue
@@ -399,10 +408,7 @@ func ParseDefaultRoute(buf []byte, indexToName map[int]string) *DefaultRoute {
 			}
 		}
 	}
-	if bestV4 != nil {
-		return bestV4
-	}
-	return bestV6
+	return bestV4, bestV6
 }
 
 // EnrichFromSysfs populates speed, duplex, carrier changes, and driver names from /sys/class/net.

@@ -21,6 +21,7 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 
 - **Choosing a Carbon icon?** Follow the [active icon contract](ui/design-system.md#4-iconography) and use the [comparison gallery](https://mihakralj.github.io/vyview/) to review semantic mappings. Gallery alternatives do not change the selected Carbon library.
 - **New to vyview?** Start with [Product Overview](architecture/overview.md) and [Information Architecture](ui/information-architecture.md).
+- **Installing on a router?** Follow the [Installation Guide](install.md).
 - **Building collectors, SSE, or storage?** Read [System Architecture](architecture/system-architecture.md), [Storage Format (`vyview.ring`)](architecture/storage-format.md), and [Performance & Testing](architecture/performance-and-testing.md).
 - **Designing or implementing UI views?** Read [Design System](ui/design-system.md), [Dashboard Features & Mockups](ui/dashboard-features.md), and the [Page Specifications](ui/pages/README.md).
 - **Reviewing security, deployment, or compliance?** Read [Security & MCP Model](architecture/security-and-mcp.md) and [Deployment & Packaging](architecture/deployment-and-packaging.md).
@@ -28,6 +29,12 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 ---
 
 ## Documentation Map
+
+### Operations (`docs/`)
+
+| Document | Scope |
+| --- | --- |
+| [Installation Guide](install.md) | Prerequisites, quick install, `scripts/install.sh` options, router changes (units, Nginx, boot hook, `vyview.ring`), sign-in, verification, upgrade, uninstall, local builds, troubleshooting, and optional hourly bandwidth tests. |
 
 ### Architecture & Engineering Specs (`docs/architecture/`)
 

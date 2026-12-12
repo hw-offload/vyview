@@ -301,6 +301,28 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		_ = json.NewEncoder(w).Encode(data)
 	})
 
+	mux.HandleFunc("GET /fragments/wan/vitals", func(w http.ResponseWriter, r *http.Request) {
+		vp, ok := provider.(WANVitalsProvider)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		scenario := r.URL.Query().Get("scenario")
+		if scenario == "" {
+			scenario = "warning"
+		}
+		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
+			http.Error(w, "unknown demo scenario", http.StatusBadRequest)
+			return
+		}
+		vitals, err := vp.WANVitals(r.Context(), scenario)
+		if err != nil {
+			providerError(w, r, err)
+			return
+		}
+		render(w, "wan-vitals", vitals)
+	})
+
 	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
 		sp, ok := provider.(SeriesProvider)
 		if !ok {
@@ -346,8 +368,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			Series []struct {
 				Label string `json:"label"`
 			} `json:"series"`
-			Timestamps []float64   `json:"timestamps"`
-			Values     [][]float64 `json:"values"`
+			Timestamps []float64    `json:"timestamps"`
+			Values     [][]*float64 `json:"values"` // null marks a gap
 		}
 		if err := json.Unmarshal(raw, &col); err != nil {
 			http.Error(w, "export error", http.StatusInternalServerError)
@@ -375,8 +397,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			line.WriteString(time.UnixMilli(int64(ts * 1000)).UTC().Format(time.RFC3339))
 			for s := range col.Values {
 				line.WriteByte(',')
-				if i < len(col.Values[s]) {
-					fmt.Fprintf(&line, "%.4g", col.Values[s][i])
+				if i < len(col.Values[s]) && col.Values[s][i] != nil {
+					fmt.Fprintf(&line, "%.4g", *col.Values[s][i])
 				}
 			}
 			line.WriteByte('\n')

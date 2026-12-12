@@ -21,6 +21,7 @@ import (
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/storage"
+	"github.com/mihakralj/vyview/internal/wan"
 )
 
 func main() {
@@ -33,6 +34,9 @@ func main() {
 	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
 	probeSock := flag.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
+	netspeedBin := flag.String("netspeed", "", "absolute path to the netspeed binary for scheduled WAN speed tests in live mode (empty disables)")
+	speedInterval := flag.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
+	speedProviders := flag.String("speedtest-providers", "", "comma-separated netspeed providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -114,6 +118,7 @@ func main() {
 			pc = probe.NewClient(*probeSock)
 			prov.Probe = pc
 		}
+		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *netspeedBin, *speedInterval, *speedProviders))
 		uiHandler, err := demo.HandlerWithProvider(prov)
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
@@ -199,4 +204,29 @@ func main() {
 			log.Printf("close vyview.ring: %v", err)
 		}
 	}
+}
+
+// startSpeedTests schedules netspeed runs. A missing or invalid binary only
+// disables speed tests so the dashboard still starts after an upgrade.
+func startSpeedTests(ctx context.Context, store *ring.Store, bin string, interval time.Duration, providerList string) *wan.SpeedTester {
+	if bin == "" || interval <= 0 {
+		return nil
+	}
+	providers, err := wan.SelectSpeedProviders(providerList)
+	if err != nil {
+		log.Printf("speed tests disabled: %v", err)
+		return nil
+	}
+	tester, err := wan.NewSpeedTester(bin, providers, interval)
+	if err != nil {
+		log.Printf("speed tests disabled: %v", err)
+		return nil
+	}
+	tester.OnRun = func(run wan.SpeedRun) {
+		down, up, latency := run.Medians()
+		store.RecordSpeedtest(ring.SpeedPoint{At: run.Done, DownBps: down, UpBps: up, LatencyMs: latency})
+	}
+	go tester.Run(ctx)
+	log.Printf("WAN speed tests: %s every %s, first run in %s", bin, interval, tester.FirstDelay)
+	return tester
 }
