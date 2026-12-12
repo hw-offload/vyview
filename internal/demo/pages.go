@@ -95,6 +95,7 @@ type Page struct {
 	SetBlock, SnapshotJSON           string
 	ResourceCharts                   []Series
 	Vitals                           *WANVitals // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
+	ContainerMap                     *ContainerMap
 }
 
 // WANVitals is the WAN page's key-vitals region, loaded after the page renders.
@@ -311,7 +312,7 @@ var destinations = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-ethernet"},
 	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
 	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
-	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {"/system", "System", "icon-router"},
+	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {ContainersPath, "Containers", "icon-container"}, {"/system", "System", "icon-router"},
 	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
 	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
 	{"/settings", "Settings", "icon-settings"},
@@ -630,6 +631,16 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	}
 	if v.SelectedID != "" && v.Selected == nil {
 		return v, ErrNotFound
+	}
+	if page.ContainerMap != nil {
+		m := *page.ContainerMap
+		m.Nodes = slices.Clone(m.Nodes)
+		for i := range m.Nodes {
+			if m.Nodes[i].Kind == "container" {
+				m.Nodes[i].Href = link(page.Path, "tab", v.TabID, "sel", m.Nodes[i].ID) + "#details"
+			}
+		}
+		v.ContainerMap = &m
 	}
 	if page.Path == "/routing" && v.TabID == "routes" {
 		v.LookupIP = strings.TrimSpace(query.Get("ip"))

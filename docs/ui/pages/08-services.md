@@ -7,7 +7,7 @@
 ## Layout & Key Views
 
 - **Service & Control-Socket Health Strip (Top):** Displays live operational status for each enabled service alongside **explicit per-daemon control-socket health** (`Kea`, `VICI`, `Podman`, `D-Bus`, `vyview-probe`) so localized daemon failures surface immediately as clear degraded badges rather than empty tables.
-- **Containers (Podman):** Read-only cockpit-podman-inspired inventory of VyOS `set container` workloads showing container status, image/tag, uptime, and CPU/memory/network usage (strictly zero start/stop/exec controls).
+- **Containers (Podman):** Read-only inventory of VyOS `set container` workloads with image, state and network; each row links to the [Containers](21-containers.md) page for the network map, health and resource use (strictly zero start/stop/exec controls).
 - **DHCP (Kea IPv4 & IPv6):** Pool utilization bars (warn `> 90%`) with exact used/free counts, active leases, and static reservations.
 - **DNS (PowerDNS Recursor):** Query rate, cache hit ratio, SERVFAIL/NXDOMAIN rates, and upstream forwarders (zero per-client DNS query logging).
 - **Time Sync (Chrony NTP & PTP):** Synchronized stratum, offset, jitter, sources (warn unsynchronized `> 10 min`), plus **PTP clock offset and sync state** when `ptp4l`/`phc2sys` is present.

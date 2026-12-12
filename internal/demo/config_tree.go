@@ -43,6 +43,8 @@ func ConfigEvidencePath(cfgPath string) string {
 		return "/routing"
 	case "service":
 		return "/services"
+	case "container":
+		return ContainersPath
 	case "system":
 		return "/system"
 	}

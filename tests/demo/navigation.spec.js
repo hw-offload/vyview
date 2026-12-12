@@ -103,7 +103,7 @@ test('second configuration tab lists and copies all set commands grouped by root
   await expect(block).toHaveCSS('font-family', /IBM Plex Mono/)
   const listing = await block.textContent()
   const groups = listing.trim().split('\n\n').map(section => section.split('\n'))
-  expect(groups.map(group => group[0].split(' ')[1])).toEqual(['interfaces', 'firewall', 'protocols', 'qos', 'service', 'system'])
+  expect(groups.map(group => group[0].split(' ')[1])).toEqual(['container', 'interfaces', 'firewall', 'protocols', 'qos', 'service', 'system'])
   for (const group of groups) expect(new Set(group.map(line => line.split(' ')[1])).size).toBe(1)
   expect(listing).toContain("set interfaces ethernet eth3 description 'Lab'")
   expect(listing).toContain('set service dhcp-server shared-network-name LAN')
@@ -117,7 +117,7 @@ test('rail places lenses before operational sections and opens the selected sect
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(rail.locator('> a, > .nav-dock > a').locator('.nav-label')).toHaveText(
-    ['overview', 'wan', 'hosts', 'log', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
+    ['overview', 'wan', 'hosts', 'log', 'container', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
   await expect(rail.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
   await expect(rail.getByRole('link', { name: 'wireguard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
