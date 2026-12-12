@@ -52,7 +52,7 @@ Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-cha
 
 The default `demo` mode uses deterministic fixtures only; it does not read router data or implement authentication. It is not suitable for production deployment or internet exposure. By default the server binds only to loopback addresses (`-allow-lan` permits LAN evaluation on a test router).
 
-From the repository root, start the demo with Go 1.26.11 or newer. The bundled CSS is already available, so this command does not require mise or npm:
+From the repository root, start the demo with Go 1.26.12 or newer. The bundled CSS is already available, so this command does not require mise or npm:
 
 ```sh
 go run ./cmd/vyview
