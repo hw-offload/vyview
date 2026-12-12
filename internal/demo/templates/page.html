@@ -44,7 +44,7 @@
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
             <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
-              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else}}Unknown{{end}}</span>
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{if and .InterfaceDetail (eq .TabID `overview`)}}<section aria-label="Interface summary">
@@ -53,7 +53,7 @@
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
             <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
-              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else}}Unknown{{end}}</span>
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{with .Chart}}
@@ -305,6 +305,25 @@
         </ul>
       </section>
       {{end}}
+      {{with .ContainerMap}}<section class="card analytics" aria-labelledby="cmap-title">
+        <div class="card-heading">
+          <h2 id="cmap-title">{{.Title}}</h2><span class="source">{{.Caption}}</span>
+        </div>
+        <div class="cmap-wrap">
+          <svg class="cmap" viewBox="0 0 {{.Width}} {{.Height}}" role="group" aria-labelledby="cmap-title" aria-describedby="cmap-desc">
+            <desc id="cmap-desc">{{.Description}}</desc>
+            {{range .Headers}}<text class="cmap-header" x="{{.X}}" y="{{.Y}}">{{.Text}}</text>{{end}}
+            {{range .Edges}}<path class="cmap-edge{{if .Dashed}} cmap-edge-dashed{{end}}" d="{{.Path}}"></path>{{end}}
+            {{range .Labels}}<text class="cmap-label{{if .Mono}} mono{{end}}" x="{{.X}}" y="{{.Y}}">{{.Text}}</text>{{end}}
+            {{range .Nodes}}{{if .Href}}<a href="{{.Href}}" class="cmap-link" aria-label="{{.Title}}: {{.Detail}}">{{end}}<g class="cmap-node cmap-{{.Kind}}{{if .Status}} status-{{.Status}}{{end}}">
+              <rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="6"></rect>
+              {{if .Status}}<use href="#icon-status-{{.Status}}" class="cmap-icon" x="{{.IconX}}" y="{{.IconY}}" width="16" height="16"></use>{{end}}
+              <text class="cmap-title" x="{{.TitleX}}" y="{{.TitleY}}">{{.Title}}</text>
+              <text class="cmap-detail{{if .Mono}} mono{{end}}" x="{{.TextX}}" y="{{.DetailY}}">{{.Detail}}</text>
+            </g>{{if .Href}}</a>{{end}}{{end}}
+          </svg>
+        </div>
+      </section>{{end}}
       {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
@@ -573,7 +592,7 @@
           <dt>Status</dt>
           <dd>{{.Status}}</dd>
         </dl>
-        {{range .Values}}<div class="copy-row"><code>{{.}}</code>{{if and (ne . `[REDACTED]`) (ne . `•••••• (changed)`)}}<button type="button" data-copy="{{.}}">Copy
+        {{range .Values}}<div class="copy-row"><code>{{.}}</code>{{if and (ne . `[REDACTED]`) (ne . `•••••• (changed)`) (ne . `—`)}}<button type="button" data-copy="{{.}}">Copy
             value</button>{{end}}</div>{{end}}
         <p data-copy-status role="status"></p>
         {{if $.Related}}<a href="{{$.Related}}">Open related evidence</a>{{end}}
