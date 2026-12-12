@@ -1,0 +1,289 @@
+vyview Home Dashboard: Benchmark Against Router, Firewall, Traffic and Infra UIs, With Prioritized Improvements
+
+vyview already has a stronger engine than every product benchmarked here (single SSE stream, sub-1% CPU budget, 2-year on-box history), but its Overview, as documented, is still a traffic-and-telemetry page rather than a health verdict: the biggest gains come from adding a top "is anything wrong" status strip, WAN gateway quality, VRRP role, conntrack utilization and an event feed, all of which are cheap to collect on VyOS and are landing-page staples in pfSense, OPNsense, UniFi, FortiGate and PAN-OS.
+
+TL;DR
+Current state: vyview (v0.1.0, released 30 Nov 2026) is a read-only Go single binary with Datastar over one SSE connection per page, uPlot and server-rendered SVG sparklines, 17 views, and an Overview whose documented centerpiece is an aggregate all-interfaces mirrored TX/RX chart. The full per-widget Overview spec lives in docs/ui/pages and could not be read in this pass, so the widget inventory below is reconstructed from the README and release notes.
+Gap vs. best-in-class: the products that operators actually trust put a health/status summary, WAN/gateway quality, HA state (CARP/VRRP/HA), session count, and the last N system/threat events on the landing page, and push top-N traffic analytics (FortiView, PAN-OS ACC, ntopng) to a second screen. vyview has the collectors for most of this (netlink, conntrack, nftables, vtysh, wgctrl, Kea, journalctl), but they are spread across 17 views instead of being distilled onto one screen.
+What to do: rebuild the Overview as a one-screen USE/golden-signals board at 1 Hz (not 2 to 5 Hz): verdict strip, WAN quality, VRRP role, resource USE row (CPU incl. softirq and PSI, memory, conntrack, storage, temperature), interface table with rate sparklines and error deltas, routing/VPN peer counts, events feed, and config commit state. Keep the 200 ms ring for drill-down pages only.
+WHY: what a router home dashboard is for
+
+Stephen Few's definition, first published in his 2004 Intelligent Enterprise article "Dashboard Confusion" and repeated in his book Information Dashboard Design, is the right bar: a dashboard is "a visual display of the most important information needed to achieve one or more objectives; consolidated and arranged on a single screen so the information can be monitored at a glance." He is explicit that dashboards are for monitoring, not analysis, and that the display should fit a single screen with no scrolling.
+scottlogic
+uxmatters
+
+For a home-lab router pair, the objectives on the landing page are narrow:
+
+Is the internet up, and is it good (latency, loss)?
+Is this box the active VRRP master, and is the peer healthy?
+Is any resource saturated or erroring (CPU/softirq, memory, conntrack table, storage, links)?
+Did anything change recently (link flap, VRRP transition, BGP drop, commit, new device)?
+Who or what is using the bandwidth right now?
+
+Questions 1 to 4 are "is something wrong" questions. Question 5 is interesting but is analysis. Every best-practice framework below says to prioritize the first group on the landing page.
+
+HOW: method and frameworks
+
+Repo inspection. The repo github.com/mihakralj/vyview is public. The README and the v0.1.0 release notes were read. Deep files (docs/ui/pages/, docs/ui/dashboard-features.md, docs/architecture/performance-and-testing.md, internal/demo/) were not reachable with the tools available in this pass; a dedicated follow-up attempt also failed on permissions. Treat the vyview column of the matrix as "documented in README/release notes" rather than "verified in the Overview template."
+
+Benchmark. Vendor documentation was used for pfSense, OPNsense, FortiGate, PAN-OS, ntopng, OpenWrt, Proxmox and Firewalla. UniFi and MikroTik descriptions lean partly on third-party tools and community posts and are flagged as such.
+
+Frameworks applied.
+
+USE method (Brendan Gregg): "For every resource, check utilization, saturation, and errors." Network saturation is visible as "dropped" and "overruns" counters.
+brendangregg
+Gregg also warns that "a burst of high utilization can cause saturation and performance issues, even though utilization is low when averaged over a long interval," which matters for how vyview rolls up its 200 ms samples.
+antoinebuteau
+Four golden signals (Google SRE book, Chapter 6 "Monitoring Distributed Systems" by Rob Ewaschuk): latency, traffic, errors, saturation. The chapter notes that "latency increases are often a leading indicator of saturation," that "measuring your 99th percentile response time over some small window (e.g., one minute) can give a very early signal of saturation," and that saturation includes predictions such as "your database will fill its hard drive in 4 hours." For a router, WAN gateway RTT and loss are the latency/error signals; conntrack fill, softirq CPU and link utilization are saturation.
+Overview first, zoom and filter, details on demand (Shneiderman): the landing page answers "where to look," every card links to the existing drill-down view.
+PROOF, part 1: vyview today
+Architecture (documented)
+Aspect    What the repo says
+Purpose    "read-only, real-time web dashboard for VyOS routers"; no mutating HTTP endpoints, no shell execution, no VyOS API key in on-box mode. Writes only via opt-in MCP using VyOS set → commit-confirm → save.
+Binary    Single static Go binary (CGO_ENABLED=0, arm64 and amd64) with embedded templates, UnoCSS, Font Awesome SVG sprite, Datastar ES module, uPlot, lazy ECharts, WOFF2 fonts, offline docs.
+Process model    vyview web (unprivileged, zero capabilities) behind VyOS service https Nginx over a UNIX socket; vyview probe (CAP_NET_ADMIN read-only helper, IPAddressDeny=any) also serves Prometheus /metrics.
+Real-time UI    Datastar v1.0.x (about 11 KB brotli) plus the official Datastar Go SDK over "a single Server-Sent Events (text/event-stream) connection per open page."
+Charts    uPlot (about 19.5 KB brotli) in a <vy-chart> Web Component; server-rendered inline SVG for sparklines, small heatmaps, gauges, topology; lazy-loaded ECharts for Sankey and large heatmaps.
+Collectors    netlink (vishvananda/netlink, mdlayher/netlink), google/nftables, ti-mo/conntrack, florianl/go-tc, wgctrl, mdlayher/ethtool, ASK2 generic netlink; direct /proc and /sys readers including eMMC EXT_CSD wear; UNIX sockets for Kea, VICI (strongSwan) and Podman; allowlisted CLIs vtysh, journalctl, chronyc, lldpcli, rec_control.
+Storage    One pre-allocated multi-ring file (vyview.ring) on the persistence mount: rollups 60 s × 14 d, 5 min × 90 d, 1 h × 2 y (or compact 5 min × 7 d, 1 h × 1 y), event/alert/probe ring; 200 ms (5 Hz) live rings (about 1.5 MiB) and a 5 s hot tier kept in RAM to protect flash.
+Budgets (LS1046A)    Idle-streaming CPU with one Overview client: target under 3% of one A72 core, estimated about 0.99%. RSS target under 40 MB, estimated about 30.1 MB. Flash writes about 28 to 32 MB/day. First contentful paint under 300 ms warm, initial payload about 140 KB brotli. Counter-to-DOM latency under 1.5 s. WCAG 2.2 AA.
+Installer side effects    Enables nf_conntrack_acct=1 and unprivileged ICMP ping_group_range (visible in the log in issue #1), which implies per-flow byte accounting and ICMP probing are already planned or in use.
+Overview page (reconstructed)
+
+From the v0.1.0 release notes and README, the Overview is known to include:
+
+An aggregate all-interfaces traffic chart (iface:all) in a btop-style mirrored layout: TX in blue above zero, RX in red below zero.
+github
+Time range selector from Live (5 m) through 90 d, retained in the URL, with CSV/JSON export via /api/export.
+github
+github
+Live updates over SSE with in-place DOM morphing ("2 Hz SSE live telemetry ... zero flicker" per the release; the README describes 200 ms / 5 Hz rings with 60 fps interpolation).
+github
+github
+Global chrome: collapsible sidebar ([), Ctrl/Cmd+K search across pages and records, dark/light/system theme, demo scenarios normal, warning, unavailable.
+github
+
+The other 16 views carry the depth: Health & Alerts, Interfaces (physical port strip, SFP+ DOM), Traffic & Clients (conntrack top talkers with DHCP/hosts resolution), Routing (FRR JSON, longest-prefix lookup), Firewall (zone policy matrix, live nftables counters, read-only security check), Conntrack & NAT, WireGuard, QoS (tc qdiscs), Topology, Services (chrony, systemd) and more.
+github
+
+Inconsistencies in the docs worth fixing: the live cadence is stated as 5 Hz (README), 2 Hz (release) and 1 s (an older README snippet); the README says 18 page specifications while the release says 17 views; the README's demo section still says "demo data only" while v0.1.0 ships live telemetry.
+github
+ + 2
+
+Note on fit with your stated plan: vyview is view-only by construction. Your broader GUI plan has a Configure / Operate / Settings activity bar. vyview maps cleanly to "Operate"; the Overview recommendations below assume it stays read-only, with config state surfaced but not edited.
+
+PROOF, part 2: what the best dashboards put on the landing page
+Firewalls and routers
+
+pfSense. Widget dashboard, 2 columns by default, up to 4; drag by title bar, then save; per-widget settings.
+netgate
+netgate
+Widgets include System Information (hostname, version and FreeBSD version, CPU model/usage, memory, disk, uptime, temperature, plus an automatic update check), Gateways, Interfaces, Interface Statistics (bytes, packets, errors, collisions), Traffic Graphs (configurable refresh), CARP Status (each CARP VIP as MASTER or BACKUP), IPsec, OpenVPN, Services Status, Firewall Logs, Thermal Sensors, Disks, Installed Packages (with update available), NTP, Dynamic DNS.
+netgate
+ + 2
+Netgate's "Available Widgets" page warns: "Viewing the dashboard increases the CPU usage, depending on the platform," adding that on slower platforms the reading "is likely to read significantly higher than it would be otherwise."
+
+OPNsense (24.7 and later). 24.7 "replaced the dashboard with a modern alternative with streaming widgets," including streaming of log files and filter logs.
+opnsense
+opnsense
+Built on GridStack; widgets are fully asynchronous so slow widgets do not block others; resize by dragging corners; layout saved per user.
+opnsense
+opnsense
+Later releases added a compact services widget (24.7.3, 29 Aug 2024, per the OPNsense changelog) and a certificate expiry widget (25.4). The rollout is a cautionary tale: users reported the 24.1 layout lost on upgrade, a sluggish dashboard with "hiccups that take 3-5 seconds," empty per-core CPU charts, and the 24.7_9 hotfix (announced 29 Jul 2024) had to "increase widget timeout to 5 seconds."
+
+Ubiquiti UniFi. Landing view is built around subsystem health (WAN, LAN, WLAN, VPN) with client counts, plus the active WAN's ISP, public IP, latency, packet loss and uptime, and 24 h ISP latency history.
+github
+specht-labs
+These details are corroborated by third-party tools that mirror the UniFi API (UI Toolkit by Crosstalk Solutions, unifi-cli), not by Ubiquiti's own docs, so treat the exact widget list as indicative.
+
+FortiGate. Default dashboards (FortiOS 6.2 docs): Status, Top Usage LAN/DMZ, Security, System Events. Status carries system, license, Security Fabric and HA Status widgets.
+fortinet
+FortiView monitors (Sources, Destinations, Applications, Websites, Policies, Sessions) display top N by bytes, sessions, bandwidth or packets with drill-down, and sit on their own dashboard rather than the Status page.
+fortinet
+fortinet
+
+Palo Alto PAN-OS. The Dashboard tab shows General Information (model, version, content versions, uptime), System Resources (management CPU, data plane load, session count), interface status, and the last 10 Threat, Config and System log entries; refresh is 1, 2 or 5 minutes or manual.
+paloaltonetworks
+paloaltonetworks
+Top-N analytics live in the separate Application Command Center (ACC) with Network Activity, Threat Activity and Blocked Activity tabs and global filters.
+paloaltonetworks
+ + 3
+
+OpenWrt LuCI. Status > Overview is the default front page (system, memory, network, active connections, DHCP leases, wireless). Realtime Graphs (Load, Bandwidth per interface, Wireless, Connections with a conntrack table) is a separate page.
+linux-magazine
+shel
+
+MikroTik. WebFig/WinBox open on configuration, not a dashboard; WebFig skins can pin items to a Status page.
+mikrotik
+mikrotik
+The Dude provides network maps with up/down device status, outages history and dependency layering.
+mikrotik
+mikrotik-software
+MikroTik's landing experience is the weakest in this set for at-a-glance health; third-party tools exist largely to fill that gap.
+github
+mikr
+
+Firewalla. The app's main screen leads with a 24-hour traffic graph you can tap into, alarms (abnormal upload, new device, security activity), and blocked-flow summaries by region and destination.
+firewalla
+ + 2
+Its differentiator is turning flow data into human-readable alarms with one-tap block/allow.
+firewalla
+firewalla
+
+VyOS ecosystem. VyManager (Community-VyProjects) offers live dashboards with interface counters, system info, network graphs and WireGuard peers via the VyOS GraphQL API, oriented at multi-instance management.
+github
+vyview is on-box and much lighter.
+
+Traffic analysis
+
+ntopng. The dashboard is the landing page after login, "an updated snapshot of the current traffic for the selected interface," with Top Talkers, Hosts, Applications (nDPI) and Classification that the ntopng 6.7 docs say are "kept updated by ntopng every few seconds"; refresh rate is configurable per interface.
+ntop
+Older versions defaulted to a Sankey of top flow talkers that, per the older ntopng User Guide, "is updated every 5 seconds" by default. Traffic summary in the header shows live in/out rate, active hosts, flows and alerts.
+linuxhandbook
+
+Virtualization and infra
+
+Proxmox VE. Node Summary shows CPU usage, IO delay, load, memory, KSM, root disk, swap, kernel and repository status, with RRD graphs over hour/day/week/month/year.
+moxieprox
+proxmoxr
+Proxmox VE 9.0 (released 5 Aug 2025) added graphs that, per the Proxmox VE Roadmap, "show CPU, IO, and memory pressure stall information to facilitate troubleshooting" for nodes and guests, a direct application of USE saturation.
+
+Best-practice coverage gaps in this benchmark
+
+Netdata, Uptime Kuma, Homepage/Homarr, TrueNAS, Cockpit, IPFire, Sophos, Untangle/Arista ETM, LibreNMS, Zabbix and Grafana community router dashboards were in scope but were not verified against primary sources in this pass. They are omitted from the matrix rather than described from memory.
+
+PROOF, part 3: comparison matrix
+
+Legend: L = on the landing page (default or one-click widget), D = drill-down page only, - = not offered natively, ? = not verifiable from available docs.
+
+Data category    vyview Overview (documented)    vyview elsewhere    pfSense    OPNsense    UniFi*    FortiGate    PAN-OS    ntopng    LuCI    Proxmox
+Overall health verdict    ?    Health & Alerts    -    -    L    L    -    L (alerts count)    -    L (cluster)
+CPU / load / memory    ?    yes    L    L    L    L    L    -    L    L
+Saturation (PSI, IO delay, softirq)    ?    ?    -    -    -    -    L (data plane)    -    -    L
+Storage, flash wear    ?    yes (eMMC EXT_CSD)    L    L    -    -    -    -    L    L
+Temperature    ?    yes    L    L    -    -    -    -    -    -
+Firmware / update available    ?    ?    L    L    L    L    L    -    L    L
+Aggregate throughput chart    L    yes    L    L    L    L    -    L    D    L
+Per-interface state, errors    ?    Interfaces    L    L    L    L    L    D    L    -
+WAN public IP, gateway RTT/loss    ?    probe ring (ICMP)    L    L    L    L    -    -    L (IP only)    -
+HA role (CARP/VRRP/HA)    ?    Redundancy    L    L    -    L    L    -    -    L (quorum)
+Routing neighbors    ?    Routing    -    -    -    D    D    -    D    -
+Session / conntrack count and limit    ?    Conntrack & NAT    L (states)    L    -    D    L    L (flows)    L    -
+Firewall blocks / threats    ?    Firewall    L (log)    L (log)    L    L    L    L (alerts)    D    -
+Top talkers / apps    ?    Traffic & Clients    -    L    L    D (FortiView)    D (ACC)    L    D    -
+DHCP clients / new devices    ?    Traffic & Clients    D    L    L    L    -    L (hosts)    L    -
+VPN peers    ?    WireGuard, VICI    L    L    L    L    -    -    D    -
+Recent events / logs    ?    journal    L    L (streaming)    L    L    L (last 10)    L    D    L (tasks)
+Config commit / unsaved state    ?    Configuration Diff    -    -    -    -    L (config log)    -    -    -
+Customization    URL-carried prefs    -    drag, 2 to 4 cols    GridStack, per-user    yes    per-VDOM dashboards    add/remove widgets    per-interface    -    -
+Update mechanism    SSE stream    SSE    AJAX poll    streaming + poll    websocket    poll    1/2/5 min    poll    XHR poll    poll
+
+*UniFi column based on third-party API mirrors, not Ubiquiti docs.
+
+What the matrix says. Three items are landing-page standard in at least four of the products and are unconfirmed on vyview's Overview: HA role, WAN gateway quality, and session-table count. Two items are near-universal: a recent-events list and firmware/update status. One item is a genuine vyview differentiator if surfaced: config commit/unsaved state (only PAN-OS approximates it, via a config log). Top-N analytics are landing-page material only in traffic-first tools (ntopng, Firewalla, UniFi); the firewall vendors deliberately split them out.
+
+SO WHAT, part 1: prioritized recommendations
+
+Cost notes assume vyview's existing two-process model and a single Overview subscriber. "Event" means netlink multicast or a long-lived stream with zero polling.
+
+Must-have
+#    Card / element    Why    VyOS data source    Router cost and architecture fit
+M1    Verdict strip (top line: OK / Degraded / Down, with up to 3 reasons as links)    Few's "at a glance"; UniFi health, PAN-OS and FortiGate status lead with this    Computed in Go from rules over existing collectors (WAN loss, VRRP role change, conntrack fill, disk, temp, error deltas, failed units, unsaved config)    Near zero CPU; one small Datastar fragment patched only on change
+M2    WAN quality: public IPv4/IPv6, default gateway, RTT/loss/jitter sparkline per WAN, failover state    pfSense Gateways and UniFi ISP cards; SRE latency/errors signals    Addresses and routes via netlink (RTNLGRP_IPV4/IPV6_IFADDR, route events); RTT/loss via unprivileged ICMP sockets (installer already sets ping_group_range) to gateway plus one external anchor; failover via show protocols static route / wan-load-balance state or route-table events    1 to 2 packets/s per WAN; store in probe ring; event-driven address updates
+M3    VRRP / HA role: per group MASTER / BACKUP / FAULT, VIP, priority, last transition time    pfSense CARP widget and FortiGate HA widget; critical for your VyOS pair    Cheapest: netlink address events (VIP present on interface = MASTER) plus journal lines from keepalived for transitions; fallback show vrrp (keepalived data dump) at 10 to 30 s    Event-driven path is near zero cost; avoid polling show vrrp faster than 10 s
+M4    Resource USE row: CPU per core with softirq share, load vs core count, PSI (cpu/memory/io avg10), memory available, storage plus eMMC wear, SoC temperature    USE method; Proxmox added PSI to node summary    /proc/stat (softirq column), /proc/loadavg, /proc/pressure/{cpu,memory,io}, /proc/meminfo MemAvailable, statfs, sysfs EXT_CSD, /sys/class/thermal/*/temp or hwmon    Pure file reads, microseconds each, 1 Hz
+M5    Conntrack gauge: count / max with percent, plus drop, early_drop, insert_failed deltas    PAN-OS session count on dashboard; a full table silently drops new flows    /proc/sys/net/netfilter/nf_conntrack_count, nf_conntrack_max, /proc/net/stat/nf_conntrack    Two file reads per second; do not dump the table for this
+M6    Interface table: name/description, link state, speed/duplex, rx/tx rate sparkline (60 s), utilization percent of link speed, error and drop deltas highlighted when non-zero    pfSense Interfaces + Interface Statistics; USE errors    netlink RTM_GETLINK stats64 (or /sys/class/net/*/statistics/*), speed via ethtool netlink    Already collected; render server-side SVG sparklines, no uPlot needed on the Overview
+M7    Events feed: last 10 to 20 notable events (link up/down, VRRP transition, BGP/OSPF state change, commit, new DHCP lease, service failure)    PAN-OS shows last 10 system/threat logs; OPNsense streams logs    One long-lived journalctl -f -o json with a unit/identifier allowlist; netlink link events; Kea lease events    One process for the life of the daemon; filter in Go
+M8    Config state: running vs saved (unsaved changes flag), last commit time/user, pending commit-confirm countdown    vyview-unique; ties into its MCP commit-confirm design    VyOS commit history (show system commit); compare running config with /config/config.boot; commit-confirm pending state    Check on commit events and every 60 s, not per tick
+Should-have
+#    Card    Data source    Cost note
+S1    Routing summary: BGP and OSPF neighbors established/total, prefixes received, total route count, last change    vtysh -c 'show bgp summary json', show ip ospf neighbor json, show ip route summary json    Each vtysh exec costs a fork plus FRR work; 15 to 30 s cadence; trigger an immediate refresh on journal lines from bgpd/ospfd
+S2    VPN peers: WireGuard peers up/total with stale-handshake highlight, bytes; IPsec SAs up/total    wgctrl (netlink), VICI socket list-sas    Netlink and socket calls; 5 s is plenty
+S3    Top 5 talkers and top 5 destinations (last 60 s) with link to Traffic & Clients    ti-mo/conntrack with nf_conntrack_acct=1, deltas per flow; names from Kea leases and /etc/hosts    Conntrack dumps scale with table size; compute on the fast loop only while the page is open, cap at a few thousand entries, or use conntrack events instead of full dumps
+S4    Clients: active leases, new devices in last 24 h (Firewalla and UniFi pattern)    Kea control socket (lease4-get-all, lease6-get-all), MAC first-seen stored in event ring    Every 30 to 60 s
+S5    Firewall: drops per second sparkline, top 3 blocking rules by counter delta    google/nftables rule counters; logged drops from journal    Counter reads are cheap; avoid parsing every log line on low-end ARM if logging is verbose
+S6    Services: DNS forwarder (cache hit ratio, queries/s), chrony offset and stratum, failed systemd units count, Kea up    rec_control get-all, chronyc -c tracking, systemd D-Bus or systemctl --failed    30 to 60 s; collapse to a single row of status dots with tooltips
+S7    Version and update: VyOS version, image, uptime, update available    /etc/os-release or VyOS version file; system update-check URL (your LS1046A build publishes version.json)    Once per hour
+Nice-to-have
+#    Feature    Note
+N1    Card hide/show and order, persisted in the URL or a small per-user file    Deliver OPNsense-style personalization without GridStack's weight and the per-widget fetch model that hurt OPNsense 24.7
+N2    Capacity forecasts: "conntrack full in N h", "disk full in N d" from ring rollups    SRE book saturation prediction; computed on rollups, no extra collection
+N3    Peer router tile: the other VRRP node's verdict via its own vyview /metrics    Lets either box show pair health; one HTTP scrape every 10 s
+N4    Application identification    Do not do nDPI on the router; export flows (VyOS flow-accounting / IPFIX) to ntopng on Proxmox and link out
+N5    Kiosk / wall mode and compact mobile layout    Single column, verdict + WAN + VRRP + events first
+N6    Mini topology thumbnail linking to Topology    Only if it costs nothing extra; it rarely answers "is something wrong"
+Cadence policy for the Overview
+Send Overview updates at 1 Hz, batched into one Datastar patch per tick, and only for fragments whose values changed. Keep 5 Hz / 200 ms streaming for interface detail and live chart pages where you are diagnosing.
+Roll up with max and p95, not just mean, so bursts survive (Gregg's averaging warning). Show the max as a faint band behind sparklines.
+Gate fast collectors on subscriber presence: with zero SSE clients, keep only what the ring needs (5 s hot tier) and event listeners.
+Never call Python op-mode wrappers (show ...) on the 1 Hz path. Reserve CLI execs for 10 s or slower data and prefer netlink, /proc, sockets and event streams.
+SO WHAT, part 2: proposed Overview layout
+
+Desktop at 1440 px or wider, three columns, no scroll at 1080p. Each card title links to its drill-down view.
+
++--------------------------------------------------------------------------------------------+
+| vyos-a  MASTER  | VERDICT: DEGRADED  (1) WAN2 loss 4%  (2) conntrack 82%  | unsaved: no    |
+| VyOS 1.5-rolling 2026.11.22  up 12d 4h  | last commit 2h ago (miha) | update available  [>] |
++------------------------------+------------------------------+------------------------------+
+| WAN                          | HIGH AVAILABILITY            | RESOURCES (USE)              |
+| wan1 eth0  UP  primary       | grp LAN   MASTER  prio 200   | CPU  [||||....] 38%  si 21%  |
+|  v4 203.0.113.10             |   VIP 192.0.2.1  since 3d    |   c0 c1 c2 c3  ▂▃▅▃          |
+|  v6 2001:db8::10             | grp WAN   MASTER  prio 200   | PSI cpu 1.2  mem 0.0  io 0.3 |
+|  gw RTT 4.1ms  loss 0%  ▁▁▂▁ | peer vyos-b  BACKUP  OK      | MEM  61% avail 3.1 GB        |
+| wan2 eth1  UP  standby       | last transition 3d 2h ago    | CONNTRACK 26.8k / 32.7k 82%! |
+|  gw RTT 18ms loss 4%! ▂▅▇▃   |                              |   drops +0  early_drop +0    |
+|                              |                              | DISK 41%  eMMC wear 10%      |
+|                              |                              | TEMP 58 C                    |
++------------------------------+------------------------------+------------------------------+
+| THROUGHPUT (all interfaces, mirrored TX/RX, Live 5m | 1h | 24h)                             |
+|  TX ▁▂▃▅▇▅▃▂▁▂▃▅▃▂▁▂▃  max 742 Mb/s                                                         |
+|  RX ▔▔▀▀▀▔▔▔▀▀▀▔▔▔▀▀▔  max 911 Mb/s                                                         |
++--------------------------------------------------------------------------------------------+
+| INTERFACES                                                  | EVENTS (last 15)             |
+| name   state speed  rx      tx      util  err/drop  60s     | 12:41 wan2 loss > 2%         |
+| eth0   UP    1G     212M    38M     21%   0/0       ▂▃▅▃▂   | 12:30 commit by miha (#412)  |
+| eth1   UP    1G     4M      1M      0%    0/0       ▁▁▁▁▁   | 11:02 new device aa:bb:..    |
+| eth2   UP    10G    640M    702M    7%    0/12!     ▃▅▇▅▃   | 09:15 bgp 10.0.0.2 Estab     |
+| wg0    UP    -      3M      2M      -     0/0       ▁▂▁▁▁   | 03:00 eth3 link down         |
++--------------------------------+----------------------------+------------------------------+
+| ROUTING                        | VPN                        | TOP TALKERS (60s)            |
+| BGP 3/3 Estab  pfx 912k        | WG 5/6 peers  1 stale      | nas.lan     412 Mb/s ->      |
+| OSPF 2/2 Full                  | IPsec 1/1 SA up            | pve1.lan     88 Mb/s ->      |
+| routes v4 913k  v6 210k        |                            | tv.lan       31 Mb/s <-      |
++--------------------------------+----------------------------+------------------------------+
+| SERVICES  dns ● 94% hit  ntp ● +0.3ms s2  dhcp ● 87 leases (2 new/24h)  failed units 0 ●   |
++--------------------------------------------------------------------------------------------+
+
+Mobile (single column, in this order): verdict strip, WAN, HA, resources, events, interfaces (collapsed to non-OK first), the rest behind "More".
+
+Color semantics: neutral grey for normal values, amber for warning, red for fault, and always paired with a text marker ("!" or a word) and an icon shape so status is not color-only, consistent with vyview's WCAG 2.2 AA target. Keep saturated color for exceptions only; Few's critique of dashboards that misuse or overuse color applies directly.
+scottlogic
+
+SO WHAT, part 3: anti-patterns to avoid
+Per-widget polling. Many independent widget fetches are what produced OPNsense 24.7's sluggishness and the 5-second widget timeout hotfix.
+opnsense
+opnsense
+vyview's single SSE stream is the right design; do not regress to per-card endpoints when adding cards.
+Live-everything at 5 Hz on the landing page. pfSense documents that the dashboard itself raises CPU.
+netgate
+Fast streaming belongs on diagnostic pages; the Overview should be calm at 1 Hz.
+Averages that erase bursts. A 60 s mean hides a 2 s line-rate burst that filled a queue. Store and show max/p95 alongside mean.
+Totals without rates or deltas. Lifetime error counters (pfSense Interface Statistics style) are noise; show deltas over the last interval and highlight only non-zero.
+Gauges for everything. Gauges spend area on one number; reserve them (or a bar) for bounded utilization such as conntrack fill and disk. Use sparklines for trends.
+Top-N analytics as the hero. The firewall vendors push FortiView and ACC off the status page for a reason; the hero should be the verdict and WAN/HA state.
+Drag-and-drop grid before the defaults are right. OPNsense users lost layouts on upgrade and spent effort rebuilding them.
+opnsense
+Ship an opinionated default; add hide/order later.
+opnsense
+Shelling out to op-mode on the hot path. VyOS show commands are script wrappers; use netlink, /proc, sockets and event streams for anything under 10 s.
+Color-only status. Red/green alone fails color-blind users and grayscale screenshots; pair with text and shape.
+Empty or ambiguous cards. OPNsense users reported per-core CPU charts that rendered empty.
+opnsense
+Every vyview card should have an explicit "unavailable: reason" state, which your ?scenario=unavailable demo mode already anticipates.
+Caveats
+The Overview per-widget spec (docs/ui/pages, dashboard-features.md mockups) and the per-collector CPU estimates (performance-and-testing.md) could not be read. Some recommended cards may already exist on the Overview; where they do, the recommendation reduces to placement and cadence.
+vyview's own documents disagree on the live cadence (5 Hz, 2 Hz, 1 s) and page count (17 vs 18). The 0.99% CPU figure is a documented estimate, not a measured benchmark.
+UniFi and MikroTik descriptions rely partly on third-party tools and community posts. Netdata, Uptime Kuma, Homepage/Homarr, TrueNAS, Cockpit, IPFire, Sophos, Untangle, LibreNMS, Zabbix and Grafana dashboards were not verified in this pass.
+VyOS command names and paths for VRRP, failover and commit history vary between 1.4 and 1.5/rolling; verify each against your image (the LS1046A rolling build) before wiring collectors. The VIP-presence method for VRRP role assumes VIPs are assigned as addresses on the interface, which is how keepalived behaves by default.
+Cost estimates (packets per second, cadence) are engineering judgment based on the documented collector design, not measurements on your hardware; profile with the probe's Prometheus /metrics after each card is added.
