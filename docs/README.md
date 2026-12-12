@@ -90,7 +90,7 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [Design Brief PDF](reference/VyOS-ViewOnly-Dashboard-Design-Brief.pdf) | Original immutable *VyOS View-Only Dashboard Design Brief v0.1.0* (76 pages). |
 | [Extracted Brief Text](reference/brief-extracted.txt) | Full text extraction of the original brief (page markers correspond to PDF pages). |
 | [Dashboard Chart Design Guidelines](reference/dashboard-chart-design-guidelines.md) | External research report: chart selection matrix, line/bar anatomy, specialized charts, anti-patterns, color/dark mode/typography, and a pre-ship checklist. |
-| [NetPulse Demo Analysis](reference/netpulse-demo-analysis.md) | Third-party OpenWrt dashboard analysis: IA, page patterns, visual language, API surface, and takeaways for vyview; screenshots in `reference/netpulse-demo/`. |
+| [NetPulse Demo Analysis](reference/netpulse-demo-analysis.md) | Third-party OpenWrt dashboard analysis: IA, page patterns, visual language, API surface, and takeaways for vyview; links to the public demo instead of storing third-party screenshots. |
 | [Monitoring Gap Brief](reference/monitoring-gap-brief.md) | External brief on what ntopng, btop, Netdata, OPNsense Insight and router peers collect; two-plane (hardware offload vs kernel) model and a prioritized P0–P2 gap list. Plan cells are unverified. |
 | [Overview Benchmark Brief](reference/overview-benchmark-brief.txt) | Verbatim external brief behind the Overview Benchmark Analysis (plain text). |
 | `docs/reference/mockups/` | Visual screen mockups `m01-overview.png` through `m16-topology.png` (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |

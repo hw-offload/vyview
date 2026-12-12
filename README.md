@@ -122,3 +122,7 @@ All architecture specifications, UI standards, page specs, roadmap milestones, r
 - **[UI & Page Specifications](docs/ui/information-architecture.md)** — [Design System](docs/ui/design-system.md), [Dashboard Features & Mockups](docs/ui/dashboard-features.md), and the [Page Specifications](docs/ui/pages/README.md).
 - **[Roadmap, Decisions & Risks](docs/roadmap.md)** — current implementation baseline, `v0.1`–`v0.4` release gates, decision register, and risk register.
 - **[Reviews & Audits](docs/reviews/monitoring-gap-analysis.md)** — [Design Brief Analysis](docs/reviews/design-brief-analysis.md), [Monitoring Gap Analysis](docs/reviews/monitoring-gap-analysis.md), [@Haico Feedback](docs/reviews/feedback-haico.md), and [@Daegara Feedback](docs/reviews/feedback-daegara.md).
+
+## License
+
+vyview is licensed under the [Apache License 2.0](LICENSE). Bundled fonts, icons, the uPlot chart library, and linked Go modules keep their own licenses; see [NOTICE](NOTICE).
