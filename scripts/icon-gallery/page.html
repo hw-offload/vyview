@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-size="24">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>vyview / Icon comparison</title>
+  <style>
+    @font-face { font-family: Plex; src: url(data:font/woff2;base64,FONT_SANS) format("woff2"); font-display: swap }
+    @font-face { font-family: PlexMono; src: url(data:font/woff2;base64,FONT_MONO) format("woff2"); font-display: swap }
+    :root {
+      color-scheme: dark; --bg: #0b1220; --surface: #111a2e; --raised: #16213a;
+      --border: #33435f; --text: #e6edf7; --muted: #a6b3c8; --accent: #22d3ee;
+      --warning: #f5b948; --ok: #62d9b2; --icon-size: 24px;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light; --bg: #f7f9fc; --surface: #fff; --raised: #eef2f7;
+      --border: #c1ccda; --text: #0f172a; --muted: #475569; --accent: #0e7490;
+      --warning: #8a5700; --ok: #086347;
+    }
+    :root[data-size="12"] { --icon-size: 12px }
+    :root[data-size="16"] { --icon-size: 16px }
+    :root[data-size="20"] { --icon-size: 20px }
+    :root[data-size="32"] { --icon-size: 32px }
+    * { box-sizing: border-box }
+    [hidden] { display: none !important }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 Plex, sans-serif; caret-color: var(--accent) }
+    ::selection { background: var(--accent); color: var(--bg) }
+    * { scrollbar-color: var(--border) var(--bg); scrollbar-width: thin }
+    a { color: var(--accent); text-underline-offset: 3px }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+    button, input, select { font: inherit; color: inherit; accent-color: var(--accent) }
+    button, select, input[type="search"] { border: 1px solid var(--border); border-radius: 0; background: var(--surface); min-height: 36px; padding: 6px 10px }
+    button { cursor: pointer }
+    button:hover, select:hover { background: var(--raised) }
+    .skip { position: absolute; top: -60px; left: 12px; padding: 8px; background: var(--surface); z-index: 20 }
+    .skip:focus { top: 8px }
+    .masthead { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 12px 24px; border-bottom: 1px solid var(--border) }
+    .brand { display: flex; align-items: baseline; gap: 16px }
+    .brand strong { font-size: 18px; font-weight: 600 }
+    .brand span { color: var(--muted); font-size: 12px }
+    .masthead a { font-size: 13px; white-space: nowrap }
+    main { padding: 26px 24px 40px }
+    h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; font-weight: 600 }
+    h2 { font-size: 18px; margin: 24px 0 8px }
+    p { margin: 0 0 12px; max-width: 90ch }
+    .intro, .help { color: var(--muted) }
+    .intro { max-width: 105ch }
+    .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 24px 0 14px }
+    .field { display: grid; gap: 5px }
+    .field label { color: var(--muted); font-size: 12px }
+    .search { flex: 1 1 260px; max-width: 480px }
+    .search input { width: 100% }
+    input::placeholder { color: var(--muted); opacity: 1 }
+    .category { max-width: 300px; min-width: 160px }
+    .category select { width: 100% }
+    fieldset { border: 0; padding: 0; margin: 0 }
+    legend { color: var(--muted); font-size: 12px; padding: 0; margin-bottom: 6px }
+    .library-toggles { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-bottom: 14px }
+    .library-toggles label { display: inline-flex; gap: 5px; align-items: center; min-height: 28px; cursor: pointer; font-size: 13px }
+    input[type="checkbox"] { width: 15px; height: 15px; margin: 0 }
+    .summary { border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; padding: 10px 0; color: var(--muted); font-size: 12px }
+    #results { color: var(--text); font-variant-numeric: tabular-nums }
+    #pro-notice { padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border); color: var(--muted); font-size: 13px; max-width: none }
+    #pro-notice strong { color: var(--warning) }
+    code { font: 12px/1.5 PlexMono, monospace; overflow-wrap: anywhere }
+    .table-scroll { overflow: auto; max-height: 72vh; border: 1px solid var(--border); isolation: isolate; scrollbar-gutter: stable }
+    table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; min-width: 100%; font-size: 12px }
+    caption { text-align: left; background: var(--surface); color: var(--muted); padding: 8px 12px }
+    th, td { width: 150px; min-width: 150px; padding: 10px 8px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: center; background: var(--bg) }
+    th:first-child { width: 280px; min-width: 280px; text-align: left; position: sticky; left: 0; z-index: 2 }
+    thead th { position: sticky; top: 0; z-index: 3; background: var(--surface); padding: 12px 8px }
+    thead th:first-child { z-index: 4; background: var(--surface) }
+    thead a { font-size: 13px; font-weight: 600 }
+    .library-meta { display: block; color: var(--muted); font-weight: 400; font-size: 11px; margin-top: 3px; overflow-wrap: anywhere }
+    .coverage { display: block; color: var(--ok); font-weight: 400; font-size: 11px; margin-top: 5px }
+    .coverage.pending { color: var(--warning) }
+    tbody th { font-weight: 400 }
+    tbody th code { display: block; color: var(--text); font-size: 12px }
+    .meaning { display: block; margin-top: 4px; color: var(--muted); line-height: 1.4 }
+    .placement { display: block; margin-top: 3px; font-size: 11px; color: var(--muted) }
+    .group-row th { position: static; background: var(--raised); font-size: 13px; font-weight: 600; padding: 9px 12px }
+    .sample { display: flex; align-items: center; justify-content: center; height: 46px; color: var(--text) }
+    .sample img { display: block; width: var(--icon-size); height: var(--icon-size); object-fit: contain; filter: invert(1); opacity: .94 }
+    :root[data-theme="light"] .sample img { filter: none; opacity: 1 }
+    .glyph-name { display: block; font-family: PlexMono, monospace; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; color: var(--text) }
+    .match-meta { display: block; color: var(--muted); font-size: 10px; margin-top: 4px }
+    .missing { color: var(--muted); padding-top: 20px; font-size: 11px }
+    .missing strong { display: block; font-weight: 400; color: var(--warning) }
+    tbody tr:not(.group-row):hover > * { background: var(--surface) }
+    #empty { border: 1px solid var(--border); padding: 24px; background: var(--surface) }
+    #empty h2 { margin-top: 0 }
+    .footer-controls { margin-top: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted) }
+    details { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 12px }
+    details details { margin-top: 12px; padding-top: 10px }
+    summary { cursor: pointer; font-size: 14px; min-height: 30px }
+    details p { color: var(--muted); margin: 10px 0 }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: 11px/1.6 PlexMono, monospace; max-width: 110ch }
+    .help { font-size: 12px; margin-top: 10px }
+    .notice-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 0 32px }
+    @media (max-width: 640px) {
+      .masthead { padding: 12px 14px }
+      .brand { gap: 10px }
+      .brand span { display: none }
+      main { padding: 20px 14px 32px }
+      h1 { font-size: 24px }
+      .controls { gap: 10px; margin-top: 18px }
+      .search { flex-basis: 100%; max-width: none }
+      .category { max-width: 100%; flex: 1 1 100% }
+      .table-scroll { max-height: 70vh }
+      th:first-child { width: 176px; min-width: 176px }
+      th, td { width: 128px; min-width: 128px }
+      .library-toggles { gap: 2px 12px }
+    }
+    @media print {
+      .controls, fieldset, .footer-controls, #pro-notice { display: none }
+      .table-scroll { max-height: none; overflow: visible }
+      th { position: static !important }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#comparison">Skip to comparison</a>
+  <header class="masthead">
+    <div class="brand"><strong>vyview</strong><span>Design workbench / local artifact</span></div>
+    <a href="../docs/ui/visual-asset-inventory.md">Semantic inventory</a>
+  </header>
+  <main>
+    <h1>Icon comparison</h1>
+    <p class="intro">One semantic inventory, COMPARISON_LIBRARY_COUNT visual languages. Compare authentic SVGs at the same display size without changing their strokes, corners, or proportions. A candidate is a starting point for review, not proof of equivalent meaning.</p>
+    <div class="controls" role="search" aria-label="Filter icon comparison">
+      <div class="field search"><label for="search">Find a slot or upstream glyph</label><input id="search" type="search" placeholder="Search: SFP, firewall, diff, copy…" autocomplete="off"></div>
+      <div class="field category"><label for="category">Category</label><select id="category"><option value="">All categories</option></select></div>
+      <div class="field"><label for="size">Display size</label><select id="size"><option value="12">12 px</option><option value="16">16 px</option><option value="20">20 px</option><option value="24" selected>24 px</option><option value="32">32 px</option></select></div>
+      <div class="field"><label for="theme">Surface</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></div>
+      <div class="field"><label for="coverage">Show</label><select id="coverage"><option value="">All slots</option><option value="unmapped">Unmapped in a selected library</option><option value="related">Related candidates</option></select></div>
+      <button id="reset" type="button">Reset filters</button>
+    </div>
+    <fieldset><legend>Libraries to compare</legend><div class="library-toggles" id="libraries"></div></fieldset>
+    <p id="pro-notice"></p>
+    <div class="summary"><span id="results" role="status" aria-live="polite"></span><span>Name match = upstream name matches slot. Related = alternate metaphor. Unmapped = needs research or custom art.</span></div>
+    <div class="table-scroll" id="comparison" tabindex="0" role="region" aria-label="Scrollable icon comparison">
+      <table>
+        <caption>Semantic slots and candidate library artwork. Scroll horizontally to compare libraries; slot names stay pinned.</caption>
+        <thead><tr id="head"><th scope="col">Semantic slot / intended meaning</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="empty" hidden><h2>No matching slots</h2><p>Try a shorter search, another category, or select at least one library.</p></div>
+    <div class="footer-controls"><button id="download" type="button">Download candidate mappings (JSON)</button><span>Includes source names and hashes, not SVG artwork.</span><span id="download-status" role="status"></span></div>
+    <p class="help">Native viewBox dimensions appear below each sample; these are coordinate units, not an optical-size claim. Geometry is preserved. Monochrome artwork is inverted on dark surfaces, with no stroke rewriting. Counts include generic reuse and do not measure domain coverage. Gaps describe this candidate mapping, not the full library catalogue.</p>
+    <details id="access"><summary>Font Awesome Pro access and local handling</summary>
+      <p>Download Font Awesome Pro 7.3.1 SVGs from your licensed account and extract the <code>svgs/sharp-light</code> folder locally. Then run:</p>
+      <pre>node scripts/build-icon-gallery.js --pro-dir /absolute/path/to/svgs/sharp-light</pre>
+      <p>No token needs to be pasted into this page or committed. Share the local directory path with the assistant, not a credential. The generator reads that folder only; it does not authenticate, upload your artwork, or silently use Free icons. Confirm the supplied files are Sharp Light 7.3.1.</p>
+      <p>The resulting <code>dist/icon-comparison.html</code> and provenance file are ignored by Git. Keep Pro-bearing output private and subject to your Font Awesome license. Public builds omit Pro artwork completely.</p>
+    </details>
+    <details><summary>Sources, versions, attribution and full license texts</summary>
+      <p>Artwork is sourced from the pinned upstream archives shown below. SVG paths are not redrawn. Raster-independent SVG images are embedded, not remotely fetched. Candidate aliases are vyview's proposed mappings; review them before production adoption. Trademarks are not licensed by an artwork license.</p>
+      <div class="notice-list" id="notices"></div>
+      <details><summary>IBM Plex fonts / SIL Open Font License</summary><!-- FONT_LICENSE --></details>
+    </details>
+    <noscript><p>This self-contained comparison requires JavaScript to render the embedded inventory. No network access is required.</p></noscript>
+  </main>
+  <script>
+    /* GALLERY_DATA */
+    const $ = (id) => document.getElementById(id)
+    const categories = [...new Set(gallery.slots.map((slot) => slot.category))]
+    const rowElements = []
+    const groups = []
+    const cells = new Map()
+    function element(tag, text, className) {
+      const node = document.createElement(tag)
+      if (text !== undefined) node.textContent = text
+      if (className) node.className = className
+      return node
+    }
+    for (const category of categories) {
+      const option = element('option', category)
+      option.value = category
+      $('category').append(option)
+    }
+    for (const library of gallery.libraries) {
+      cells.set(library.id, [])
+      const label = element('label')
+      const checkbox = element('input')
+      checkbox.type = 'checkbox'
+      checkbox.value = library.id
+      checkbox.checked = true
+      label.append(checkbox, document.createTextNode(library.title))
+      $('libraries').append(label)
+      const head = element('th')
+      head.scope = 'col'
+      const link = element('a', library.title)
+      link.href = library.url
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      const mapped = gallery.slots.filter((slot) => slot.matches[library.id].glyph).length
+      const unique = new Set(gallery.slots.map((slot) => slot.matches[library.id].glyph).filter(Boolean)).size
+      head.append(link, element('span', `${library.version} · ${library.license}`, 'library-meta'),
+        element('span', library.available ? `${mapped} candidates / ${unique} drawings` : 'Licensed SVGs needed', library.available ? 'coverage' : 'coverage pending'))
+      head.title = library.note
+      $('head').append(head)
+      cells.get(library.id).push(head)
+      const notice = element('details')
+      notice.append(element('summary', `${library.title} ${library.version} / ${library.license}`),
+        element('p', library.note), element('pre', library.licenseText))
+      $('notices').append(notice)
+    }
+    const fragment = document.createDocumentFragment()
+    for (const category of categories) {
+      const group = element('tr', undefined, 'group-row')
+      const title = element('th', category)
+      title.scope = 'rowgroup'
+      title.colSpan = gallery.libraries.length + 1
+      group.append(title)
+      fragment.append(group)
+      const members = []
+      for (const slot of gallery.slots.filter((slot) => slot.category === category)) {
+        const row = element('tr')
+        row.dataset.slot = slot.id
+        const heading = element('th')
+        heading.scope = 'row'
+        heading.append(element('code', slot.id), element('span', slot.meaning, 'meaning'), element('span', slot.placement, 'placement'))
+        row.append(heading)
+        for (const library of gallery.libraries) {
+          const match = slot.matches[library.id]
+          const cell = element('td')
+          cell.dataset.library = library.id
+          if (match.glyph) {
+            const glyph = gallery.glyphs[match.glyph]
+            const sample = element('div', undefined, 'sample')
+            const image = element('img')
+            image.src = glyph.uri
+            image.alt = ''
+            image.width = 32
+            image.height = 32
+            image.decoding = 'async'
+            sample.append(image)
+            const dimensions = glyph.viewBox.trim().split(/[ ,]+/).slice(2).join(' × ')
+            cell.append(sample, element('span', match.name, 'glyph-name'),
+              element('span', `${match.status === 'name-match' ? 'Name match' : 'Related'} · ${dimensions}`, 'match-meta'))
+            cell.title = `${library.title}: ${match.name}\nSource: ${match.sourcePath}\n${library.note}`
+          } else {
+            const message = element('div', undefined, 'missing')
+            message.append(element('strong', library.available ? 'Unmapped' : 'Access needed'),
+              document.createTextNode(library.available ? 'Research / custom art' : 'No Free substitution'))
+            cell.append(message)
+          }
+          cells.get(library.id).push(cell)
+          row.append(cell)
+        }
+        const record = {
+          row, slot,
+          search: [slot.id, slot.meaning, slot.placement, ...Object.values(slot.matches).map((match) => match.name || '')].join(' ').toLowerCase(),
+        }
+        rowElements.push(record)
+        members.push(record)
+        fragment.append(row)
+      }
+      groups.push({ group, members })
+    }
+    $('rows').append(fragment)
+    const noticeText = gallery.publicBuild
+      ? 'This community page intentionally excludes Font Awesome Pro artwork. Seven open libraries are included.'
+      : gallery.proIncluded
+        ? 'Licensed SVGs are included in this file. Keep this output private.'
+        : 'Seven open libraries are loaded. Supply a local Sharp Light SVG folder to populate the eighth column. '
+    $('pro-notice').append(element('strong', gallery.publicBuild ? 'Community build. ' : gallery.proIncluded ? 'Private local build. ' : 'Font Awesome Pro is pending. '),
+      document.createTextNode(noticeText))
+    if (!gallery.proIncluded && !gallery.publicBuild) {
+      const link = element('a', 'Access instructions')
+      link.href = '#access'
+      link.addEventListener('click', () => { $('access').open = true })
+      $('pro-notice').append(link)
+    }
+    function selectedLibraries() {
+      return [...$('libraries').querySelectorAll('input:checked')].map((input) => input.value)
+    }
+    function filter() {
+      const selected = selectedLibraries()
+      const terms = $('search').value.toLowerCase().trim().split(/\s+/).filter(Boolean)
+      const category = $('category').value
+      const coverage = $('coverage').value
+      for (const library of gallery.libraries) {
+        for (const cell of cells.get(library.id)) cell.hidden = !selected.includes(library.id)
+      }
+      let count = 0
+      for (const record of rowElements) {
+        const matchesCoverage = !coverage || selected.some((id) =>
+          coverage === 'unmapped' ? record.slot.matches[id].status === 'unmapped' : record.slot.matches[id].status === 'related')
+        const visible = selected.length > 0 && (!category || category === record.slot.category) &&
+          terms.every((term) => record.search.includes(term)) && matchesCoverage
+        record.row.hidden = !visible
+        if (visible) count++
+      }
+      for (const { group, members } of groups) {
+        group.hidden = members.every(({ row }) => row.hidden)
+        group.firstChild.colSpan = selected.length + 1
+      }
+      $('results').textContent = `${count} of ${gallery.slots.length} semantic slots · ${selected.length} selected libraries`
+      $('comparison').hidden = count === 0
+      $('empty').hidden = count !== 0
+    }
+    $('search').addEventListener('input', filter)
+    for (const id of ['category', 'coverage', 'libraries']) $(id).addEventListener('change', filter)
+    $('size').addEventListener('change', () => { document.documentElement.dataset.size = $('size').value })
+    $('theme').addEventListener('change', () => { document.documentElement.dataset.theme = $('theme').value })
+    $('reset').addEventListener('click', () => {
+      $('search').value = ''
+      $('category').value = ''
+      $('coverage').value = ''
+      for (const input of $('libraries').querySelectorAll('input')) input.checked = true
+      filter()
+    })
+    $('download').addEventListener('click', () => {
+      const data = gallery.slots.map((slot) => ({
+        ...slot,
+        matches: Object.fromEntries(Object.entries(slot.matches).map(([id, match]) =>
+          [id, { ...match, sha256: gallery.glyphs[match.glyph]?.sha256 }])),
+      }))
+      const blob = new Blob([JSON.stringify({ proIncluded: gallery.proIncluded, slots: data }, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = element('a')
+      link.href = url
+      link.download = 'vyview-icon-candidates.json'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      $('download-status').textContent = 'Mapping download requested.'
+    })
+    filter()
+  </script>
+</body>
+</html>
