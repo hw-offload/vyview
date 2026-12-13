@@ -83,8 +83,8 @@ func TestInternetVitalsLoadOutsidePageRender(t *testing.T) {
 	if page.Sections[0].ID != "vitals" || page.Vitals == nil || !page.Vitals.Placeholder {
 		t.Fatalf("vitals must be the first tab and render as a placeholder: %+v", page.Sections[0])
 	}
-	if s := page.Series["vitals"]; s == nil || s.Metric != "wan:speedtest" {
-		t.Fatalf("vitals chart = %+v", s)
+	if s := page.Series["vitals"]; s != nil {
+		t.Fatalf("WAN page must not carry a bandwidth history chart: %+v", s)
 	}
 	if collections.Load() != 0 {
 		t.Fatal("page render collected network vitals")

@@ -30,6 +30,9 @@ func TestWANVitalsLoadAfterPageRender(t *testing.T) {
 	if strings.Contains(body, `id="records-title"`) {
 		t.Error("vitals tab must not render an empty records card")
 	}
+	if strings.Contains(body, "Bandwidth history") || strings.Contains(body, `id="sample-title"`) {
+		t.Error("WAN page must not render a bandwidth history chart")
+	}
 
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/fragments/wan/vitals?scenario=normal", nil))

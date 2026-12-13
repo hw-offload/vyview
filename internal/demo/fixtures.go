@@ -33,12 +33,6 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			}})
 			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
 			page.Vitals = WANVitalsPlaceholder()
-			series := make(map[string]*Series, len(page.Series)+1)
-			for k, v := range page.Series {
-				series[k] = v
-			}
-			series["vitals"] = demoSpeedtestSeries()
-			page.Series = series
 		} else if name, ok := strings.CutPrefix(path, ContainersPath+"/"); ok {
 			snap := fixtureContainers(scenario)
 			if scenario == "unavailable" {
