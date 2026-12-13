@@ -4,9 +4,21 @@ const AxeBuilder = require('@axe-core/playwright').default
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`WAN bandwidth tab lists every provider at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
-    await page.goto('/internet?scenario=normal')
-    await page.getByRole('link', { name: 'Bandwidth', exact: true }).click()
+    await page.goto('/internet?scenario=normal&scoutTheme=light')
+    if (viewport.width < 640) {
+      await page.getByText('View: Vitals', { exact: true }).click()
+    } else {
+      await expect(page.getByRole('main').getByRole('navigation', { name: 'Section views' })).toHaveCount(0)
+    }
+    const subpages = page.getByRole('navigation', { name: 'Section views' })
+    await subpages.getByRole('link', { name: 'Bandwidth', exact: true }).click()
     await expect(page).toHaveURL(/tab=bandwidth/)
+    await expect(page).toHaveURL(/scoutTheme=light/)
+    if (viewport.width < 640) {
+      await expect(page.getByText('View: Bandwidth', { exact: true })).toBeVisible()
+    } else {
+      await expect(page.locator('.rail').getByRole('link', { name: 'Bandwidth', exact: true })).toHaveAttribute('aria-current', 'page')
+    }
 
     const table = page.getByRole('region', { name: 'Provider results' })
     for (const name of ['Download', 'Upload', 'Ping', 'Jitter', 'History']) {

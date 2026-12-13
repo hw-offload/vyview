@@ -135,7 +135,7 @@ jobs:
           name: release
           path: dist
 
-      - name: Serve the fixture demo and fetch a page and an asset
+      - name: Serve the live dashboard and fetch a page and an asset
         working-directory: dist
         env:
           ARCH: ${{ matrix.arch }}
@@ -147,7 +147,7 @@ jobs:
           chmod +x "vyview-linux-$ARCH"
           reported=$("./vyview-linux-$ARCH" -version)
           [[ "$reported" == "vyview $TAG" ]] || { echo "::error::-version printed '$reported', want 'vyview $TAG'."; exit 1; }
-          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 -update-url none & pid=$!
+          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 -auth off -data-path none -probe-sock none -speedtest=false -update-url none & pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for _ in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 1; done
           curl -fsS -o page.html -w "page %{http_code}\n" http://127.0.0.1:18080/

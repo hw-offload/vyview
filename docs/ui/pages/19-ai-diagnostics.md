@@ -28,7 +28,7 @@ Build an allowlisted snapshot on demand, not from rendered pages or an unfiltere
 - Configured firewall zone count and IPv4/IPv6 base-hook default actions/rule counts. These summarize configuration, not active enforcement.
 - Observed ASK2 flow capacity, DPAA port count, WireGuard fast-path counters and CAAM driver count only when supplied by actual sources.
 
-Omit missing measurements and preserve measured zeros. Do not send interface names, device/host/user names, IP or MAC addresses, descriptions, keys, raw configuration, logs or commit history. The demo supplies explicitly simulated evidence. This limited snapshot cannot establish comprehensive security or diagnose historical trends.
+Omit missing measurements and preserve measured zeros. Do not send interface names, device/host/user names, IP or MAC addresses, descriptions, keys, raw configuration, logs or commit history. This limited snapshot cannot establish comprehensive security or diagnose historical trends.
 
 ## UX & Security Constraints
 

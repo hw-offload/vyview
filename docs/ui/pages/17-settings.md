@@ -10,7 +10,6 @@ Preferences belonging strictly to vyview itself (never VyOS router configuration
 
 - **Appearance:** Theme (`Dark` / `Light` / `System`), Density (`Comfortable` / `Compact` / `Wall`), Reduced motion toggle.
 - **Tools:** Link to [AI Diagnostics](19-ai-diagnostics.md) when it is available. Navigation only; it changes nothing on the router.
-- **Demo Scenario *(demo builds only)*:** Separate labelled control group (`Normal` / `Warning` / `Unavailable`).
 - **Display & Formatting:**
   - **Units:** Rates in bits/s vs. bytes/s, traffic in SI vs. IEC, temperature in `°C` vs. `°F`
   - **Time Zone & 24-Hour Clock:** Drives unambiguous dated timestamps across Overview, Configuration, Logs & Events, and Diagnostics
@@ -25,7 +24,7 @@ Preferences belonging strictly to vyview itself (never VyOS router configuration
 
 ## Data Sources & Cadence
 
-- Client display preferences persist in browser `localStorage` (demo build carries scenario/theme in URL parameters).
+- Client display preferences persist in browser `localStorage`.
 - Operational summaries read once on page load from vyview runtime config and `vyview.ring` metadata.
 
 ---

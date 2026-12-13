@@ -18,7 +18,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/demo"
+	webui "github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/live"
 	"github.com/mihakralj/vyview/internal/metrics"
@@ -38,7 +38,7 @@ func main() {
 	addr := flags.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
 	unixSock := flags.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
 	allowLAN := flags.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
-	mode := flags.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), probe (CAP_NET_ADMIN UNIX socket helper), or podman-export (Podman snapshot writer for the probe)")
+	mode := flags.String("mode", "live", "run mode: live (web dashboard), probe (CAP_NET_ADMIN UNIX socket helper), or podman-export (Podman snapshot writer for the probe)")
 	authMode := flags.String("auth", "vyos", "authentication mode in live mode: vyos (VyOS OS login + trusted-proxy mTLS), mtls, or off")
 	interval := flags.Duration("interval", time.Second, "telemetry sampling interval in live mode")
 	dataPath := flags.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
@@ -79,13 +79,17 @@ func main() {
 		return
 	}
 
+	if *mode != "live" {
+		log.Fatalf("unknown -mode %q (expected live, probe, or podman-export)", *mode)
+	}
+
 	if *unixSock == "" {
 		host, _, err := net.SplitHostPort(*addr)
 		if err != nil {
 			log.Fatalf("invalid listen address: %v", err)
 		}
 		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-			if *mode == "live" && *authMode == "vyos" {
+			if *authMode == "vyos" {
 				log.Fatal("VyOS password login requires an HTTPS reverse proxy with -unix, or a loopback listener")
 			}
 			if !*allowLAN {
@@ -100,96 +104,83 @@ func main() {
 		log.Fatal(err)
 	}
 
-	var ringStore *ring.Store
 	var ringFile *storage.RingFile
-	var handler http.Handler
 	listenDesc := "http://" + *addr
 	if *unixSock != "" {
 		listenDesc = "unix://" + *unixSock
 	}
-	switch *mode {
-	case "demo":
-		handler, err = demo.HandlerWithOptions(demo.Fixtures{}, uiOpts)
-		if err != nil {
-			log.Fatalf("initialize demo: %v", err)
-		}
-		log.Printf("Demo data only: %s", listenDesc)
-	case "live":
-		ringStore = ring.NewStore(3600)
-		targetPath := *dataPath
-		if targetPath == "auto" {
-			targetPath = storage.DefaultDataPath()
-		}
-		if targetPath != "" && targetPath != "none" {
-			rf, openErr := storage.Open(storage.Options{
-				Path:    targetPath,
-				Profile: storage.ParseProfile(*profile),
-			})
-			if openErr != nil {
-				log.Printf("vyview.ring fallback to live-only (%s): %v", targetPath, openErr)
-				ringStore.AttachStorage(nil, openErr.Error())
-			} else {
-				ringFile = rf
-				ringStore.AttachStorage(rf, "")
-				h := rf.Health()
-				log.Printf("Persistent datastore: %s (%s, %d MiB, %d series, %d T2 slots)",
-					h.Path, h.Profile, h.FileBytes>>20, h.SeriesCount, h.T2SlotsWritten)
-			}
-		}
-		hub := sse.NewHub()
-		sampler := ring.NewHostSampler(ringStore, *interval)
-		sampler.OnSample = hub.Notify
-		sampler.SampleOnce()
-		go sampler.Run(ctx)
-		prov := live.NewProviderWithHub(ringStore, hub)
-		prov.SampleInterval = sampler.Interval
-		diagCol := diag.NewCollector(ringStore)
-		prov.Diag = diagCol
-		go diagCol.Run(ctx)
-		var pc *probe.Client
-		if *probeSock != "" && *probeSock != "none" {
-			pc = probe.NewClient(*probeSock)
-			prov.Probe = pc
-		}
-		if *netspeedBin != "" {
-			log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
-		}
-		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
-		uiHandler, err := demo.HandlerWithOptions(prov, uiOpts)
-		if err != nil {
-			log.Fatalf("initialize live mode: %v", err)
-		}
-		rootMux := http.NewServeMux()
-		rootMux.Handle("GET /metrics", metrics.Handler(ringStore, pc))
-		rootMux.Handle("/", uiHandler)
-		handler = rootMux
-
-		switch *authMode {
-		case "off":
-		case "vyos", "mtls":
-			host := "vyos"
-			if snap, ok := ringStore.Latest(); ok && snap.System.Hostname != "" {
-				host = snap.System.Hostname
-			}
-			var verifyFn auth.Verifier
-			if pc != nil {
-				verifyFn = pc.VerifyAuth
-			}
-			mgr := auth.NewManager(auth.Config{
-				Mode:       *authMode,
-				TrustProxy: *unixSock != "",
-				Hostname:   host,
-				Verify:     verifyFn,
-			})
-			handler = mgr.Wrap(handler)
-			log.Printf("Authentication enabled: mode=%s trustProxy=%v", *authMode, *unixSock != "")
-		default:
-			log.Fatalf("unknown -auth %q (expected off, vyos, or mtls)", *authMode)
-		}
-		log.Printf("Live read-only telemetry (%s interval, SSE + /metrics enabled): %s", *interval, listenDesc)
-	default:
-		log.Fatalf("unknown -mode %q (expected demo, live, or probe)", *mode)
+	ringStore := ring.NewStore(3600)
+	targetPath := *dataPath
+	if targetPath == "auto" {
+		targetPath = storage.DefaultDataPath()
 	}
+	if targetPath != "" && targetPath != "none" {
+		rf, openErr := storage.Open(storage.Options{
+			Path:    targetPath,
+			Profile: storage.ParseProfile(*profile),
+		})
+		if openErr != nil {
+			log.Printf("vyview.ring fallback to live-only (%s): %v", targetPath, openErr)
+			ringStore.AttachStorage(nil, openErr.Error())
+		} else {
+			ringFile = rf
+			ringStore.AttachStorage(rf, "")
+			h := rf.Health()
+			log.Printf("Persistent datastore: %s (%s, %d MiB, %d series, %d T2 slots)",
+				h.Path, h.Profile, h.FileBytes>>20, h.SeriesCount, h.T2SlotsWritten)
+		}
+	}
+	hub := sse.NewHub()
+	sampler := ring.NewHostSampler(ringStore, *interval)
+	sampler.OnSample = hub.Notify
+	sampler.SampleOnce()
+	go sampler.Run(ctx)
+	prov := live.NewProviderWithHub(ringStore, hub)
+	prov.SampleInterval = sampler.Interval
+	diagCol := diag.NewCollector(ringStore)
+	prov.Diag = diagCol
+	go diagCol.Run(ctx)
+	var pc *probe.Client
+	if *probeSock != "" && *probeSock != "none" {
+		pc = probe.NewClient(*probeSock)
+		prov.Probe = pc
+	}
+	if *netspeedBin != "" {
+		log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
+	}
+	prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
+	uiHandler, err := webui.HandlerWithOptions(prov, uiOpts)
+	if err != nil {
+		log.Fatalf("initialize live mode: %v", err)
+	}
+	rootMux := http.NewServeMux()
+	rootMux.Handle("GET /metrics", metrics.Handler(ringStore, pc))
+	rootMux.Handle("/", uiHandler)
+	var handler http.Handler = rootMux
+
+	switch *authMode {
+	case "off":
+	case "vyos", "mtls":
+		host := "vyos"
+		if snap, ok := ringStore.Latest(); ok && snap.System.Hostname != "" {
+			host = snap.System.Hostname
+		}
+		var verifyFn auth.Verifier
+		if pc != nil {
+			verifyFn = pc.VerifyAuth
+		}
+		mgr := auth.NewManager(auth.Config{
+			Mode:       *authMode,
+			TrustProxy: *unixSock != "",
+			Hostname:   host,
+			Verify:     verifyFn,
+		})
+		handler = mgr.Wrap(handler)
+		log.Printf("Authentication enabled: mode=%s trustProxy=%v", *authMode, *unixSock != "")
+	default:
+		log.Fatalf("unknown -auth %q (expected off, vyos, or mtls)", *authMode)
+	}
+	log.Printf("Live read-only telemetry (%s interval, SSE + /metrics enabled): %s", *interval, listenDesc)
 
 	var ln net.Listener
 	if *unixSock != "" {
@@ -230,10 +221,8 @@ func main() {
 		log.Fatal(err)
 	}
 	<-shutdownDone
-	if ringStore != nil {
-		if err := ringStore.FlushStorage(); err != nil {
-			log.Printf("flush vyview.ring: %v", err)
-		}
+	if err := ringStore.FlushStorage(); err != nil {
+		log.Printf("flush vyview.ring: %v", err)
 	}
 	if ringFile != nil {
 		if err := ringFile.Close(); err != nil {
@@ -244,18 +233,18 @@ func main() {
 
 // startUpdateCheck polls the release feed in the background so the header can
 // show when a newer vyview is published.
-func startUpdateCheck(ctx context.Context, feed string) (demo.Options, error) {
+func startUpdateCheck(ctx context.Context, feed string) (webui.Options, error) {
 	if feed == "" || feed == "none" {
 		log.Print("update check disabled")
-		return demo.Options{}, nil
+		return webui.Options{}, nil
 	}
 	checker, err := release.NewChecker(feed, release.Version)
 	if err != nil {
-		return demo.Options{}, fmt.Errorf("invalid -update-url: %w", err)
+		return webui.Options{}, fmt.Errorf("invalid -update-url: %w", err)
 	}
 	go checker.Run(ctx)
 	log.Printf("update check: %s every 12h", feed)
-	return demo.Options{Release: checker.Status}, nil
+	return webui.Options{Release: checker.Status}, nil
 }
 
 // speedTestMemoryLimit is the Go soft memory limit while speed tests are

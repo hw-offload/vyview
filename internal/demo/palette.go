@@ -68,7 +68,7 @@ func newSearchView(ctx context.Context, p Provider, shell Shell, meta ShellMeta,
 			visit(child, key)
 		}
 	}
-	visit(configFor(meta, shell.Scenario), "")
+	visit(meta.Config, "")
 	available := map[string]bool{"/": true, "/settings": true, "/ai-diagnostics": true}
 	for path, hidden := range meta.HiddenPaths {
 		available[path] = !hidden

@@ -2,6 +2,11 @@ package diag
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"net"
+	"net/netip"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -11,27 +16,99 @@ import (
 	"github.com/mihakralj/vyview/internal/system"
 )
 
-func TestParsePingOutput(t *testing.T) {
-	raw := `PING 192.168.1.1 (192.168.1.1) 56(84) bytes of data.
-64 bytes from 192.168.1.1: icmp_seq=1 ttl=64 time=0.512 ms
-64 bytes from 192.168.1.1: icmp_seq=2 ttl=64 time=0.618 ms
-64 bytes from 192.168.1.1: icmp_seq=3 ttl=64 time=0.410 ms
-
---- 192.168.1.1 ping statistics ---
-3 packets transmitted, 3 received, 0% packet loss, time 404ms
-rtt min/avg/max/mdev = 0.410/0.513/0.618/0.085 ms
-`
-	res, ok := ParsePingOutput(raw)
-	if !ok || !res.Reachable || res.LossPct != 0 || res.AvgMS != 0.513 {
-		t.Fatalf("unexpected ping parse: ok=%v %+v", ok, res)
+func TestProbeIPFallsBackWithoutInventingLoss(t *testing.T) {
+	tests := []struct {
+		name        string
+		icmp        func(context.Context, string, int) (ProbeResult, error)
+		tcp         func(context.Context, string) (ProbeResult, bool)
+		wantMethod  string
+		wantHasData bool
+		wantLoss    bool
+		wantPct     float64
+		wantDetail  string
+	}{
+		{
+			name: "TCP fallback after ICMP permission error",
+			icmp: func(context.Context, string, int) (ProbeResult, error) {
+				return ProbeResult{}, fs.ErrPermission
+			},
+			tcp: func(context.Context, string) (ProbeResult, bool) {
+				return ProbeResult{Method: "TCP :443", Reachable: true, HasData: true, Detail: "TCP connect succeeded"}, true
+			},
+			wantMethod:  "TCP :443",
+			wantHasData: true,
+			wantDetail:  "TCP",
+		},
+		{
+			name: "unavailable when both methods fail",
+			icmp: func(context.Context, string, int) (ProbeResult, error) {
+				return ProbeResult{}, fs.ErrPermission
+			},
+			tcp: func(context.Context, string) (ProbeResult, bool) {
+				return ProbeResult{Detail: "TCP fallback failed"}, false
+			},
+			wantMethod:  "ICMP",
+			wantHasData: false,
+			wantDetail:  "ping_group_range",
+		},
+		{
+			name: "measured ICMP loss does not use TCP fallback",
+			icmp: func(context.Context, string, int) (ProbeResult, error) {
+				return ProbeResult{Method: "ICMP", HasData: true, LossMeasured: true, LossPct: 100}, nil
+			},
+			tcp: func(context.Context, string) (ProbeResult, bool) {
+				t.Fatal("TCP fallback must not replace measured ICMP loss")
+				return ProbeResult{}, false
+			},
+			wantMethod:  "ICMP",
+			wantHasData: true,
+			wantLoss:    true,
+			wantPct:     100,
+		},
 	}
 
-	lossRaw := `--- 192.168.1.1 ping statistics ---
-3 packets transmitted, 0 received, 100% packet loss, time 2050ms
-`
-	res2, ok := ParsePingOutput(lossRaw)
-	if !ok || res2.Reachable || res2.LossPct != 100 {
-		t.Fatalf("unexpected 100%% loss parse: ok=%v %+v", ok, res2)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := probeIPWith(context.Background(), "192.0.2.1", 3, tc.icmp, tc.tcp)
+			if got.Method != tc.wantMethod || got.HasData != tc.wantHasData ||
+				got.LossMeasured != tc.wantLoss || got.LossPct != tc.wantPct {
+				t.Fatalf("got %+v", got)
+			}
+			if tc.wantDetail != "" && !strings.Contains(got.Detail, tc.wantDetail) {
+				t.Fatalf("detail %q does not contain %q", got.Detail, tc.wantDetail)
+			}
+		})
+	}
+}
+
+func TestProbeICMPLoopback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res, err := probeICMP(ctx, "127.0.0.1", 1)
+	if errors.Is(err, fs.ErrPermission) {
+		t.Skipf("unprivileged ICMP is not enabled for this test process: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Reachable || !res.HasData || !res.LossMeasured || res.LossPct != 0 {
+		t.Fatalf("unexpected loopback ICMP result: %+v", res)
+	}
+}
+
+func TestSameIPAddrSupportsICMPEndpointAddressTypes(t *testing.T) {
+	target := netip.MustParseAddr("192.0.2.1")
+	for _, source := range []net.Addr{
+		&net.IPAddr{IP: net.ParseIP("192.0.2.1")},
+		&net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1},
+	} {
+		if !sameIPAddr(source, target) {
+			t.Errorf("%T source should match %s", source, target)
+		}
+	}
+	if sameIPAddr(&net.UDPAddr{IP: net.ParseIP("192.0.2.2")}, target) {
+		t.Fatal("different source IP must not match")
 	}
 }
 
@@ -45,11 +122,11 @@ func TestCollectorProbeOnceAndSeries(t *testing.T) {
 	c.root = fstest.MapFS{
 		"etc/resolv.conf": {Data: []byte("nameserver 192.168.1.1\n")},
 	}
-	c.PingFn = func(_ context.Context, ip string, _ int) ProbeResult {
+	c.ProbeFn = func(_ context.Context, ip string, _ int) ProbeResult {
 		if ip == "192.168.1.1" {
-			return ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 0.8, MinMS: 0.7, MaxMS: 0.9, LossPct: 0}
+			return ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 0.8, MinMS: 0.7, MaxMS: 0.9, LossPct: 0, LossMeasured: true}
 		}
-		return ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 8.4, MinMS: 8.0, MaxMS: 9.0, LossPct: 0}
+		return ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 8.4, MinMS: 8.0, MaxMS: 9.0, LossPct: 0, LossMeasured: true}
 	}
 	c.DNSFn = func(_ context.Context, ip string) ProbeResult {
 		return ProbeResult{Target: ip, Method: "DNS UDP", Reachable: true, HasData: true, AvgMS: 12.2, MinMS: 12.2, MaxMS: 12.2, LossPct: 0}

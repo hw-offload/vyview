@@ -33,28 +33,37 @@
 {{end}}
 {{define "rail"}}
   <aside class="rail" aria-label="Application">
-    <div class="rail-header">
-      <a class="brand" href="{{.Home}}" title="vyview · view-only dashboard">
-        <span class="brand-mark" aria-hidden="true"><svg class="brand-icon"><use href="#icon-router"></use></svg></span>
-        <span class="brand-text"><strong>vyview</strong><small>view-only dashboard</small></span>
-      </a>
-      <button type="button" class="rail-toggle" data-rail-toggle aria-expanded="true" aria-label="Toggle sidebar" title="Toggle sidebar ([)">
-        <svg class="rail-icon icon-collapse" aria-hidden="true"><use href="#icon-sidebar-collapse"></use></svg>
-        <svg class="rail-icon icon-expand" aria-hidden="true"><use href="#icon-sidebar-expand"></use></svg>
-      </button>
-    </div>
     <nav aria-label="Main navigation">
       {{$rootShown := false}}{{range .Rail}}{{if not .Dock}}{{if and .TreeRoot (not $rootShown)}}<span class="nav-divider" aria-hidden="true"></span>{{$rootShown = true}}{{end}}{{template "rail-link" .}}{{end}}{{end}}
+      {{with .ContextSection}}{{template "rail-link" .}}{{end}}
       <div class="nav-dock">{{range .Rail}}{{if .Dock}}{{template "rail-link" .}}{{end}}{{end}}</div>
     </nav>
+    <button type="button" class="rail-toggle" data-rail-toggle aria-expanded="true" aria-label="Toggle sidebar" title="Toggle sidebar ([)">
+      <svg class="rail-icon icon-collapse" aria-hidden="true"><use href="#icon-sidebar-collapse"></use></svg>
+      <svg class="rail-icon icon-expand" aria-hidden="true"><use href="#icon-sidebar-expand"></use></svg>
+    </button>
   </aside>
 {{end}}
-{{define "rail-link"}}<a href="{{.Href}}" title="{{.Title}}" {{if .Primary}}class="nav-active" aria-current="page"{{else if .Current}}class="nav-section-active"{{end}}>
-        <span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#{{.Icon}}"></use></svg></span>
-        <span class="nav-label">{{.Title}}</span>
-      </a>
-      {{if and .Open .Items}}<div class="nav-sub">{{range .Items}}<a href="{{.Href}}" title="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}><span class="nav-label">{{.Title}}</span></a>{{end}}</div>{{end}}{{end}}
-{{define "breadcrumb"}}<span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong>{{if .Node}} <span aria-hidden="true">›</span> <code>{{.Node}}</code>{{end}}{{end}}
+{{define "rail-link"}}
+  {{$branch := or .Items .Subviews}}
+  <a href="{{.Href}}" title="{{.Title}}" {{if $branch}}data-branch-link{{end}} {{if and .Primary (not .Subviews)}}class="nav-active" aria-current="page"{{else if or .Current .Primary}}class="nav-section-active"{{end}}>
+    {{template "root-icon" .}}<span class="nav-label">{{.Title}}</span>
+  </a>
+  {{if $branch}}
+    <button type="button" class="rail-branch-toggle{{if or .Primary .Current}} nav-section-active{{end}}" data-rail-branch="{{.Title}}" aria-label="{{.Title}}" title="{{.Title}}" aria-controls="rail-children-{{urlquery .Title}}" aria-expanded="{{if or .Open .Primary}}true{{else}}false{{end}}">{{template "root-icon" .}}</button>
+    <div id="rail-children-{{urlquery .Title}}" class="nav-sub{{if or .Open .Primary}} nav-open{{end}}">
+      {{$nested := false}}{{range .Items}}
+        <a href="{{.Href}}" title="{{.Title}}" aria-label="{{.Title}}" {{if .Current}}{{if $.Subviews}}class="nav-section-active"{{else}}class="nav-active" aria-current="page"{{end}}{{end}}>{{template "child-icon" .Icon}}<span class="nav-label">{{.Title}}</span></a>
+        {{if and .Current $.Subviews}}{{template "section-views" $.Subviews}}{{$nested = true}}{{end}}
+      {{end}}
+      {{if and .Subviews (not $nested)}}{{template "section-views" .Subviews}}{{end}}
+    </div>
+  {{end}}
+{{end}}
+{{define "root-icon"}}<span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#{{.Icon}}"></use></svg></span>{{end}}
+{{define "child-icon"}}<svg class="nav-child-icon" aria-hidden="true" focusable="false"><use href="#{{.}}"></use></svg>{{end}}
+{{define "section-views"}}<nav class="section-views" aria-label="Section views">{{range .}}<a href="{{.Href}}" title="{{.Title}}" aria-label="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}>{{template "child-icon" .Icon}}<span class="view-label">{{.Title}}</span></a>{{end}}</nav>{{end}}
+{{define "breadcrumb"}}<span>{{.Hostname}}</span> <span aria-hidden="true">›</span> <strong>{{.Heading}}</strong>{{if .Node}} <span aria-hidden="true">›</span> <code>{{.Node}}</code>{{end}}{{with .CurrentView}} <span aria-hidden="true">›</span> <strong>{{.}}</strong>{{end}}{{end}}
 {{define "topbar"}}<header class="topbar">
   <div class="breadcrumb">{{template "breadcrumb" .}}</div>
   <div class="top-actions">
@@ -85,7 +94,7 @@
 <ul class="tree-index" aria-label="Dashboard tools">{{range .Tools}}<li><a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}</ul>{{end}}
 {{define "state-inputs"}}
   <input type="hidden" name="range" value="{{.RangeID}}">
-  <input type="hidden" name="scenario" value="{{.Scenario}}">
+  {{if .Scenario}}<input type="hidden" name="scenario" value="{{.Scenario}}">{{end}}
   {{if .Theme}}<input type="hidden" name="scoutTheme" value="{{.Theme}}">{{end}}
 {{end}}
 {{define "status-icon"}}<svg class="status-icon" aria-hidden="true" focusable="false"><use href="#icon-status-{{if or (eq . `ok`) (eq . `Up`)}}ok{{else if eq . `warning`}}warning{{else if or (eq . `critical`) (eq . `Down`)}}critical{{else if eq . `info`}}info{{else}}unknown{{end}}"></use></svg>{{end}}

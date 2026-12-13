@@ -2,7 +2,7 @@
 
 > Specifies vyview's runtime topology, Two-Plane Hardware Offload Model, data-gathering pipeline, allowlisted command runner, Datastar/SSE presentation stack, `CGO_ENABLED=0` trade-offs, and Local vs. Remote deployment differences.
 
-> **Status:** Target architecture, not a claim that every component below is present in the current binary. The prototype currently has `demo`, `live`, and `probe` modes, uses `html/template` with a custom SSE transport, and does not include Datastar or MCP. See the [roadmap](../roadmap.md) for implementation status and open design decisions.
+> **Status:** Target architecture, not a claim that every component below is present in the current binary. The prototype has `live`, `probe`, and `podman-export` modes, uses `html/template` with a custom SSE transport, and does not include Datastar or MCP. See the [roadmap](../roadmap.md) for implementation status and open design decisions.
 
 ---
 

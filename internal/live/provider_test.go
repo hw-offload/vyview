@@ -60,6 +60,61 @@ func TestConntrackAndNATViewsAreSeparate(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsDoNotShowLossForTCPFallback(t *testing.T) {
+	result := diag.ProbeResult{Method: "TCP :443", Reachable: true, HasData: true}
+	if got := formatLossKPI(result, true); got != "—" {
+		t.Fatalf("TCP RTT must not be presented as packet loss, got %q", got)
+	}
+	if got := diagLossKPIStatus(result, true); got != "unknown" {
+		t.Fatalf("TCP RTT must not mark packet loss as measured, got %q", got)
+	}
+
+	result.Method = "ICMP"
+	result.LossMeasured = true
+	if got := formatLossKPI(result, true); got != "0%" {
+		t.Fatalf("measured ICMP loss should be displayed, got %q", got)
+	}
+	if got := diagLossKPIStatus(result, true); got != "ok" {
+		t.Fatalf("zero measured ICMP loss should be healthy, got %q", got)
+	}
+}
+
+func TestUnavailableDiagnosticsShowReasonWithoutPacketLoss(t *testing.T) {
+	const reason = "ICMP socket permission denied; check net.ipv4.ping_group_range"
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{
+		DefaultRoute: &collect.DefaultRoute{Family: 4, Gateway: "192.0.2.1", IfName: "eth0"},
+	})
+	diagCol := diag.NewCollector(store)
+	diagCol.ProbeFn = func(_ context.Context, ip string, _ int) diag.ProbeResult {
+		return diag.ProbeResult{Target: ip, Method: "ICMP", Detail: reason}
+	}
+	diagCol.DNSFn = func(_ context.Context, ip string) diag.ProbeResult {
+		return diag.ProbeResult{Target: ip, Method: "DNS UDP", Reachable: true, HasData: true}
+	}
+	diagCol.ProbeOnce(context.Background())
+
+	prov := NewProvider(store)
+	prov.Diag = diagCol
+	handler, err := demo.HandlerWithProvider(prov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/diagnostics?tab=targets", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /diagnostics?tab=targets: status %d", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, reason) || !strings.Contains(body, "Probe detail") {
+		t.Fatalf("unavailable probe reason is not visible in targets table: %s", body)
+	}
+
+	page := prov.diagnosticsPage("live", ring.Snapshot{}, false)
+	if got := page.Sections[1].Records[0].Values[4]; got != "—" {
+		t.Fatalf("unavailable ICMP probe must not show packet loss, got %q", got)
+	}
+}
+
 func TestMetaHidesConntrackAndNATWithoutSource(t *testing.T) {
 	p := NewProvider(ring.NewStore(10))
 	meta := p.Meta(context.Background())
@@ -713,7 +768,7 @@ func TestLiveRoutingClientsServicesFirewallDataplane(t *testing.T) {
 		{"/topology", []string{"vyos-rt", "Default gateway (192.168.1.1)", "1 neighbors"}},
 		{"/services", []string{"NTP (chrony)", "216.239.35.8", "FRR routing suite"}},
 		{"/firewall", []string{"Rule 10", "target FT", "offload"}},
-		{"/firewall?tab=flowtables", []string{"Flowtable FT", "hardware", "eth3"}},
+		{"/firewall?tab=flowtables", []string{">FT<", "hardware", "eth3"}},
 		{"/dataplane", []string{"Flowtable FT", "hardware offload", "1,500"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -769,11 +824,11 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 	})
 
 	diagCol := diag.NewCollector(store)
-	diagCol.PingFn = func(_ context.Context, ip string, _ int) diag.ProbeResult {
+	diagCol.ProbeFn = func(_ context.Context, ip string, _ int) diag.ProbeResult {
 		if ip == "192.168.1.1" {
-			return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 0.7, MinMS: 0.5, MaxMS: 0.9, LossPct: 0, Detail: "ICMP OK"}
+			return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 0.7, MinMS: 0.5, MaxMS: 0.9, LossPct: 0, LossMeasured: true, Detail: "ICMP OK"}
 		}
-		return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 9.2, MinMS: 8.8, MaxMS: 9.6, LossPct: 0, Detail: "ICMP OK"}
+		return diag.ProbeResult{Target: ip, Method: "ICMP", Reachable: true, HasData: true, AvgMS: 9.2, MinMS: 8.8, MaxMS: 9.6, LossPct: 0, LossMeasured: true, Detail: "ICMP OK"}
 	}
 	diagCol.DNSFn = func(_ context.Context, ip string) diag.ProbeResult {
 		return diag.ProbeResult{Target: ip, Method: "DNS UDP", Reachable: true, HasData: true, AvgMS: 4.5, MinMS: 4.5, MaxMS: 4.5, LossPct: 0, Detail: "DNS OK"}
@@ -924,8 +979,7 @@ vpn {
 		forbid []string
 	}{
 		{"/firewall", []string{"WAN", "LAN", "LOCAL", "mixed"}, nil},
-		{"/firewall?tab=security", []string{"Router input protection", "Forwarding &amp; zone segmentation", "SSH management access", "Pass"}, nil},
-		{"/health?tab=security", []string{"Security posture", "Router input protection", "Pass"}, nil},
+		{"/health?tab=security", []string{"Router input protection", "Forwarding &amp; zone segmentation", "SSH management access", "Pass"}, nil},
 		{"/services", []string{"Kea DHCPv4", "DHCP pools", "Containers / HA"}, nil},
 		{"/services?tab=dhcp", []string{"192.168.10.0/24", "1 / 100", "1.0%"}, nil},
 		{"/services?tab=containers", []string{"pihole", "pihole/pihole:latest", "lan-net"}, nil},

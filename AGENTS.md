@@ -7,7 +7,6 @@ vyview is a read-only, real-time web dashboard for VyOS routers (Go backend, emb
 ```bash
 make check             # CSS checks + go test ./...
 make browser           # Playwright browser tests
-make demo              # run the demo server (go run ./cmd/vyview)
 make security          # govulncheck + npm audit
 make release-binaries  # linux arm64 + amd64 into dist/
 npm run test:icon-gallery
@@ -61,11 +60,11 @@ Once changes are staged, deploy them to the user's AMD64 test router without wai
 - Build the exact staged tree, never the working tree: export it with `git checkout-index -a --prefix=<tmp>/`, then run the linux/amd64 `go build` line of `release-binaries` in `<tmp>` (skip its `css` prerequisite) with `$(LDFLAGS)` expanded for `VERSION=<last tag>+tree.<12-hex tree id>`; the export has no `.git`, so it would otherwise report `dev`. Generated assets are tracked, so regenerate them with `make css` and stage them first.
 - The build is static, `-trimpath` and reproducible under the pinned toolchain. If its SHA-256 equals the digest already running on the router, the staged tree is already deployed: say so instead of redeploying.
 - Upload over SSH, compare SHA-256 before and after install, and install as `vyview-tree-<12-hex tree id>` in `/usr/local/lib/vyview-amd64-preview/`. Keep the previous binaries as rollback.
-- Preflight the new binary on a scratch loopback port, then replace only the transient `vyview-native-preview-*` web units, recreating each with its existing flags and hardening (non-root user, `ProtectSystem=strict`, `NoNewPrivileges`, `UMask=0077`, `MemoryMax`). Leave the probe unit and the permanent VyOS configuration alone. Redeploys keep the existing expiry; no web unit outlives the probe.
-- Only the fixture demo binds the LAN directly. Live previews listen on loopback or a private UNIX socket and are published, without SSH tunnels, by a router-local TLS proxy unit bound to the router's LAN and Tailscale addresses, never WAN. The proxy admits only LAN and Tailscale source ranges, and the router firewall must admit its port only from LAN and Tailscale: verify the input or local-zone rules, and where they do not restrict it, add an nftables guard started and removed with the proxy unit rather than changing permanent VyOS configuration. Password login (`-auth vyos`) is served only through that proxy.
+- Preflight the live dashboard on a scratch loopback port, then replace only the transient `vyview-native-preview-*` web units, recreating each with its existing flags and hardening (non-root user, `ProtectSystem=strict`, `NoNewPrivileges`, `UMask=0077`, `MemoryMax`). Leave the probe unit and the permanent VyOS configuration alone. Do not set a runtime deadline on any preview unit. Keep `BindsTo` and `After` from HTTPS to login and from login to probe.
+- Deploy only the live dashboard. It listens on loopback or a private UNIX socket and is published, without SSH tunnels, by a router-local TLS proxy unit bound to the router's LAN and Tailscale addresses, never WAN. The proxy admits only LAN and Tailscale source ranges, and the router firewall must admit its port only from LAN and Tailscale: verify the input or local-zone rules, and where they do not restrict it, add an nftables guard started and removed with the proxy unit rather than changing permanent VyOS configuration. Password login (`-auth vyos`) is served only through that proxy.
 - Verify before reporting: every running process's `/proc/<pid>/exe` digest equals the build, each unit answers its HTTP checks, and for auth changes a synthetic sign-in succeeds against a throwaway fake probe with random credentials. Never use real passwords or create router accounts.
 - If a replaced unit fails its checks, put it back on the previous binary. If the router is unreachable, report the build as not deployed.
-- Report the units, rollback binary, expiry, HTTPS URLs with certificate fingerprints, and what could not be verified.
+- Report the units, rollback binary, HTTPS URLs with certificate fingerprints, and what could not be verified.
 - The router address, jump host, credentials and keys stay out of the repository: use what the user gave in the session, and ask once if none is known.
 
 ## Documentation
@@ -76,7 +75,7 @@ Once changes are staged, deploy them to the user's AMD64 test router without wai
 
 ## Project map
 
-- Backend: `cmd/vyview`, `internal/` (collectors, ring storage, SSE, auth, MCP, demo server).
+- Backend: `cmd/vyview`, `internal/` (collectors, ring storage, SSE, auth and dashboard).
 - Frontend and design: `docs/ui/design-system.md`, `docs/ui/information-architecture.md`, `docs/ui/pages/`.
 - Architecture: `docs/architecture/`. Roadmap: `docs/roadmap.md`.
 - Icons: Carbon SVG subset via `make icons`; see `docs/ui/design-system.md` and `docs/ui/visual-asset-inventory.md`.

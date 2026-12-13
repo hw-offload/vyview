@@ -13,7 +13,7 @@ import (
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
-var ErrNotFound = errors.New("demo view not found")
+var ErrNotFound = errors.New("view not found")
 
 // Provider supplies read-only snapshots. Filtering, linking and rendering are HTTP concerns.
 type Provider interface {
@@ -21,8 +21,7 @@ type Provider interface {
 	Page(context.Context, string, string, string) (Page, error)
 }
 
-// ShellMeta allows a Provider (such as the live on-box adapter) to supply real router
-// identity and live mode chrome labels without breaking the default demo Fixtures.
+// ShellMeta describes the router identity and available navigation sources.
 type ShellMeta struct {
 	Live         bool
 	Hostname     string
@@ -32,6 +31,7 @@ type ShellMeta struct {
 	HiddenPaths  map[string]bool
 	Config       *vyosconfig.Node
 	RuntimeRoots map[string]bool
+	RootSections map[string][]Section // navigation metadata only; never gather page data to populate the rail
 	Interfaces   map[string]bool
 	SelectedNode string
 	Release      release.Status
@@ -53,12 +53,6 @@ type StreamProvider interface {
 type SeriesProvider interface {
 	QuerySeries(ctx context.Context, metric, rangeID string) (any, bool)
 	LatestTick(ctx context.Context) (any, bool)
-}
-
-type Fixtures struct{}
-
-func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {
-	return Fixture(rangeID, scenario)
 }
 
 type ConfigNode struct {
@@ -249,6 +243,10 @@ type Record struct {
 	Addresses                         []InterfaceAddress
 }
 
+func row(id, name, status, detail, related string, values ...string) Record {
+	return Record{ID: id, Name: name, Status: status, Detail: detail, Related: related, Values: values}
+}
+
 type Destination struct{ Path, Title, Icon string }
 
 type NavItem struct {
@@ -266,6 +264,7 @@ type NavSection struct {
 	Dock              bool // pinned to the bottom corner of the rail, below the scrolling sections
 	TreeRoot          bool
 	Items             []NavItem
+	Subviews          []Tab
 }
 
 type CategoryItem struct {
@@ -288,28 +287,18 @@ type Shell struct {
 	MissingNode                       bool
 	ConfigUnavailable                 bool
 	Tools, Branches, Views            []NavItem
-}
-
-func shell(path, heading, scenario, rangeID, theme string) Shell {
-	return shellWithMeta(path, heading, scenario, rangeID, theme, ShellMeta{})
+	CurrentView                       string
+	ContextSection                    *NavSection
 }
 
 func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMeta) Shell {
 	host := meta.Hostname
 	if host == "" {
-		if meta.Live {
-			host = "vyos"
-		} else {
-			host = "demo-router"
-		}
+		host = "vyos"
 	}
 	footer := meta.Footer
 	if footer == "" {
-		if meta.Live {
-			footer = "vyview · Read-only live router telemetry"
-		} else {
-			footer = "Demonstration only · No router is connected · All data is simulated"
-		}
+		footer = "vyview · Read-only live router telemetry"
 	}
 	s := Shell{Scenario: scenario, RangeID: rangeID, Theme: theme, Heading: heading,
 		Live: meta.Live, Hostname: host, Footer: footer, User: meta.User, LogoutCSRF: meta.LogoutCSRF,
@@ -344,7 +333,7 @@ func (s *Shell) setRelease(rel release.Status) {
 var destinations = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-ethernet"},
 	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
-	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-connections"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
+	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-nat"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
 	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {ContainersPath, "Containers", "icon-container"}, {"/system", "System", "icon-router"},
 	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
 	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
@@ -371,14 +360,14 @@ type RecordView struct {
 	TXLine, TXArea, RXLine, RXArea              string
 }
 
-type InterfaceGroupView struct {
+type RecordGroup struct {
 	Name, Hint string
 	Records    []RecordView
 }
 
 type Tab struct {
-	Title, Href string
-	Current     bool
+	Title, Href, Icon string
+	Current           bool
 }
 
 type PageView struct {
@@ -417,21 +406,17 @@ type PageView struct {
 	PhysicalPorts                  []PhysicalPort
 	ViewMode                       string
 	ViewModeLinks                  []NavItem
-	InterfaceGroups                []InterfaceGroupView
+	RecordGroups                   []RecordGroup
+	GroupSpan                      int // Name, Status and the section's columns
 }
 
 type VisualMark struct{ Name, Value, Href string }
 type ZoneCell struct {
 	Label, Value, Action, Href string
-	Selected                   bool
 }
 type ZoneRow struct {
 	Name  string
 	Cells []ZoneCell
-}
-
-func viewURL(path, scenario, rangeID string, pairs ...string) string {
-	return viewURLMode(false, path, scenario, rangeID, pairs...)
 }
 
 func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) string {
@@ -485,7 +470,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		if v.TabID == tab.ID {
 			selectedTab = tab
 		}
-		v.Tabs = append(v.Tabs, Tab{tab.Title, link(page.Path, "tab", tab.ID), v.TabID == tab.ID})
+		v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
 	}
 	if selectedTab == nil {
 		if !shared.Live {
@@ -495,13 +480,17 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.TabID = selectedTab.ID
 		v.Tabs[0].Current = true
 	}
+	if len(v.Tabs) > 1 {
+		v.CurrentView = selectedTab.Title
+		v.Shell.placeSubviews(page.Path, link(page.Path), v.Tabs)
+	}
 	v.Columns = selectedTab.Columns
 	v.TabNote = page.TabNotes[v.TabID]
 	if page.Path == "/config" && v.TabID == "set" && shared.Node != "" {
 		v.AllSetURL = viewURLMode(shared.Live, page.Path, scenario, rangeID, "tab", "set", "scoutTheme", theme)
 	}
 	var filteredRules []string
-	if page.Path == "/firewall" && v.TabID == "chains" && query.Get("zone") != "" {
+	if page.Path == "/firewall" && v.TabID == "rules" && query.Get("zone") != "" {
 		v.ZoneFilter = query.Get("zone")
 		for _, policy := range page.ZonePolicies {
 			if v.ZoneFilter == policy.From+"--"+policy.To {
@@ -625,7 +614,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 		if record.matches(v.Query) && (types == "" || slices.Contains(v.SelectedCategories, record.Category)) &&
 			(v.ZoneFilter == "" || slices.Contains(filteredRules, record.ID)) &&
-			(page.Path != "/firewall" || v.TabID != "chains" || v.ZoneFilter != "" || record.Category != "zone-policy") {
+			(page.Path != "/firewall" || v.TabID != "rules" || v.ZoneFilter != "" || record.Category != "zone-policy") {
 			href := link(page.Path,
 				"tab", v.TabID, "q", v.Query, "sort", v.Sort, "types", types, "zone", v.ZoneFilter, "sel", record.ID) + "#details"
 			if (page.Path == "/interfaces" || page.Path == ContainersPath) && record.Related != "" {
@@ -643,7 +632,10 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			v.Records = append(v.Records, RecordView{Record: record, Href: href, SparkPath: sparkline(record.Spark), UnderlayLink: underlayLink, CountersHref: countersHref, TXLine: txLine, TXArea: txArea, RXLine: rxLine, RXArea: rxArea})
 		}
 	}
-	if page.Path == "/interfaces" && v.ViewMode == "hierarchy" {
+	grouped := page.Path == "/interfaces" && v.ViewMode == "hierarchy" ||
+		page.Path != "/interfaces" && slices.ContainsFunc(v.Records, func(r RecordView) bool { return r.Group != "" })
+	if grouped {
+		v.GroupSpan = len(v.Columns) + 2
 		groupHints := map[string]string{
 			"Physical & L2":          "Ports, VLANs & PPPoE",
 			"Tunnels & VPN Overlays": "L3 routed overlays",
@@ -657,11 +649,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			}
 			idx, ok := groupIndex[g]
 			if !ok {
-				idx = len(v.InterfaceGroups)
+				idx = len(v.RecordGroups)
 				groupIndex[g] = idx
-				v.InterfaceGroups = append(v.InterfaceGroups, InterfaceGroupView{Name: g, Hint: groupHints[g]})
+				v.RecordGroups = append(v.RecordGroups, RecordGroup{Name: g, Hint: groupHints[g]})
 			}
-			v.InterfaceGroups[idx].Records = append(v.InterfaceGroups[idx].Records, rec)
+			v.RecordGroups[idx].Records = append(v.RecordGroups[idx].Records, rec)
 		}
 	}
 	if v.SelectedID != "" && v.Selected == nil {
@@ -712,12 +704,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 		for _, option := range []struct{ label, value string }{{"Dark theme", "dark"}, {"Light theme", "light"}, {"System theme", "system"}} {
 			v.Options = append(v.Options, NavItem{Title: option.label,
-				Href: viewURL(page.Path, scenario, rangeID, "scoutTheme", option.value), Current: theme == option.value || (theme == "" && option.value == "dark")})
+				Href: viewURLMode(shared.Live, page.Path, scenario, rangeID, "scoutTheme", option.value), Current: theme == option.value || (theme == "" && option.value == "dark")})
 		}
 		if !shared.Live {
 			for _, candidate := range []string{"normal", "warning", "unavailable"} {
 				v.Options = append(v.Options, NavItem{Title: candidate + " scenario",
-					Href: viewURL(page.Path, candidate, rangeID, "scoutTheme", theme), Current: scenario == candidate})
+					Href: viewURLMode(shared.Live, page.Path, candidate, rangeID, "scoutTheme", theme), Current: scenario == candidate})
 			}
 		}
 	}
@@ -771,7 +763,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 				label = "Live (5m)"
 			}
 			heatmap.Options = append(heatmap.Options, NavItem{Title: label,
-				Href: viewURL(page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "scoutTheme", theme), Current: option == rangeID})
+				Href: viewURLMode(shared.Live, page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "scoutTheme", theme), Current: option == rangeID})
 		}
 	}
 	v.Heatmap = heatmap
@@ -817,7 +809,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.SplitMeter = smv
 	}
 	v.Diagram = page.Path == "/topology" && len(v.Visual) > 0
-	if page.Path == "/firewall" && (v.TabID == "chains" || v.TabID == "zones") && len(page.ZonePolicies) > 0 {
+	if page.Path == "/firewall" && v.TabID == "zones" && len(page.ZonePolicies) > 0 {
 		v.ZoneNames = page.ZoneNames
 		for _, source := range page.ZoneNames {
 			hasSource := false
@@ -834,8 +826,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 						}
 						id := source + "--" + target
 						cell.Label += " · " + cell.Value
-						cell.Href = link(page.Path, "tab", "chains", "zone", id) + "#firewall-rules"
-						cell.Selected = v.ZoneFilter == id
+						cell.Href = link(page.Path, "tab", "rules", "zone", id) + "#firewall-rules"
 						break
 					}
 				}

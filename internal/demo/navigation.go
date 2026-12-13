@@ -10,107 +10,6 @@ import (
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
-// Keep the fixture independent of the workstation's configuration and CLI.
-var fixtureTree = vyosconfig.Parse(`container {
- name adguard {
-  image docker.io/adguard/adguardhome:v0.107.55
-  network services {
-   address 172.16.10.2
-  }
-  port dns {
-   destination 53
-   protocol udp
-   source 53
-  }
- }
- name homeassistant {
-  environment MQTT_PASSWORD {
-   value SUPER-SECRET-MQTT
-  }
-  environment TZ {
-   value Europe/Amsterdam
-  }
-  image ghcr.io/home-assistant/home-assistant:2026.1
-  network iot {
-   address 192.168.50.20
-  }
- }
- name node-exporter {
-  allow-host-networks
-  image quay.io/prometheus/node-exporter:v1.9.1
- }
- name speedtest {
-  image docker.io/openspeedtest/latest:2.0
-  network services {
-   address 172.16.10.4
-  }
- }
- name unifi {
-  image docker.io/jacobalberty/unifi:v9.0
-  network services {
-   address 172.16.10.3
-  }
-  port https {
-   destination 8443
-   protocol tcp
-   source 8443
-  }
- }
- network iot {
-  prefix 192.168.50.0/24
-  type {
-   macvlan {
-    mode bridge
-    parent eth3
-   }
-  }
- }
- network services {
-  prefix 172.16.10.0/24
- }
-}
-interfaces {
- ethernet eth0 {
-  address 203.0.113.42/24
- }
- ethernet eth3 {
-  description Lab
- }
- wireguard wg0 {
-  description VPN
- }
-}
-firewall {
- zone WAN {
-  default-action drop
- }
-}
-protocols {
- static {
-  route 0.0.0.0/0 {
-   next-hop 203.0.113.1 {
-   }
-  }
- }
-}
-qos {
- interface eth0 {
- }
-}
-service {
- dhcp-server {
-  shared-network-name LAN {
-  }
- }
- ntp {
-  server 192.0.2.123 {
-  }
- }
-}
-system {
- host-name demo-router
-}`)
-
 var lenses = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/internet", "WAN", "icon-internet"},
 	{"/clients", "Hosts", "icon-clients"}, {"/logs", "Log", "icon-logs"},
@@ -122,16 +21,6 @@ var rootPages = map[string][]string{
 	"system":     {"/system", "/conntrack", "/nat", "/dataplane"},
 	"firewall":   {"/firewall"}, "protocols": {"/routing"}, "service": {"/services"}, "qos": {"/qos"},
 	"container": {ContainersPath},
-}
-
-func configFor(meta ShellMeta, scenario string) *vyosconfig.Node {
-	if !meta.Live && meta.Config == nil {
-		if scenario == "unavailable" {
-			return nil
-		}
-		return fixtureTree
-	}
-	return meta.Config
 }
 
 func branchChildren(n *vyosconfig.Node) []*vyosconfig.Node {
@@ -205,7 +94,17 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 	link := func(route string, pairs ...string) string {
 		return viewURLMode(meta.Live, route, s.Scenario, s.RangeID, append(pairs, "scoutTheme", s.Theme)...)
 	}
-	root := configFor(meta, s.Scenario)
+	root := meta.Config
+	rootViews := func(p string) []Tab {
+		if p == route || len(meta.RootSections[p]) < 2 {
+			return nil // the current page supplies its scoped links in pageView
+		}
+		var tabs []Tab
+		for _, sec := range meta.RootSections[p] {
+			tabs = append(tabs, Tab{Title: sec.Title, Href: link(p, "tab", sec.ID), Icon: subviewIcon(sec.ID)})
+		}
+		return tabs
+	}
 	s.ConfigUnavailable = root == nil
 	wanted := meta.SelectedNode
 	if wanted == "" {
@@ -237,7 +136,7 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 	for _, lens := range lenses {
 		item := NavItem{Title: strings.ToLower(lens.Title), Icon: lens.Icon, Href: link(lens.Path), Current: route == lens.Path}
 		s.Mobile = append(s.Mobile, item)
-		s.Rail = append(s.Rail, NavSection{Title: item.Title, Icon: item.Icon, Href: item.Href, Primary: item.Current})
+		s.Rail = append(s.Rail, NavSection{Title: item.Title, Icon: item.Icon, Href: item.Href, Primary: item.Current, Subviews: rootViews(lens.Path)})
 	}
 	s.Mobile = append(s.Mobile, NavItem{Title: "more", Href: link("/tree"), Current: route == "/tree" || route == "/config"})
 	items := make(map[string]Destination)
@@ -255,8 +154,10 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 		icon := "icon-configuration"
 		entry := NavSection{Title: strings.ToLower(name), Href: link("/tree", "node", name), TreeRoot: true}
 		var views []NavItem
+		var viewPaths []string
 		for _, p := range rootPages[name] {
 			if d, ok := items[p]; ok {
+				viewPaths = append(viewPaths, p)
 				if len(views) == 0 {
 					icon = d.Icon
 				}
@@ -265,13 +166,26 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 					viewHref = link(p, "node", node)
 				}
 				current := route == p || (p == ContainersPath && strings.HasPrefix(route, ContainersPath+"/"))
-				views = append(views, NavItem{Title: strings.ToLower(d.Title), Href: viewHref, Current: current})
+				views = append(views, NavItem{Title: strings.ToLower(d.Title), Href: viewHref, Icon: d.Icon, Current: current})
 			}
 		}
 		entry.Icon = icon
+		entry.Items = views
 		entry.Current = route != "/config" && (node == name || strings.HasPrefix(node, name+" "))
 		entry.Open = entry.Current
 		entry.Primary = entry.Current && node == name && route == "/tree"
+		// A root with a single view is that view; its sections hang directly off the root.
+		if len(views) == 1 {
+			entry.Href, entry.Items, entry.Primary = views[0].Href, nil, views[0].Current
+			entry.Current = entry.Current || entry.Primary
+			entry.Open = entry.Current
+			entry.Subviews = rootViews(viewPaths[0])
+			if entry.Open {
+				s.Views = views
+			}
+			s.Rail = append(s.Rail, entry)
+			continue
+		}
 		if entry.Open {
 			for _, child := range branchChildren(selected) {
 				item := NavItem{Title: child.Name, Href: link("/tree", "node", node+" "+child.Name)}
@@ -287,7 +201,8 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 						ifName += "." + tokens[4]
 					}
 					if (!meta.Live || meta.Interfaces[ifName]) && path.Base(ifName) == ifName && ifName != "." && ifName != ".." {
-						s.Views = append([]NavItem{{Title: strings.ToLower("Interface " + ifName), Href: link("/interfaces/" + url.PathEscape(ifName))}}, s.Views...)
+						detail := "/interfaces/" + url.PathEscape(ifName)
+						s.Views = append([]NavItem{{Title: strings.ToLower("Interface " + ifName), Href: link(detail), Icon: "icon-ethernet", Current: route == detail}}, s.Views...)
 					}
 				}
 			}
@@ -297,7 +212,7 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 			s.Rail = append(s.Rail, entry)
 		}
 	}
-	s.Rail = append(s.Rail, NavSection{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", Dock: true})
+	s.Rail = append(s.Rail, NavSection{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", Dock: true, Subviews: rootViews("/config")})
 	for _, p := range []string{"/config", "/health", "/ai-diagnostics", "/search", "/settings"} {
 		if p == "/search" {
 			s.Tools = append(s.Tools, NavItem{Title: "search", Href: s.SearchURL})
@@ -305,11 +220,102 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 			s.Tools = append(s.Tools, NavItem{Title: strings.ToLower(d.Title), Href: link(p), Current: route == p})
 		}
 	}
-	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Primary: route == "/settings", Current: route == "/ai-diagnostics", Dock: true})
+	settings := route == "/settings" || route == "/ai-diagnostics"
+	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Current: settings, Open: settings, Dock: true, Items: []NavItem{
+		{Title: "preferences", Href: link("/settings"), Icon: "icon-settings", Current: route == "/settings"},
+		{Title: "ai diagnostics", Href: link("/ai-diagnostics"), Icon: items["/ai-diagnostics"].Icon, Current: route == "/ai-diagnostics"},
+	}})
+}
+
+// A deep link can open a page (such as Health) without a corresponding rail root.
+func (s *Shell) placeSubviews(route, href string, views []Tab) {
+	for i := range s.Rail {
+		if s.Rail[i].Primary || s.Rail[i].Current {
+			s.Rail[i].Subviews = views
+			return
+		}
+	}
+	icon := "icon-records"
+	for _, d := range destinations {
+		if d.Path == route {
+			icon = d.Icon
+			break
+		}
+	}
+	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Subviews: views}
+}
+
+func subviewIcon(id string) string {
+	switch id {
+	case "overview":
+		return "icon-overview"
+	case "vitals", "status", "active":
+		return "icon-health"
+	case "bandwidth", "usage":
+		return "icon-bandwidth"
+	case "events", "outages":
+		return "icon-events"
+	case "counters":
+		return "icon-counters"
+	case "resources", "bman":
+		return "icon-resources"
+	case "storage":
+		return "icon-storage"
+	case "ntp":
+		return "icon-clock"
+	case "history":
+		return "icon-history"
+	case "config", "diff":
+		return "icon-configuration"
+	case "set":
+		return "icon-command"
+	case "tree":
+		return "icon-tree"
+	case "containers":
+		return "icon-container"
+	case "security", "zones":
+		return "icon-shield"
+	case "chain":
+		return "icon-topology"
+	case "chains":
+		return "icon-firewall"
+	case "link", "links":
+		return "icon-link"
+	case "optics":
+		return "icon-plug"
+	case "addresses", "network":
+		return "icon-ethernet"
+	case "dns":
+		return "icon-internet"
+	case "talkers":
+		return "icon-bandwidth"
+	case "dhcp", "leases", "neighbors":
+		return "icon-clients"
+	case "nodes", "paths":
+		return "icon-topology"
+	case "peers", "flows":
+		return "icon-connections"
+	case "routes", "fallbacks":
+		return "icon-routing"
+	case "translations":
+		return "icon-nat"
+	case "queues":
+		return "icon-qos"
+	case "tunnels":
+		return "icon-vpn"
+	case "offload", "flowtables":
+		return "icon-acceleration"
+	case "logs", "journal":
+		return "icon-logs"
+	case "probes", "results", "targets":
+		return "icon-diagnostics"
+	default:
+		return "icon-records"
+	}
 }
 
 func scopedConfigPage(shell Shell, meta ShellMeta) (Page, error) {
-	n, found, _ := resolveBranch(configFor(meta, shell.Scenario), shell.Node)
+	n, found, _ := resolveBranch(meta.Config, shell.Node)
 	if n == nil || found != shell.Node {
 		return Page{}, ErrNotFound
 	}

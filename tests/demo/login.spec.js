@@ -8,8 +8,8 @@ const { createInterface } = require('node:readline')
 test('a browser remembers the operator across restarts until banner sign-out', async ({}, testInfo) => {
   const username = 'network-operations-administrator'
   const password = randomUUID()
-  const server = spawn('go', ['run', './testdata/authbrowser'], {
-    env: { ...process.env, TEST_OPERATOR: username, TEST_PASSWORD: password },
+  const server = spawn('./.tools/vyview-browser.test', ['-test.run=^TestBrowserFixtureServer$'], {
+    env: { ...process.env, VYVIEW_BROWSER_FIXTURE: 'auth', TEST_OPERATOR: username, TEST_PASSWORD: password },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const closed = once(server, 'close')

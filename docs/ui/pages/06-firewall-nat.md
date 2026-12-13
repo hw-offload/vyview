@@ -15,13 +15,7 @@ Presents VyOS `nftables` policies in a familiar **FortiGate / OPNsense policy-ta
   - Preserves strict numeric rule evaluation order by default.
   - Supports a **comfortable / compact density toggle** (40+ rules visible on wide screens), grouped by chain or zone pair with collapsible headers (`"WAN → LAN · 12 rules · default drop"`).
   - Per row: relative **hit bar** alongside packet/byte totals, **last hit** (`"2 min ago"`, `"never"`), **never-matched cleanup marker** (`"never hit in 30 d"`), and compact icons for `log` and `state` instead of wide text columns.
-- **Read-Only Firewall Security Check Tab (*"Is my firewall safe?"*):** Fixed read-only pass/fail audit checklist with direct evidence links:
-  1. WAN default-drop policy verified
-  2. No unintended router services exposed to WAN
-  3. Port forwards paired with their corresponding filter rules
-  4. Zones without an attached policy
-  5. Rules never matched in `30 d`
-  6. Clients bypassing the router's DNS resolver
+- **Subviews:** `Zones` (zone matrix, shown only when zones are configured), `Rules` (grouped under one header per named chain or base hook, e.g. `IPv4 WAN-IN`, `IPv4 forward filter`), `Groups` (address, network, port, interface and other group kinds, one header per kind), and `Flowtables` (shown only when a flowtable is configured or present in nftables). The read-only security checklist lives in [Health › Security posture](14-health-alerts.md), not as a firewall subview.
 - **Groups, NAT/NAT66 & Flowtables:** Address/network/port/domain groups with where-used links; desired SNAT/DNAT/NAT66 rule tables when supported sources exist; hardware/software flowtable offload counters (`[OFFLOAD]` / `[HW_OFFLOAD]`); active translations link to the separate `nat` view. Do not infer configured rules from conntrack translations.
 
 ---
