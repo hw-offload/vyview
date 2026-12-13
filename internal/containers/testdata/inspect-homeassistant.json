@@ -1,6 +1,11 @@
 {"Id":"7c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d","Name":"homeassistant",
  "State":{"Status":"running","Running":true,"ExitCode":0,"Health":{"Status":"unhealthy","FailingStreak":3,"Log":[{"Output":"SUPER-SECRET-HEALTHLOG"}]}},
- "Config":{"Env":["TZ=Europe/Amsterdam","MQTT_PASSWORD=SUPER-SECRET-ENV"],"Cmd":["python","-m","homeassistant"]},
+ "Config":{"User":"1000:1000","Env":["TZ=Europe/Amsterdam","MQTT_PASSWORD=SUPER-SECRET-ENV"],"Cmd":["python","-m","homeassistant"],"Labels":{"token":"SUPER-SECRET-LABEL"}},
  "RestartCount":2,
- "HostConfig":{"NetworkMode":"bridge"},
+ "Mounts":[
+  {"Type":"bind","Source":"/config/SUPER-SECRET-HOSTPATH/ha","Destination":"/config","RW":true,"Options":["rbind"]},
+  {"Type":"volume","Name":"ha-media","Source":"/var/lib/containers/storage/volumes/ha-media/_data","Destination":"/media","RW":false},
+  {"Type":"tmpfs","Source":"tmpfs","Destination":"/tmp","RW":true}
+ ],
+ "HostConfig":{"NetworkMode":"bridge","Privileged":false,"ReadonlyRootfs":true,"CapAdd":["CAP_NET_RAW","CAP_NET_ADMIN"],"CapDrop":["CAP_MKNOD"],"SecurityOpt":["seccomp=/config/SUPER-SECRET-PROFILE.json","label=disable"],"Binds":["/config/SUPER-SECRET-HOSTPATH/ha:/config:rw"]},
  "NetworkSettings":{"Networks":{"iot":{"IPAddress":"192.168.50.20","GlobalIPv6Address":"","MacAddress":"02:42:c0:a8:32:14"}}}}

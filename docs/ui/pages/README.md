@@ -48,4 +48,4 @@ The [Information Architecture](../information-architecture.md#3-lens-and-tree-ma
 18. [Redundancy](18-redundancy.md) — *"If something fails, what takes over?"* (VRRP, `conntrack-sync`, WAN failover, MRP rings)
 19. [AI Diagnostics](19-ai-diagnostics.md) — Transient provider credentials, discovered models, preset/custom prompts and optional minimized-context preview; advisory only
 20. [WAN](20-internet.md) — Reachability attribution (ISP / upstream / local), throughput and usage, outage history, public IP, speed tests, and WAN link state
-21. [Containers](21-containers.md) — Podman containers, router interface → network → container map, health and published ports
+21. [Containers](21-containers.md) — Podman containers, router interface → network → container map, health and published ports; per-container overview, network, storage, security, config and logs
