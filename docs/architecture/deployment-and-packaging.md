@@ -165,7 +165,7 @@ MemoryMax=32M
 
 ## 5. Build, Release & Upgrade Hygiene
 
-- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w'`.
+- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w'`, plus `-X github.com/mihakralj/vyview/internal/version.Version=<tag>` from `make release-binaries` when a tag points at the commit (otherwise `dev`). The live footer shows that version.
 - **Reproducible supply chain:** Pin Go and Node versions in `mise.toml`, lock dependencies in `go.sum` and `package-lock.json`, publish SHA-256 checksums (`SHA256SUMS`) and CycloneDX SBOMs (`dist/`).
 - **Releases:** Write the notes in `docs/releases/<tag>.md` (its first `# ` heading becomes the release title), then push an annotated `vMAJOR.MINOR.PATCH[-PRERELEASE]` tag that points at a commit on `main`. [`.github/workflows/release.yml`](../../.github/workflows/release.yml) checks that generated assets match the tag, runs `go vet`, `go test`, `govulncheck` and the browser tests, builds both binaries with `GOFLAGS=-buildvcs=false make -o css release-binaries`, attests their provenance, runs each on a native `x86_64` or `aarch64` runner, and publishes them with `SHA256SUMS`, SBOMs, `LICENSE` and `NOTICE`. It appends verification steps and checksums to the notes, falls back to generated notes when the file is missing, marks tags with a `-suffix` as pre-releases, and refuses to replace an existing release. Re-run a failed release with **Run workflow** and the tag name.
 - **Schema upgrades:** Ring headers carry `format_version`. On a version bump, vyview initializes `vyview.vN.ring` and mounts the previous file read-only until expiry.
