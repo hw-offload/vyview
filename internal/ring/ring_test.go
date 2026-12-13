@@ -315,7 +315,7 @@ func TestProviderSpeedHistoryKeepsNewestAvailablePoints(t *testing.T) {
 	}
 }
 
-func TestProviderSpeedHistorySurvivesRestart(t *testing.T) {
+func TestLoadSpeedHistoryRestoresEveryProviderMetric(t *testing.T) {
 	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
 	open := func() *storage.RingFile {
 		rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
@@ -330,16 +330,16 @@ func TestProviderSpeedHistorySurvivesRestart(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	record := func(s *Store, at time.Time, down, up float64) {
 		s.RecordSpeedtest(SpeedPoint{At: at, DownBps: down, UpBps: up, LatencyMs: 4,
-			Providers: []ProviderSpeed{{Name: "cloudflare", DownBps: down, UpBps: up}}})
+			Providers: []ProviderSpeed{
+				{Name: "cloudflare", DownBps: down, UpBps: up, LatencyMs: 4.5, JitterMs: 0.25},
+				{Name: "fast", DownBps: down, UpBps: math.NaN(), LatencyMs: 8, JitterMs: math.NaN()},
+			}})
+		if err := s.FlushStorage(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	record(store, now.Add(-2*time.Hour), 9e8, math.NaN())
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
-	}
 	record(store, now.Add(-time.Hour), 8e8, 3e8)
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
-	}
 	if err := rf.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -348,9 +348,31 @@ func TestProviderSpeedHistorySurvivesRestart(t *testing.T) {
 	defer rf2.Close()
 	store2 := NewStore(60)
 	store2.AttachStorage(rf2, "")
+	if _, ok := store2.LatestSpeed(); ok {
+		t.Fatal("nothing is in RAM before the load")
+	}
+	if n := store2.LoadSpeedHistory([]string{"cloudflare", "fast", "mlab"}); n != 2 {
+		t.Fatalf("loaded %d runs, want 2", n)
+	}
+	last, ok := store2.LatestSpeed()
+	// Restored runs carry the time of their ring bucket, at most five minutes early.
+	if at := now.Add(-time.Hour); !ok || last.At.After(at) || !last.At.After(at.Add(-5*time.Minute)) || last.DownBps != 8e8 || last.UpBps != 3e8 || last.LatencyMs != 4 || len(last.Providers) != 2 {
+		t.Fatalf("latest stored run = %+v", last)
+	}
 	record(store2, now, 7e8, 2e8)
-	got := store2.ProviderSpeedHistory([]string{"cloudflare"}, 10)["cloudflare"]
-	if len(got) != 3 || got[0].DownBps != 9e8 || !math.IsNaN(got[0].UpBps) || got[1].UpBps != 3e8 || got[2].DownBps != 7e8 {
-		t.Fatalf("persisted + RAM history = %+v", got)
+
+	hist := store2.ProviderSpeedHistory([]string{"cloudflare", "fast", "mlab"}, 10)
+	cf := hist["cloudflare"]
+	if len(cf) != 3 || cf[0].DownBps != 9e8 || !math.IsNaN(cf[0].UpBps) || cf[1].UpBps != 3e8 || cf[2].DownBps != 7e8 {
+		t.Fatalf("cloudflare history = %+v", cf)
+	}
+	if cf[0].LatencyMs != 4.5 || cf[0].JitterMs != 0.25 {
+		t.Fatalf("latency and jitter must survive a restart: %+v", cf[0])
+	}
+	if f := hist["fast"]; len(f) != 3 || f[0].LatencyMs != 8 || !math.IsNaN(f[0].UpBps) || !math.IsNaN(f[0].JitterMs) {
+		t.Fatalf("fast history = %+v", f)
+	}
+	if len(hist["mlab"]) != 0 {
+		t.Fatalf("a provider with nothing stored has no history: %+v", hist["mlab"])
 	}
 }

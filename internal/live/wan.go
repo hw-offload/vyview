@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
@@ -34,7 +35,7 @@ func (p *Provider) WANVitals(ctx context.Context, _ string) (demo.WANVitals, err
 		dnsKPI(v.DNS, p.WAN != nil),
 		clockKPI(v.NTP, p.WAN != nil),
 	}}
-	down, up := speedKPIs(v.Speed)
+	down, up := speedKPIs(v.Speed, p.storedSpeed())
 	out.Metrics = append(out.Metrics, down, up)
 	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil)}
 	if v.Speed.Running != "" {
@@ -311,32 +312,58 @@ func ntpTable(n wan.NTPStatus, enabled bool) demo.VitalsTable {
 	return t
 }
 
-func speedKPIs(s wan.SpeedStatus) (down, up demo.KPI) {
+// speedKPIs are the Vitals Download and Upload cards: the latest run's medians,
+// or the newest run kept in the ring until this process has measured one.
+func speedKPIs(s wan.SpeedStatus, stored *ring.SpeedPoint) (down, up demo.KPI) {
 	down = demo.KPI{Name: "Download", Value: "—", Status: "info"}
 	up = demo.KPI{Name: "Upload", Value: "—", Status: "info"}
+	now := time.Now()
 	switch {
 	case !s.Enabled:
 		down.Detail, up.Detail = "Speed tests are turned off", "Speed tests are turned off"
 		down.Status, up.Status = "unknown", "unknown"
-	case !s.HasRun && s.Running != "":
-		down.Detail = "First run in progress · " + s.Running
-		up.Detail = down.Detail
-	case !s.HasRun && s.Offline != "":
-		down.Detail, up.Detail = "Waiting for an internet connection", "Waiting for an internet connection"
-	case !s.HasRun:
-		down.Detail = "First run at " + s.Next.UTC().Format("15:04") + " UTC"
-		up.Detail = down.Detail
-	default:
+	case s.HasRun:
 		d, u, _ := s.Latest.Medians()
-		at := s.Latest.Done.UTC().Format("15:04") + " UTC"
+		at := runAt(s.Latest.Done, now)
 		down = speedKPI("Download", d, countUsable(s.Latest, true), at)
 		up = speedKPI("Upload", u, countUsable(s.Latest, false), at)
+	case stored != nil:
+		at := runAt(stored.At, now)
+		down = speedKPI("Download", stored.DownBps, countStored(stored, true), at)
+		up = speedKPI("Upload", stored.UpBps, countStored(stored, false), at)
+	case s.Running != "":
+		down.Detail = "First run in progress · " + s.Running
+		up.Detail = down.Detail
+	case s.Offline != "":
+		down.Detail, up.Detail = "Waiting for an internet connection", "Waiting for an internet connection"
+	default:
+		down.Detail = "First run at " + s.Next.UTC().Format("15:04") + " UTC"
+		up.Detail = down.Detail
 	}
 	return down, up
 }
 
+// runAt names a run's time, with the date when it was not today (UTC).
+func runAt(t, now time.Time) string {
+	t, now = t.UTC(), now.UTC()
+	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
+		return t.Format("15:04") + " UTC"
+	}
+	return t.Format("2 Jan 15:04") + " UTC"
+}
+
+func countStored(p *ring.SpeedPoint, download bool) int {
+	n := 0
+	for _, ps := range p.Providers {
+		if (download && ps.DownBps > 0) || (!download && ps.UpBps > 0) {
+			n++
+		}
+	}
+	return n
+}
+
 func speedKPI(name string, bps float64, n int, at string) demo.KPI {
-	if math.IsNaN(bps) || bps <= 0 {
+	if !(bps > 0) {
 		return demo.KPI{Name: name, Value: "—", Detail: "No provider measured it · " + at, Status: "warning"}
 	}
 	noun := "providers"
@@ -357,22 +384,24 @@ func countUsable(run wan.SpeedRun, download bool) int {
 }
 
 // speedNote is the Bandwidth tab's status line: why there are no results yet,
-// or when the latest run finished and what happens next.
-func speedNote(s wan.SpeedStatus) string {
+// or when the latest run, measured or stored, finished and what happens next.
+func speedNote(s wan.SpeedStatus, stored *ring.SpeedPoint) string {
+	var at time.Time
 	switch {
 	case !s.Enabled:
 		return "Speed tests are turned off. The vyview log at startup gives the reason."
-	case !s.HasRun:
-		switch {
-		case s.Running != "":
-			return "First run in progress: measuring " + s.Running + "."
-		case s.Offline != "":
-			return "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
-		default:
-			return "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
-		}
+	case s.HasRun:
+		at = s.Latest.Done
+	case stored != nil:
+		at = stored.At
+	case s.Running != "":
+		return "First run in progress: measuring " + s.Running + "."
+	case s.Offline != "":
+		return "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
+	default:
+		return "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
 	}
-	note := "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC"
+	note := "Run at " + runAt(at, time.Now())
 	switch {
 	case s.Running != "":
 		note += speedNext(s) + " · measuring " + s.Running + " now"
@@ -387,26 +416,42 @@ func speedNote(s wan.SpeedStatus) string {
 // bandwidthPoints is how many runs each provider's history chart shows at most.
 const bandwidthPoints = 96
 
-// bandwidthSection lists every configured provider with its latest result and
-// charted history; download is drawn below the centerline, upload above.
+// bandwidthSection lists every configured provider with its newest usable
+// result and charted history; download is drawn below the centerline, upload
+// above. Until this process measures a provider, or when its latest run
+// failed, the row shows the last result kept in the ring.
 func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
 	sec := demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "History"}}
 	latest := map[string]wan.SpeedResult{}
 	for _, r := range s.Latest.Results {
 		latest[r.Provider] = r
 	}
+	now := time.Now()
 	for _, name := range s.Providers {
 		rec := demo.Record{ID: name, Name: name, Status: "Pending", Detail: "No result yet",
 			Values: []string{"—", "—", "—", "—"}}
 		if s.Running == name {
 			rec.Status, rec.Detail = "Measuring", "Measuring now"
 		}
-		if r, ok := latest[name]; ok {
+		hist := history[name]
+		r, measured := latest[name]
+		if measured {
 			rec.Status, rec.Detail = speedOutcome(r)
+		}
+		switch {
+		case measured && r.Usable():
 			rec.Values = []string{rateOrDash(r.DownBps), rateOrDash(r.UpBps), msOrDash(r.LatencyMs), msOrDash(r.JitterMs)}
+		case len(hist) > 0:
+			last := hist[len(hist)-1]
+			rec.Values = []string{rateOrDash(last.DownBps), rateOrDash(last.UpBps), msOrDash(last.LatencyMs), msOrDash(last.JitterMs)}
+			if measured {
+				rec.Detail = strings.TrimPrefix(rec.Detail+" · last result "+runAt(last.At, now), " · ")
+			} else {
+				rec.Detail = "Last result " + runAt(last.At, now)
+			}
 		}
 		var peakDown, peakUp float64
-		for _, h := range history[name] {
+		for _, h := range hist {
 			down, up := finiteRate(h.DownBps), finiteRate(h.UpBps)
 			rec.Spark = append(rec.Spark, int(down))
 			rec.SparkTX = append(rec.SparkTX, int(up))
@@ -451,7 +496,7 @@ func finiteRate(bps float64) float64 {
 }
 
 func msOrDash(ms float64) string {
-	if ms <= 0 {
+	if !(ms > 0) {
 		return "—"
 	}
 	return wan.FormatDuration(ms)
@@ -465,17 +510,41 @@ func speedNext(s wan.SpeedStatus) string {
 }
 
 func rateOrDash(bps float64) string {
-	if bps <= 0 {
+	if !(bps > 0) {
 		return "—"
 	}
 	return formatRate(bps)
 }
 
-// bandwidthTab reads tester state and stored history only; it never touches the network.
+// bandwidthTab reads tester state and RAM history only; it never touches the
+// network or the ring file, so SSE re-renders stay cheap.
 func (p *Provider) bandwidthTab() (demo.Section, string) {
-	var st wan.SpeedStatus
-	if p.WAN != nil {
-		st = p.WAN.Speed.Status()
+	st := p.speedStatus()
+	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st, p.storedSpeed())
+}
+
+func (p *Provider) speedStatus() wan.SpeedStatus {
+	if p.WAN == nil {
+		return wan.SpeedStatus{}
 	}
-	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st)
+	return p.WAN.Speed.Status()
+}
+
+// storedSpeed is the newest run in RAM, measured or restored from the ring.
+func (p *Provider) storedSpeed() *ring.SpeedPoint {
+	if pt, ok := p.store.LatestSpeed(); ok {
+		return &pt
+	}
+	return nil
+}
+
+// vitalsFromMemory are the Vitals cards that need no network check; they render
+// with the page while the fragment collects the rest.
+func (p *Provider) vitalsFromMemory(snap collect.InterfaceSnapshot, hasSnap bool) []demo.KPI {
+	down, up := speedKPIs(p.speedStatus(), p.storedSpeed())
+	if !hasSnap {
+		return []demo.KPI{down, up}
+	}
+	wan4, wan6 := wanAddrKPIs(snap)
+	return []demo.KPI{wan4, wan6, down, up}
 }

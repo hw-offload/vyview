@@ -35,7 +35,9 @@ test('WAN bandwidth tab shows failed and unavailable scenarios', async ({ page }
   await page.goto('/internet?tab=bandwidth&scenario=warning')
   const failed = page.locator('tbody tr', { hasText: 'waveform' })
   await expect(failed).toContainText('Failed')
-  await expect(failed).toContainText('maximum total payload bytes reached')
+  await expect(failed).toContainText('maximum total payload bytes reached · 1.40 GiB transferred · last result 13:00 UTC')
+  await expect(failed.getByRole('cell').nth(0)).toHaveText('934 Mb/s')
+  await expect(failed.getByRole('cell').nth(1)).toHaveText('897 Mb/s')
   await expect(failed.locator('svg.btop-spark')).toHaveCount(1)
 
   await page.goto('/internet?tab=bandwidth&scenario=unavailable')

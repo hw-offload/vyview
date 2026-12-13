@@ -687,12 +687,12 @@ func (rf *RingFile) ReadRange(keys []string, since, until time.Time, maxBuckets 
 	case span > 90*24*time.Hour && rf.t4.cnt > 0:
 		rawByKey = rf.readRollupRegionLocked(rf.sb.t4, rf.t4, ids, sinceSec, untilSec)
 		if rf.t3.cnt > 0 {
-			mergeNewerPoints(rawByKey, rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec))
+			mergeNewerPoints(rawByKey, rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec), int64(rf.sb.t4.stepSec))
 		}
 	case span > 14*24*time.Hour && rf.t3.cnt > 0:
 		rawByKey = rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec)
 		if rf.t2Count > 0 {
-			mergeNewerPoints(rawByKey, rf.readT2Locked(ids, sinceSec, untilSec))
+			mergeNewerPoints(rawByKey, rf.readT2Locked(ids, sinceSec, untilSec), int64(rf.sb.t3.stepSec))
 		}
 	default:
 		if rf.t2Count > 0 {
@@ -715,15 +715,17 @@ func (rf *RingFile) ReadRange(keys []string, since, until time.Time, maxBuckets 
 	return out
 }
 
-func mergeNewerPoints(dst, newer map[string][]SeriesPoint) {
+// mergeNewerPoints appends finer points that start after the last coarse bucket
+// ends; earlier ones are already inside that bucket's rollup.
+func mergeNewerPoints(dst, newer map[string][]SeriesPoint, coarseStepSec int64) {
 	for k, npts := range newer {
 		cur := dst[k]
 		var cutoff int64
 		if len(cur) > 0 {
-			cutoff = cur[len(cur)-1].Timestamp.Unix()
+			cutoff = cur[len(cur)-1].Timestamp.Unix() + coarseStepSec
 		}
 		for _, pt := range npts {
-			if pt.Timestamp.Unix() > cutoff {
+			if pt.Timestamp.Unix() >= cutoff {
 				cur = append(cur, pt)
 			}
 		}

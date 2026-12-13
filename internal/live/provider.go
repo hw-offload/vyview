@@ -733,7 +733,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		bandwidth, note := p.bandwidthTab()
 		page.Sections = append([]demo.Section{{ID: "vitals", Title: "Vitals"}, bandwidth}, page.Sections...)
 		page.TabNotes = map[string]string{"bandwidth": note}
-		page.Vitals = demo.WANVitalsPlaceholder()
+		page.Vitals = demo.WANVitalsPlaceholder(p.vitalsFromMemory(snap.Interfaces, hasSnap)...)
 		return page, nil
 	case path == "/settings":
 		return demo.Page{

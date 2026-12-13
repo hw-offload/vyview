@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,9 @@ func TestInternetVitalsLoadOutsidePageRender(t *testing.T) {
 	}
 	if page.Sections[0].ID != "vitals" || page.Vitals == nil || !page.Vitals.Placeholder {
 		t.Fatalf("vitals must be the first tab and render as a placeholder: %+v", page.Sections[0])
+	}
+	if k := page.Vitals.Metrics[0]; k.Name != "WAN IPv4" || k.Value != "203.0.113.5" {
+		t.Fatalf("the WAN address is in memory and renders with the page: %+v", k)
 	}
 	if s := page.Series["vitals"]; s != nil {
 		t.Fatalf("WAN page must not carry a bandwidth history chart: %+v", s)
@@ -181,7 +185,7 @@ func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) 
 			t.Fatalf("provider results belong to the Bandwidth tab, not vitals: %+v", tb)
 		}
 	}
-	if note := speedNote(tester.Status()); note != "First run in progress: measuring fastly." {
+	if note := speedNote(tester.Status(), nil); note != "First run in progress: measuring fastly." {
 		t.Fatalf("opening vitals before the first run: note = %q", note)
 	}
 	if v.Refresh <= 0 {
@@ -191,19 +195,19 @@ func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) 
 
 func TestSpeedCardsWaitForInternetConnection(t *testing.T) {
 	st := wan.SpeedStatus{Enabled: true, Offline: "DNS lookup failed", Next: time.Date(2026, 12, 13, 9, 41, 0, 0, time.UTC)}
-	if down, up := speedKPIs(st); down.Detail != "Waiting for an internet connection" || up.Detail != down.Detail || down.Value != "—" {
+	if down, up := speedKPIs(st, nil); down.Detail != "Waiting for an internet connection" || up.Detail != down.Detail || down.Value != "—" {
 		t.Fatalf("offline before the first run: download %+v, upload %+v", down, up)
 	}
-	if note := speedNote(st); note != "No run yet: waiting for an internet connection (DNS lookup failed). Next check 09:41 UTC." {
+	if note := speedNote(st, nil); note != "No run yet: waiting for an internet connection (DNS lookup failed). Next check 09:41 UTC." {
 		t.Fatalf("offline before the first run: note = %q", note)
 	}
 	st.HasRun = true
-	st.Latest = wan.SpeedRun{Done: time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC),
+	st.Latest = wan.SpeedRun{Done: time.Now().UTC().Truncate(24 * time.Hour).Add(8 * time.Hour),
 		Results: []wan.SpeedResult{{Provider: "fastly", Status: "complete", DownBps: 9e8, UpBps: 4e8}}}
-	if down, _ := speedKPIs(st); down.Value != "900 Mb/s" {
+	if down, _ := speedKPIs(st, nil); down.Value != "900 Mb/s" {
 		t.Fatalf("offline after a run must keep the last medians: %+v", down)
 	}
-	if c := speedNote(st); c != "Run at 08:00 UTC · waiting for an internet connection (DNS lookup failed) · next check 09:41 UTC" {
+	if c := speedNote(st, nil); c != "Run at 08:00 UTC · waiting for an internet connection (DNS lookup failed) · next check 09:41 UTC" {
 		t.Fatalf("offline after a run: note = %q", c)
 	}
 }
@@ -294,5 +298,89 @@ func TestInternetBandwidthTabWhenSpeedTestsAreOff(t *testing.T) {
 	if len(page.Sections) < 2 || page.Sections[1].ID != "bandwidth" || len(page.Sections[1].Records) != 0 ||
 		!strings.HasPrefix(page.TabNotes["bandwidth"], "Speed tests are turned off") {
 		t.Fatalf("bandwidth tab without a tester: %+v", page.Sections)
+	}
+}
+
+func TestBandwidthFallsBackToStoredRuns(t *testing.T) {
+	store := ring.NewStore(10)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	store.RecordSpeedtest(ring.SpeedPoint{At: at, DownBps: 9e8, UpBps: 3e8, LatencyMs: 5, Providers: []ring.ProviderSpeed{
+		{Name: "ookla", DownBps: 9e8, UpBps: 3e8, LatencyMs: 4.2, JitterMs: 0.35},
+		{Name: "fast", DownBps: 8e8, UpBps: math.NaN(), LatencyMs: 7.9, JitterMs: math.NaN()},
+	}})
+	complete := func(_ context.Context, sink output.Sink) error {
+		down, up, latency := 9.5e8, 4e8, 3.0
+		sink.Snapshot(output.Instrumentation{Phase: output.PhaseComplete, Status: output.StatusComplete,
+			DownloadBPS: &down, UploadBPS: &up, LatencyMS: &latency})
+		return nil
+	}
+	failed := func(context.Context, output.Sink) error { return errors.New("connection refused") }
+	tester := wan.NewSpeedTester([]speedtest.Provider{
+		{Name: "ookla", Timeout: time.Minute, Run: complete},
+		{Name: "fast", Timeout: time.Minute, Run: failed},
+		{Name: "waveform", Timeout: time.Minute, Run: failed},
+	}, time.Hour)
+	p := NewProvider(store)
+	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
+
+	page, err := p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := page.Sections[1].Records
+	if len(rows) != 3 {
+		t.Fatalf("records = %+v", rows)
+	}
+	if r := rows[0]; strings.Join(r.Values, "|") != "900 Mb/s|300 Mb/s|4.20 ms|0.350 ms" || !strings.HasPrefix(r.Detail, "Last result ") {
+		t.Fatalf("before this process measures, ookla shows its stored result: %+v", r)
+	}
+	if r := rows[1]; strings.Join(r.Values, "|") != "800 Mb/s|—|7.90 ms|—" {
+		t.Fatalf("fast stored result = %+v", r)
+	}
+	if r := rows[2]; strings.Join(r.Values, "|") != "—|—|—|—" || r.Detail != "No result yet" {
+		t.Fatalf("a provider with nothing stored shows dashes: %+v", r)
+	}
+	if note := page.TabNotes["bandwidth"]; !strings.HasPrefix(note, "Run at ") {
+		t.Fatalf("note must date the stored run: %q", note)
+	}
+	cards := map[string]demo.KPI{}
+	for _, k := range page.Vitals.Metrics {
+		cards[k.Name] = k
+	}
+	if k := cards["Download"]; k.Value != "900 Mb/s" || !strings.HasPrefix(k.Detail, "Median of 2 providers · ") || k.Status != "ok" {
+		t.Fatalf("the Download card renders the stored median with the page: %+v", k)
+	}
+	if k := cards["Upload"]; k.Value != "300 Mb/s" {
+		t.Fatalf("upload card = %+v", k)
+	}
+	if k := cards["Public IPv4"]; k.Status != "pending" {
+		t.Fatalf("network vitals still load after the page: %+v", k)
+	}
+
+	tester.RunOnce(context.Background())
+	page, err = p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows = page.Sections[1].Records
+	if r := rows[0]; r.Status != "Complete" || strings.Join(r.Values, "|") != "950 Mb/s|400 Mb/s|3.00 ms|—" {
+		t.Fatalf("a fresh result replaces the stored one: %+v", r)
+	}
+	if r := rows[1]; r.Status != "Failed" || strings.Join(r.Values, "|") != "800 Mb/s|—|7.90 ms|—" ||
+		!strings.Contains(r.Detail, "connection refused") || !strings.Contains(r.Detail, "last result ") {
+		t.Fatalf("a failed provider keeps its last known result: %+v", r)
+	}
+}
+
+func TestRunAtDatesEarlierDays(t *testing.T) {
+	now := time.Date(2026, 12, 13, 0, 30, 0, 0, time.UTC)
+	if got := runAt(now.Add(-40*time.Minute), now); got != "12 Dec 23:50 UTC" {
+		t.Fatalf("run before midnight = %q", got)
+	}
+	if got := runAt(now.Add(-40*time.Minute).In(time.FixedZone("PST", -8*3600)), now); got != "12 Dec 23:50 UTC" {
+		t.Fatalf("run time must be named in UTC: %q", got)
+	}
+	if got := runAt(now.Add(time.Minute), now); got != "00:31 UTC" {
+		t.Fatalf("same-day run = %q", got)
 	}
 }
