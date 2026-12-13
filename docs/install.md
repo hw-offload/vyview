@@ -50,7 +50,7 @@ exit
 
 ## 3. Quick Install
 
-> **Data use:** By default vyview runs bandwidth tests every hour once it detects an internet connection. Each full run saturates the WAN link for a few minutes and moves about `9 GB` on a `1 Gb/s` link, more on faster links. On a metered, capped or shared connection, add `--no-speedtest`, or reduce the tests ([§12](#12-bandwidth-tests)).
+> **Data use:** By default vyview runs bandwidth tests every hour once it detects an internet connection. Each full run saturates the WAN link for a few minutes and moves about `10 GB` on a `1 Gb/s` link, more on faster links. On a metered, capped or shared connection, add `--no-speedtest`, or reduce the tests ([§12](#12-bandwidth-tests)).
 
 1. Sign in to the router over SSH or the console.
 2. Run the installer. It downloads the latest release for the router's architecture:
@@ -374,7 +374,7 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 
 **WAN → Vitals** shows scheduled download and upload measurements. vyview has six bandwidth providers built in and, by default, runs them inside `vyview.service` once an hour, one after another. **WAN → Bandwidth** shows each provider's result and history; the ring keeps the medians across providers and each provider's download, upload, ping, and jitter. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. With `--no-speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are turned off*.
 
-> **Warning:** Bandwidth tests are on by default. They saturate the WAN link and each full run transfers several gigabytes, about `9 GB` on a `1 Gb/s` link and about `20 GiB` on a `5 Gb/s` link, every hour. On a metered, capped or shared connection, install with `--no-speedtest` or reduce the tests ([§12.1](#121-turn-off-or-reduce-bandwidth-tests)), and read [§12.2](#122-data-volume-privacy-and-memory).
+> **Warning:** Bandwidth tests are on by default. They saturate the WAN link and each full run transfers several gigabytes, about `10 GB` on a `1 Gb/s` link and about `23 GiB` on a `5 Gb/s` link, every hour. On a metered, capped or shared connection, install with `--no-speedtest` or reduce the tests ([§12.1](#121-turn-off-or-reduce-bandwidth-tests)), and read [§12.2](#122-data-volume-privacy-and-memory).
 
 Each run waits for an internet connection. When a run is due, vyview opens a TCP connection to port `443` of the selected providers' own endpoints, in order, and closes it as soon as one answers; it sends no data, and each attempt gives up after `5 s`, `15 s` in total. If none answers, no provider runs: the Vitals cards read *Waiting for an internet connection* until the first run, the **Bandwidth** tab names the reason, and vyview checks again every minute. The run starts at the first check that succeeds, and the schedule continues from that run. While vyview is waiting, opening **WAN → Vitals** does not start the first run early.
 
@@ -422,14 +422,15 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 | Provider | Service | Built-in limits | Data per run |
 | --- | --- | --- | --- |
 | `ookla` | Speedtest.net | `5 s` per direction, `128 MB` total | up to `128 MB` |
-| `fast` | Fast.com | `400 MB` total | up to `400 MB` |
+| `fast` | Fast.com | download only, `5` to `30 s` | about `1 GB` |
 | `fastly` | Fastly speed test | payload size classes up to `25 MB` | about `340 MB` |
-| `cloudflare` | speed.cloudflare.com | `1 GB` total, `90 s` | up to `1 GB` |
+| `cloudflare` | speed.cloudflare.com | fixed request schedule, `1.5 GB` total, `90 s` | up to `1.3 GB` |
 | `mlab` | M-Lab NDT7 | about `10 s` per direction | about `2.5 GB` |
-| `waveform` | Waveform bufferbloat test | `2m`, `8 GiB` total | about `5 GB` (two `20 s` loaded phases) |
+| `waveform` | Waveform bufferbloat test, transfers to speed.cloudflare.com | `2m` | about `5 GB` (two `20 s` loaded phases) |
 
-- With all six providers, one run moves about `9 GB` and keeps the link saturated for three to five minutes. At the default `1h` interval that is roughly `6.5 TB` per 30 days. Use `--no-speedtest`, or `--speedtest-providers` and `--speedtest-interval`, to stay within your plan; `ookla,fastly` every `6h` is under `2 GB` per day.
-- Faster links move more. On a link that measured about `5 Gb/s`, one run moved about `20 GiB` and another about `11 GiB`: `mlab` took about `11 GiB` and `1.4 GiB`, and `waveform` reached its `8 GiB` cap and reported a failure both times.
+- With all six providers, one run moves about `10 GB` and keeps the link saturated for two to five minutes. At the default `1h` interval that is roughly `7 TB` per 30 days. Use `--no-speedtest`, or `--speedtest-providers` and `--speedtest-interval`, to stay within your plan; `ookla,fastly` every `6h` is under `2 GB` per day.
+- Faster links move more. On a link that measured about `5 Gb/s`, one run moved about `23 GiB`: `ookla` `122 MiB`, `fast` `3.7 GiB`, `fastly` `322 MiB`, `cloudflare` `444 MiB`, `mlab` `10.9 GiB`, and `waveform` `7.9 GiB` before speed.cloudflare.com refused it.
+- `waveform` sends all its transfers to speed.cloudflare.com on six streams. The Waveform web page spreads twelve streams over speed.cloudflare.com and `ping-cf-<n>.waveform.com`, but those hosts answer non-browser clients with a bot challenge, which vyview does not bypass. On the `5 Gb/s` link, speed.cloudflare.com answered HTTP `429` after about `7.9 GiB`, so `waveform` failed with `downlink phase: rate_limited`. Large downloads from that address then stayed refused for about an hour (`Retry-After: 3530`), which can stop the next `cloudflare` run early with `rate_limited`. On links of several Gb/s, leave `waveform` out of `--speedtest-providers`.
 - Other traffic on the link slows down during a run, and a busy link lowers the results.
 - Results are measured from the router and can read low when the router's CPU, not the link, is the bottleneck.
 - The router's public IP address is visible to every provider. **M-Lab publishes its raw measurement records, including the public IP address, indefinitely and without opt-out** ([M-Lab privacy policy](https://www.measurementlab.net/privacy/)). Leave `mlab` out of `--speedtest-providers` to avoid this. vyview never uploads results to the Fastly or Waveform result-sharing services. `fast`, `fastly` and `mlab` send the User-Agent `vyview/<version>`, and M-Lab also receives `client_name=vyview`; `cloudflare` and `waveform` send Go's default User-Agent, and `ookla` sends `ookla-cli/1.2.0.84 linux/<arch>`.
