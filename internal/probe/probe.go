@@ -30,7 +30,7 @@ type Server struct {
 	ConntrackPath string   // defaults to /proc/net/nf_conntrack
 	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
 	VerifyFn      func(ctx context.Context, user, pass string) error
-	PodmanSock    string // defaults to containers.DefaultSocketPath
+	PodmanState   string // vyview-podman snapshot; defaults to containers.DefaultStatePath
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -136,11 +136,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CollectDataplane(r.Context()))
 	})
-	podman := &containers.Source{SocketPath: s.PodmanSock, Timeout: time.Second}
+	statePath := s.PodmanState
+	if statePath == "" {
+		statePath = containers.DefaultStatePath
+	}
 	mux.HandleFunc("GET /v1/containers", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
-		defer cancel()
-		snap, err := podman.Collect(ctx)
+		snap, err := containers.ReadState(statePath, time.Now())
 		if err != nil {
 			http.Error(w, "podman unavailable", http.StatusServiceUnavailable)
 			return

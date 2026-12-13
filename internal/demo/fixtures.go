@@ -39,6 +39,12 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			}
 			series["vitals"] = demoSpeedtestSeries()
 			page.Series = series
+		} else if name, ok := strings.CutPrefix(path, ContainersPath+"/"); ok {
+			snap := fixtureContainers(scenario)
+			if scenario == "unavailable" {
+				snap = nil
+			}
+			page, _ = ContainerDetailPage(snap, fixtureTree, name, fixtureNow)
 		} else if path == ContainersPath {
 			snap := fixtureContainers(scenario)
 			if scenario == "unavailable" {
@@ -69,7 +75,7 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.InterfaceDetail = nil
 		page.Series = nil
 		page.ContainerMap = nil
-		if path == ContainersPath {
+		if path == ContainersPath || strings.HasPrefix(path, ContainersPath+"/") {
 			page.Summaries = nil
 		}
 	}

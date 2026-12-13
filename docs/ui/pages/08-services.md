@@ -19,7 +19,7 @@
 
 ## Data Sources & Cadence
 
-- **Podman:** The live Services page requests `GET /v1/containers` from `vyview-probe` over its private UNIX socket. Only the probe opens `/run/podman/podman.sock`; `podman.socket` must be active for runtime data. An unavailable probe or container list falls back to saved `container` configuration, not an inferred running state. An empty live inventory stays empty. The snapshot can include one-shot stats, but the current Services table displays image, state, network and source.
+- **Podman:** The live Services page requests `GET /v1/containers` from `vyview-probe` over its private UNIX socket. The probe serves the snapshot that `vyview-podman` writes from `/run/podman/podman.sock` every `10 s`, and cannot reach the socket itself; `podman.socket` must be active for runtime data, and a snapshot older than `30 s` counts as unavailable. An unavailable probe or container list falls back to saved `container` configuration, not an inferred running state. An empty live inventory stays empty. The snapshot can include one-shot stats, but the current Services table displays image, state, network and source.
 - **Kea (`30 s`):** JSON UNIX sockets (`/run/kea/dhcp4-ctrl.sock`, `dhcp6-ctrl.sock`).
 - **PowerDNS (`30 s`), Chrony (`60 s`), LLDP (`60 s`), PTP (`1 s` when present):** Allowlisted read-only sockets/commands (`rec_control`, `chronyc`, `lldpcli`, `pmc`/`phc2sys`).
 - **SSH sessions (`30 s`):** `/run/utmp` / `sshd` journal events (no `w` subprocess).

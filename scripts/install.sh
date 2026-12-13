@@ -39,6 +39,7 @@ BIN_PATH="/usr/local/bin/vyview"
 # Releases v0.1.5 to v0.1.7 ran an external netspeed binary from here; the providers are now built in.
 LEGACY_NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
 PROBE_UNIT="/etc/systemd/system/vyview-probe.service"
+PODMAN_UNIT="/etc/systemd/system/vyview-podman.service"
 WEB_UNIT="/etc/systemd/system/vyview.service"
 NGINX_SNIPPET="/etc/nginx/snippets/vyview.conf"
 NGINX_SITE="/etc/nginx/sites-available/default"
@@ -182,9 +183,9 @@ remove_legacy_netspeed() {
 
 do_uninstall() {
   log "Uninstalling vyview..."
-  systemctl stop vyview.service vyview-probe.service 2>/dev/null || true
-  systemctl disable vyview.service vyview-probe.service 2>/dev/null || true
-  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$BIN_PATH"
+  systemctl stop vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
+  systemctl disable vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
+  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$PODMAN_UNIT" "$BIN_PATH"
   remove_legacy_netspeed
   systemctl daemon-reload 2>/dev/null || true
 
@@ -322,7 +323,7 @@ verify_checksum() {
 
 install_binary() {
   local src="$1"
-  systemctl stop vyview.service vyview-probe.service 2>/dev/null || true
+  systemctl stop vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
   if [ "$(realpath "$src")" != "$(realpath -m "$BIN_PATH")" ]; then
     install -m 0755 "$src" "$BIN_PATH"
   fi
@@ -396,9 +397,45 @@ install_systemd_units() {
     fi
   done
 
+  # Only vyview-podman opens the Podman API socket, which grants full control of
+  # Podman. It takes no requests: it polls fixed read-only GETs and writes a
+  # snapshot that the probe reads, so nothing reachable from vyview can reach it.
+  cat > "$PODMAN_UNIT" <<EOF
+[Unit]
+Description=vyview read-only Podman snapshot writer for vyview-probe
+After=podman.socket
+Before=vyview-probe.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=vyview-podman
+RuntimeDirectoryMode=0750
+ExecStart=${BIN_PATH} -mode podman-export -podman-state /run/vyview-podman/state.json
+Restart=on-failure
+RestartSec=2s
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+AmbientCapabilities=
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+MemoryMax=32M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  # The probe reads that snapshot and cannot reach the Podman socket itself.
+  # Ordering after podman.socket makes /run/podman exist before it is masked.
   cat > "$PROBE_UNIT" <<EOF
 [Unit]
 Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+After=podman.socket vyview-podman.service
+Wants=vyview-podman.service
 Before=vyview.service
 
 [Service]
@@ -417,6 +454,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
+InaccessiblePaths=-/run/podman
 MemoryMax=32M
 
 [Install]
@@ -471,8 +509,8 @@ WantedBy=multi-user.target
 EOF
 
   systemctl daemon-reload
-  systemctl enable --now vyview-probe.service vyview.service
-  log "Enabled and started vyview-probe.service and vyview.service"
+  systemctl enable --now vyview-podman.service vyview-probe.service vyview.service
+  log "Enabled and started vyview-podman.service, vyview-probe.service and vyview.service"
 }
 
 patch_nginx_file() {
@@ -699,14 +737,14 @@ main() {
   fi
 
   sleep 1
-  if systemctl is-active --quiet vyview.service && systemctl is-active --quiet vyview-probe.service; then
-    log "Installation complete! Both vyview-probe.service and vyview.service are active."
+  if systemctl is-active --quiet vyview.service && systemctl is-active --quiet vyview-probe.service && systemctl is-active --quiet vyview-podman.service; then
+    log "Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
     if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
       log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,cloudflare,mlab,waveform} every ${SPEEDTEST_INTERVAL:-1h} once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
     fi
   else
-    warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -n 30"
+    warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30"
     exit 1
   fi
 }

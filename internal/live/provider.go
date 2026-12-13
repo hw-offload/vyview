@@ -20,6 +20,7 @@ import (
 	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/probe"
+	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/routing"
 	"github.com/mihakralj/vyview/internal/services"
@@ -223,7 +224,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		},
 		Live:        true,
 		Hostname:    host,
-		Footer:      fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+		Footer:      fmt.Sprintf("vyview %s · Read-only live telemetry on %s", release.Version, host),
 		HiddenPaths: hidden,
 	}
 }
@@ -680,6 +681,8 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.servicesPage(ctx, snap, hasSnap), nil
 	case path == demo.ContainersPath:
 		return p.containersPage(ctx)
+	case strings.HasPrefix(path, demo.ContainersPath+"/"):
+		return p.containerDetailPage(ctx, strings.TrimPrefix(path, demo.ContainersPath+"/"))
 	case path == "/firewall":
 		return p.firewallPage(ctx), nil
 	case path == "/conntrack":
@@ -2543,6 +2546,22 @@ func (p *Provider) containersPage(ctx context.Context) (demo.Page, error) {
 		cfgRoot = cfg.Root
 	}
 	page, ok := demo.ContainersPage(live, cfgRoot, time.Now())
+	if !ok {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	return page, nil
+}
+
+func (p *Provider) containerDetailPage(ctx context.Context, name string) (demo.Page, error) {
+	var live *containers.Snapshot
+	if snap, ok := p.loadContainersCached(ctx); ok {
+		live = &snap
+	}
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	page, ok := demo.ContainerDetailPage(live, cfgRoot, name, time.Now())
 	if !ok {
 		return demo.Page{}, demo.ErrNotFound
 	}
