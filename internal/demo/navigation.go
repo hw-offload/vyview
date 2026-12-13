@@ -24,6 +24,12 @@ var fixtureTree = vyosconfig.Parse(`container {
   }
  }
  name homeassistant {
+  environment MQTT_PASSWORD {
+   value SUPER-SECRET-MQTT
+  }
+  environment TZ {
+   value Europe/Amsterdam
+  }
   image ghcr.io/home-assistant/home-assistant:2026.1
   network iot {
    address 192.168.50.20
@@ -165,6 +171,9 @@ func resolveBranch(root *vyosconfig.Node, wanted string) (selected *vyosconfig.N
 }
 
 func inferredNode(route string, root *vyosconfig.Node) string {
+	if strings.HasPrefix(route, ContainersPath+"/") {
+		return "container"
+	}
 	if strings.HasPrefix(route, "/interfaces/") {
 		name := strings.TrimPrefix(route, "/interfaces/")
 		interfaces, selected, _ := resolveBranch(root, "interfaces")
@@ -255,7 +264,8 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 				if route != "/config" && strings.HasPrefix(node, name+" ") {
 					viewHref = link(p, "node", node)
 				}
-				views = append(views, NavItem{Title: strings.ToLower(d.Title), Href: viewHref, Current: route == p})
+				current := route == p || (p == ContainersPath && strings.HasPrefix(route, ContainersPath+"/"))
+				views = append(views, NavItem{Title: strings.ToLower(d.Title), Href: viewHref, Current: current})
 			}
 		}
 		entry.Icon = icon

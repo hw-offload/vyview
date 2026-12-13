@@ -1,8 +1,9 @@
 // Package containers reads Podman container state for vyview strictly read-only.
 //
 // Only allowlisted Libpod GET endpoints are queried, and only the fields vyview
-// displays are decoded: environment variables, commands, labels and mounts are
-// never decoded, so they cannot be stored, indexed or rendered.
+// displays are decoded: environment variables, commands, labels, health-check
+// output and mount source paths are never decoded, so they cannot be stored,
+// indexed or rendered.
 package containers
 
 import (
@@ -47,7 +48,10 @@ func allowed(path string) bool {
 		return true
 	}
 	if id, ok := strings.CutPrefix(path, "/containers/"); ok {
-		if id, ok = strings.CutSuffix(id, "/json"); ok {
+		if id, ok := strings.CutSuffix(id, "/json"); ok {
+			return idPattern.MatchString(id)
+		}
+		if id, ok := strings.CutSuffix(id, logsQuery); ok {
 			return idPattern.MatchString(id)
 		}
 	}
@@ -80,6 +84,11 @@ type Container struct {
 	Networks     []Attachment `json:"networks,omitempty"`
 	Ports        []Port       `json:"ports,omitempty"`
 	Stats        *Stats       `json:"stats,omitempty"`
+
+	Mounts        []Mount   `json:"mounts,omitempty"`
+	Security      *Security `json:"security,omitempty"`
+	Logs          []LogLine `json:"logs,omitempty"`
+	LogsAvailable bool      `json:"logsAvailable,omitempty"`
 }
 
 // Attachment is a container's address on one Podman network.
@@ -211,10 +220,15 @@ type Inspect struct {
 	Restarts     int
 	HostNetwork  bool
 	Networks     []Attachment
+	Mounts       []Mount
+	Security     *Security
 }
 
-// ParseInspect decodes one container inspect document. Config (including
-// environment variables and command) is deliberately not decoded.
+// ParseInspect decodes one container inspect document. Of Config only the
+// user is decoded: environment variables, command and labels are not. Of
+// mounts only type, volume name, destination and mode are decoded, never the
+// host source path; of SecurityOpt only whether seccomp is default,
+// unconfined or a custom profile.
 func ParseInspect(raw []byte) (Inspect, error) {
 	var in struct {
 		ID    string `json:"Id"`
@@ -224,7 +238,16 @@ func ParseInspect(raw []byte) (Inspect, error) {
 				FailingStreak int    `json:"FailingStreak"`
 			} `json:"Health"`
 		} `json:"State"`
-		RestartCount    int `json:"RestartCount"`
+		RestartCount int `json:"RestartCount"`
+		Config       *struct {
+			User string `json:"User"`
+		} `json:"Config"`
+		Mounts []struct {
+			Type        string `json:"Type"`
+			Name        string `json:"Name"`
+			Destination string `json:"Destination"`
+			RW          bool   `json:"RW"`
+		} `json:"Mounts"`
 		NetworkSettings *struct {
 			Networks map[string]*struct {
 				IPAddress         string `json:"IPAddress"`
@@ -233,7 +256,12 @@ func ParseInspect(raw []byte) (Inspect, error) {
 			} `json:"Networks"`
 		} `json:"NetworkSettings"`
 		HostConfig *struct {
-			NetworkMode string `json:"NetworkMode"`
+			NetworkMode    string   `json:"NetworkMode"`
+			Privileged     bool     `json:"Privileged"`
+			ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
+			CapAdd         []string `json:"CapAdd"`
+			CapDrop        []string `json:"CapDrop"`
+			SecurityOpt    []string `json:"SecurityOpt"`
 		} `json:"HostConfig"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -244,8 +272,21 @@ func ParseInspect(raw []byte) (Inspect, error) {
 		out.Health = strings.ToLower(h.Status)
 		out.FailingCount = h.FailingStreak
 	}
-	if in.HostConfig != nil && in.HostConfig.NetworkMode == "host" {
-		out.HostNetwork = true
+	if hc := in.HostConfig; hc != nil {
+		out.HostNetwork = hc.NetworkMode == "host"
+		sec := &Security{Privileged: hc.Privileged, ReadOnlyRootfs: hc.ReadonlyRootfs, Seccomp: seccompMode(hc.SecurityOpt),
+			CapAdd: sortedCaps(hc.CapAdd), CapDrop: sortedCaps(hc.CapDrop)}
+		if in.Config != nil {
+			sec.User = in.Config.User
+		}
+		out.Security = sec
+	}
+	for _, m := range in.Mounts {
+		mt := Mount{Type: m.Type, Destination: m.Destination, ReadOnly: !m.RW}
+		if m.Type == "volume" {
+			mt.Name = m.Name
+		}
+		out.Mounts = append(out.Mounts, mt)
 	}
 	if in.NetworkSettings != nil {
 		names := make([]string, 0, len(in.NetworkSettings.Networks))
@@ -331,6 +372,15 @@ func ParseStats(raw []byte) (map[string]Stats, error) {
 		out[shortID(s.ContainerID)] = st
 	}
 	return out, nil
+}
+
+func sortedCaps(caps []string) []string {
+	if len(caps) == 0 {
+		return nil
+	}
+	out := slices.Clone(caps)
+	slices.Sort(out)
+	return out
 }
 
 func shortID(id string) string {
@@ -457,6 +507,10 @@ func (s *Source) Collect(ctx context.Context) (Snapshot, error) {
 		c.HostNetwork = c.HostNetwork || in.HostNetwork
 		if len(in.Networks) > 0 {
 			c.Networks = in.Networks
+		}
+		c.Mounts, c.Security = in.Mounts, in.Security
+		if body, code, err := s.get(ctx, "/containers/"+c.ID+logsQuery); err == nil && code == http.StatusOK {
+			c.Logs, c.LogsAvailable = ParseLogs(body), true
 		}
 	}
 	return snap, nil

@@ -94,6 +94,17 @@ func TestLiveContainersPage(t *testing.T) {
 		t.Fatal("container root must be available while Podman reports containers")
 	}
 
+	detail, err := p.Page(ctx, demo.ContainerDetailPath("adguard"), "live", "")
+	if err != nil {
+		t.Fatalf("container detail page: %v", err)
+	}
+	if detail.Title != "adguard" || len(detail.Sections) != 6 || detail.Source != page.Source {
+		t.Fatalf("unexpected detail page: %+v", detail)
+	}
+	if _, err := p.Page(ctx, demo.ContainerDetailPath("missing"), "live", ""); !errors.Is(err, demo.ErrNotFound) {
+		t.Fatalf("unknown container: want ErrNotFound, got %v", err)
+	}
+
 	services, err := p.Page(ctx, "/services", "live", "")
 	if err != nil {
 		t.Fatal(err)
@@ -121,5 +132,8 @@ func TestLiveContainerRootNeedsContainers(t *testing.T) {
 	}
 	if _, err := p.Page(ctx, demo.ContainersPath, "live", ""); !errors.Is(err, demo.ErrNotFound) {
 		t.Fatalf("want ErrNotFound without containers, got %v", err)
+	}
+	if _, err := p.Page(ctx, demo.ContainerDetailPath("podman"), "live", ""); !errors.Is(err, demo.ErrNotFound) {
+		t.Fatalf("want ErrNotFound for a detail page without containers, got %v", err)
 	}
 }

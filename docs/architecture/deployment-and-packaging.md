@@ -76,9 +76,9 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 
 1. **Conntrack accounting:** `sysctl net.netfilter.nf_conntrack_acct=1` (needed for per-client byte/packet rollups).
 2. **Unprivileged ICMP probes:** `sysctl net.ipv4.ping_group_range` covering the `vyview` GID (enables latency probes without `CAP_NET_RAW`).
-3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH`. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
+3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
 4. **Persistent storage target:** Store `vyview.ring` directly on VyOS's underlying physical persistence mount at `/usr/lib/live/mount/persistence/vyview/vyview.ring` (auto-detecting `/lib/live/mount/persistence/vyview/` on older VyOS layouts) — outside both the per-image OverlayFS and `/config` — so history survives every `add system image` upgrade with zero extra partitioning and without bloating `/config` backups. External USB drives are supported via `--data-path /mnt/usb/vyview.ring`. If `/config/user-data/vyview` is chosen instead, restrict to the `compact` profile because VyOS copies `/config` on every upgrade and includes it in backups.
-5. **Boot ordering:** The current installer orders `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
+5. **Boot ordering:** The current installer orders `vyview-podman.service` after `podman.socket`, `vyview-probe.service` after `podman.socket` and `vyview-podman.service`, and `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
 
 ---
 
@@ -115,6 +115,8 @@ OOMPolicy=continue
 # /etc/systemd/system/vyview-probe.service
 [Unit]
 Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+After=podman.socket vyview-podman.service
+Wants=vyview-podman.service
 Before=vyview.service
 
 [Service]
@@ -132,6 +134,31 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+InaccessiblePaths=-/run/podman
+MemoryMax=32M
+
+# /etc/systemd/system/vyview-podman.service
+[Unit]
+Description=vyview read-only Podman snapshot writer for vyview-probe
+After=podman.socket
+Before=vyview-probe.service
+
+[Service]
+User=root
+Group=root
+RuntimeDirectory=vyview-podman
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json
+Restart=on-failure
+RestartSec=2s
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+AmbientCapabilities=
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 MemoryMax=32M
 ```
 
@@ -139,7 +166,7 @@ MemoryMax=32M
 
 ## 5. Build, Release & Upgrade Hygiene
 
-- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w -X github.com/mihakralj/vyview/internal/release.Version=<version>'`. `make release-binaries` stamps `VERSION`: the tag on a tagged commit, otherwise `git describe` as SemVer build metadata (`v0.1.6+3-gabc1234`, `+dirty`), or `dev` without Git history. `vyview -version` prints it.
+- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w -X github.com/mihakralj/vyview/internal/release.Version=<version>'`. `make release-binaries` stamps `VERSION`: the tag on a tagged commit, otherwise `git describe` as SemVer build metadata (`v0.1.6+3-gabc1234`, `+dirty`), or `dev` without Git history. `vyview -version` prints it, and the live footer and header show it.
 - **Reproducible supply chain:** Pin Go and Node versions in `mise.toml`, lock dependencies in `go.sum` and `package-lock.json`, publish SHA-256 checksums (`SHA256SUMS`) and CycloneDX SBOMs (`dist/`).
 - **Releases:** Write the notes in `docs/releases/<tag>.md` (its first `# ` heading becomes the release title), then push an annotated `vMAJOR.MINOR.PATCH[-PRERELEASE]` tag that points at a commit on `main`. [`.github/workflows/release.yml`](../../.github/workflows/release.yml) checks that generated assets match the tag, runs `go vet`, `go test`, `govulncheck` and the browser tests, builds both binaries with `GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=<tag>`, attests their provenance, runs each on a native `x86_64` or `aarch64` runner (checking that `-version` and the page header report the tag), and publishes them with `SHA256SUMS`, SBOMs, `LICENSE`, `NOTICE` and the `version.json` update feed. It appends verification steps and checksums to the notes, falls back to generated notes when the file is missing, marks tags with a `-suffix` as pre-releases, refuses to replace an existing release, and, for full releases, waits until `releases/latest/download/version.json` reports the new tag. Re-run a failed release with **Run workflow** and the tag name.
 - **Update feed and check:** `version.json` follows the VyOS rolling-release `version.json` shape, plus per-architecture assets:

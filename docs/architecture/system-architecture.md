@@ -15,12 +15,13 @@ vyview is architected first for **on-router execution** on embedded ARM64 (`NXP 
 2. **`/usr/lib/live/mount/persistence/vyview/vyview.ring`** *(auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path`)* — Single pre-allocated, 4 KiB page-aligned multi-ring binary datastore sitting directly on the underlying physical persistence disk outside OverlayFS and `/config` (see [Storage Format](storage-format.md)).
 
 ### Least-Privilege Process Split
-The same single binary runs as two hardened systemd units:
+The same single binary runs as three hardened systemd units:
 
 | Unit | Command | Privileges | Responsibilities |
 | --- | --- | --- | --- |
 | `vyview.service` | Installer: `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock` | Empty capability set; `NoNewPrivileges=yes`, `ProtectSystem=strict` | Current prototype: live collectors, `vyview.ring`, template UI with custom SSE, reverse-proxy HTTP serving, and `/metrics`. Advanced offload reconciliation and Datastar/MCP remain target scope. |
-| `vyview-probe.service` | Installer: `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | Runs as root with bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH`; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` | Current probe helper exposes the implemented RPCs in `internal/probe`; broader hardware and dataplane collectors listed below are target scope and require platform validation. |
+| `vyview-probe.service` | Installer: `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | Runs as root with bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH`; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` | Current probe helper exposes the implemented RPCs in `internal/probe`; broader hardware and dataplane collectors listed below are target scope and require platform validation. Cannot reach `/run/podman` (`InaccessiblePaths`). |
+| `vyview-podman.service` | Installer: `/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json` | Runs as root with an empty capability set; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX` | The only unit that opens `/run/podman/podman.sock`, which grants full control of Podman. It accepts no requests: every `10 s` it sends the fixed `GET` list and atomically writes the snapshot the probe serves. |
 
 ---
 
@@ -83,7 +84,7 @@ Every local socket's reachability, last success timestamp, and error count are s
 | --- | --- | --- | --- |
 | **Kea DHCPv4 / DHCPv6** | `/run/kea/dhcp4-ctrl.sock`, `dhcp6-ctrl.sock` (JSON) | `lease4-get-all`, `lease6-get-all`, `stat-lease4-get`, `statistic-get-all` | `30 s` |
 | **strongSwan IPsec** | `/run/charon.vici` (pure-Go VICI client) | `list-sas` only (no initiate/terminate) | `10 s` |
-| **Podman containers** (`set container`) | `vyview-probe` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, and `/containers/{hex-id}/json`. Only selected runtime fields leave the probe; no start/stop/exec. | On Services request; `10–30 s` refresh target |
+| **Podman containers** (`set container`) | `vyview-podman` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) → `/run/vyview-podman/state.json` → `vyview-probe` | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, `/containers/{hex-id}/json`, and `/containers/{hex-id}/logs?stdout=true&stderr=true&tail=100&timestamps=true`. Only selected runtime fields are written (mount destinations without host paths, isolation settings, the last 100 log lines); no start/stop/exec. The probe reports a missing snapshot or one older than `30 s` as unavailable. | Snapshot every `10 s`; web cache `10 s` |
 | **Suricata** *(optional)* | `eve.json` stats tail or UNIX socket | `dump-counters` (verdict summaries only) | `10 s` |
 
 ### 3.3 Allowlisted Read-Only Executables (No Shell)
