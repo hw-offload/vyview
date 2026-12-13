@@ -10,7 +10,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
-#   sudo bash scripts/install.sh --netspeed ./netspeed   # optional hourly bandwidth tests
+#   sudo bash scripts/install.sh --speedtest             # optional hourly bandwidth tests
 #   sudo bash scripts/install.sh --uninstall
 
 set -euo pipefail
@@ -26,12 +26,13 @@ PERSIST_UPGRADE=1
 SKIP_NGINX=0
 UPDATE_CHECK=1
 UNINSTALL=0
-NETSPEED_SRC="${VYVIEW_NETSPEED:-}"
+SPEEDTEST="${VYVIEW_SPEEDTEST:-0}"
 SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
 SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
 
 BIN_PATH="/usr/local/bin/vyview"
-NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
+# Releases v0.1.5 to v0.1.7 ran an external netspeed binary from here; the providers are now built in.
+LEGACY_NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
 PROBE_UNIT="/etc/systemd/system/vyview-probe.service"
 WEB_UNIT="/etc/systemd/system/vyview.service"
 NGINX_SNIPPET="/etc/nginx/snippets/vyview.conf"
@@ -52,9 +53,10 @@ Options:
   --auth <mode>       Auth mode: vyos (default), mtls, or off
   --interval <dur>    Telemetry sample interval (default: 500ms)
   --data-dir <path>   Override persistent vyview.ring directory
-  --netspeed <path>   Enable scheduled bandwidth tests with this netspeed binary
+  --speedtest         Enable scheduled bandwidth tests (built in; each full run moves several GB)
   --speedtest-providers <list>
-                      Comma-separated netspeed providers (default: all six)
+                      Comma-separated providers: ookla, fast, fastly, cloudflare,
+                      mlab, waveform (default: all six)
   --speedtest-interval <dur>
                       Bandwidth test interval, e.g. 1h or 6h (default: 1h)
   --no-update-check   Do not poll GitHub for newer vyview releases
@@ -78,7 +80,11 @@ while [ $# -gt 0 ]; do
     --auth)       AUTH_MODE="${2:-}"; shift 2 ;;
     --interval)   INTERVAL="${2:-}"; shift 2 ;;
     --data-dir)   DATA_DIR="${2:-}"; shift 2 ;;
-    --netspeed)   NETSPEED_SRC="${2:-}"; shift 2 ;;
+    --speedtest)  SPEEDTEST=1; shift ;;
+    --netspeed)
+      warn "--netspeed is deprecated and its path is ignored: the bandwidth providers are built into vyview. Use --speedtest."
+      SPEEDTEST=1
+      if [ $# -ge 2 ] && [[ "$2" != -* ]]; then shift 2; else shift; fi ;;
     --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
     --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
     --no-update-check) UPDATE_CHECK=0; shift ;;
@@ -91,17 +97,23 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$UNINSTALL" -eq 0 ]; then
-  if [ -z "$NETSPEED_SRC" ] && { [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; }; then
-    die "--speedtest-providers and --speedtest-interval require --netspeed"
+  if [ -n "${VYVIEW_NETSPEED:-}" ]; then
+    warn "VYVIEW_NETSPEED is deprecated and ignored beyond enabling bandwidth tests; set VYVIEW_SPEEDTEST=1."
+    SPEEDTEST=1
   fi
-  if [ -n "$NETSPEED_SRC" ]; then
-    case "$NETSPEED_SRC" in
-      /*) ;;
-      *) NETSPEED_SRC="$(pwd)/$NETSPEED_SRC" ;;
-    esac
+  [[ "$SPEEDTEST" =~ ^[01]$ ]] || die "Invalid VYVIEW_SPEEDTEST: $SPEEDTEST (expected 0 or 1)"
+  if [ "$SPEEDTEST" -eq 0 ] && { [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; }; then
+    die "--speedtest-providers and --speedtest-interval require --speedtest"
   fi
-  [[ -z "$SPEEDTEST_PROVIDERS" || "$SPEEDTEST_PROVIDERS" =~ ^[a-z]+(,[a-z]+)*$ ]] ||
-    die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (expected e.g. ookla,fastly)"
+  if [ -n "$SPEEDTEST_PROVIDERS" ]; then
+    IFS=, read -ra _providers <<<"${SPEEDTEST_PROVIDERS},"
+    for _p in "${_providers[@]}"; do
+      case "$_p" in
+        ookla|fast|fastly|cloudflare|mlab|waveform) ;;
+        *) die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (unknown provider '${_p}'; expected ookla, fast, fastly, cloudflare, mlab, waveform)" ;;
+      esac
+    done
+  fi
   [[ -z "$SPEEDTEST_INTERVAL" || "$SPEEDTEST_INTERVAL" =~ ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$ ]] ||
     die "Invalid --speedtest-interval: $SPEEDTEST_INTERVAL (expected a Go duration such as 1h or 90m)"
 fi
@@ -153,11 +165,17 @@ remove_bootup_hook() {
   fi
 }
 
+remove_legacy_netspeed() {
+  rm -f "$LEGACY_NETSPEED_PATH"
+  rmdir "$(dirname "$LEGACY_NETSPEED_PATH")" 2>/dev/null || true
+}
+
 do_uninstall() {
   log "Uninstalling vyview..."
   systemctl stop vyview.service vyview-probe.service 2>/dev/null || true
   systemctl disable vyview.service vyview-probe.service 2>/dev/null || true
-  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$BIN_PATH" "$NETSPEED_PATH"
+  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$BIN_PATH"
+  remove_legacy_netspeed
   systemctl daemon-reload 2>/dev/null || true
 
   if [ "$SKIP_NGINX" -eq 0 ]; then
@@ -209,7 +227,7 @@ verify_elf_arch() {
     amd64) want=62 ;;
   esac
   machine="$(od -An -tu2 -j18 -N2 "$f" | tr -d ' \n')"
-  [ "$machine" = "$want" ] || die "$f is not a linux/${arch} binary (ELF machine ${machine}); build netspeed with GOARCH=${arch}"
+  [ "$machine" = "$want" ] || die "$f is not a linux/${arch} binary (ELF machine ${machine})"
 }
 
 download_release_binary() {
@@ -301,26 +319,20 @@ install_binary() {
   log "Installed binary at $BIN_PATH"
 }
 
-install_netspeed() {
-  local arch="$1"
-  [ -n "$NETSPEED_SRC" ] || return 0
-  [ -f "$NETSPEED_SRC" ] || die "netspeed binary not found: $NETSPEED_SRC"
-  verify_elf "$NETSPEED_SRC"
-  verify_elf_arch "$NETSPEED_SRC" "$arch"
+# check_speedtest_support fails early when the binary predates built-in bandwidth tests,
+# which would otherwise leave vyview.service failing on an unknown -speedtest flag.
+check_speedtest_support() {
+  [ "$SPEEDTEST" -eq 1 ] || return 0
   local flags
-  flags="$("$BIN_PATH" -h 2>&1 || true)"
-  grep -q -- '-netspeed' <<<"$flags" ||
-    die "$BIN_PATH has no -netspeed flag; bandwidth tests need vyview v0.1.5 or later (--version v0.1.5)."
-  if [ "$(realpath "$NETSPEED_SRC")" != "$(realpath -m "$NETSPEED_PATH")" ]; then
-    install -D -m 0755 "$NETSPEED_SRC" "$NETSPEED_PATH"
-  fi
-  log "Installed bandwidth-test binary at $NETSPEED_PATH"
+  flags="$("$1" -h 2>&1 || true)"
+  grep -qE '^[[:space:]]+-speedtest$' <<<"$flags" ||
+    die "$1 has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected."
 }
 
 # speedtest_flags <prefix> prints the speed-test options for vyview ("-") or this installer ("--").
 speedtest_flags() {
-  local p="$1" path="$2" out
-  out=" ${p}netspeed ${path}"
+  local p="$1" out
+  out=" ${p}speedtest"
   if [ -n "$SPEEDTEST_PROVIDERS" ]; then
     out="${out} ${p}speedtest-providers ${SPEEDTEST_PROVIDERS}"
   fi
@@ -396,17 +408,16 @@ MemoryMax=32M
 WantedBy=multi-user.target
 EOF
 
-  # netspeed runs inside this unit's cgroup with GOMEMLIMIT=64MiB; with waveform the unit peaked
-  # at 148 MB (about 250 MB for waveform alone without the limit). OOMPolicy=continue keeps the dashboard up if a child is
-  # OOM-killed anyway; vyview marks netspeed as the preferred victim.
+  # Bandwidth tests run inside the vyview process. With -speedtest, vyview sets a 96 MiB Go soft
+  # memory limit (unless GOMEMLIMIT is set), so the GC holds the providers' transfer buffers near it.
+  # Full six-provider runs peaked at about 110 MB (arm64, 1 Gb/s) and 130 MB (amd64, about 5 Gb/s);
+  # MemoryMax leaves headroom above that for non-heap memory. OOMPolicy=continue keeps the dashboard
+  # up if a short-lived read-only helper (journalctl, vtysh, nft) is OOM-killed.
   local speed_flags="" memory_max="64M" update_flags=""
   [ "$UPDATE_CHECK" -eq 1 ] || update_flags=" -update-url none"
-  if [ -n "$NETSPEED_SRC" ]; then
-    speed_flags="$(speedtest_flags - "$NETSPEED_PATH")"
-    memory_max="96M"
-    if [ -z "$SPEEDTEST_PROVIDERS" ] || [[ ",${SPEEDTEST_PROVIDERS}," == *,waveform,* ]]; then
-      memory_max="192M"
-    fi
+  if [ "$SPEEDTEST" -eq 1 ]; then
+    speed_flags="$(speedtest_flags -)"
+    memory_max="192M"
   fi
 
   cat > "$WEB_UNIT" <<EOF
@@ -558,6 +569,19 @@ EOF
   fi
 }
 
+# installer_accepts_hook_options <script> checks that a saved installer copy knows the
+# options the boot hook passes to it.
+installer_accepts_hook_options() {
+  local help
+  help="$(bash "$1" --help 2>/dev/null)" || return 1
+  if [ "$SPEEDTEST" -eq 1 ]; then
+    grep -qE '^[[:space:]]+--speedtest([[:space:]]|$)' <<<"$help" || return 1
+  fi
+  if [ "$UPDATE_CHECK" -eq 0 ]; then
+    grep -qE '^[[:space:]]+--no-update-check([[:space:]]|$)' <<<"$help" || return 1
+  fi
+}
+
 install_upgrade_persistence() {
   [ -d /config/user-data ] || return 0
   mkdir -p "$CONFIG_PERSIST_DIR" /config/scripts
@@ -566,23 +590,30 @@ install_upgrade_persistence() {
   if [ "$BIN_PATH" != "${CONFIG_PERSIST_DIR}/vyview" ]; then
     install -m 0755 "$BIN_PATH" "${CONFIG_PERSIST_DIR}/vyview"
   fi
-  if [ -f "${BASH_SOURCE[0]:-}" ] && [ "$(realpath "${BASH_SOURCE[0]}")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/install.sh")" ]; then
-    install -m 0755 "${BASH_SOURCE[0]}" "${CONFIG_PERSIST_DIR}/install.sh"
-  elif [ ! -x "${CONFIG_PERSIST_DIR}/install.sh" ]; then
-    # Script was piped via `curl ... | sudo bash`; fetch a copy for offline upgrade re-install.
-    curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" -o "${CONFIG_PERSIST_DIR}/install.sh" 2>/dev/null && chmod 0755 "${CONFIG_PERSIST_DIR}/install.sh" || true
+  if [ -f "${BASH_SOURCE[0]:-}" ]; then
+    if [ "$(realpath "${BASH_SOURCE[0]}")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/install.sh")" ]; then
+      install -m 0755 "${BASH_SOURCE[0]}" "${CONFIG_PERSIST_DIR}/install.sh"
+    fi
+  else
+    # Piped via `curl ... | sudo bash`, so there is no file to copy. Refresh the saved copy: one kept
+    # from an older release would reject options the boot hook now passes.
+    local fetched="$TMPDIR/install.sh.persist"
+    if curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" -o "$fetched" 2>/dev/null &&
+      bash -n "$fetched" 2>/dev/null && installer_accepts_hook_options "$fetched"; then
+      install -m 0755 "$fetched" "${CONFIG_PERSIST_DIR}/install.sh"
+    elif [ -x "${CONFIG_PERSIST_DIR}/install.sh" ] && installer_accepts_hook_options "${CONFIG_PERSIST_DIR}/install.sh"; then
+      warn "Could not refresh ${CONFIG_PERSIST_DIR}/install.sh; keeping the existing copy."
+    else
+      warn "Could not save a current install.sh in ${CONFIG_PERSIST_DIR}; vyview will not be reinstalled after an image upgrade. Re-run the installer from a local copy of install.sh to fix this."
+    fi
   fi
 
   local speed_args="" update_args=""
   [ "$UPDATE_CHECK" -eq 1 ] || update_args=" --no-update-check"
-  if [ -n "$NETSPEED_SRC" ]; then
-    if [ "$(realpath "$NETSPEED_PATH")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/netspeed")" ]; then
-      install -m 0755 "$NETSPEED_PATH" "${CONFIG_PERSIST_DIR}/netspeed"
-    fi
-    speed_args="$(speedtest_flags -- "${CONFIG_PERSIST_DIR}/netspeed")"
-  else
-    rm -f "${CONFIG_PERSIST_DIR}/netspeed"
+  if [ "$SPEEDTEST" -eq 1 ]; then
+    speed_args="$(speedtest_flags --)"
   fi
+  rm -f "${CONFIG_PERSIST_DIR}/netspeed"
 
   if [ ! -f "$BOOTUP_SCRIPT" ]; then
     printf '#!/bin/sh\n' > "$BOOTUP_SCRIPT"
@@ -619,6 +650,12 @@ main() {
     log "Installing vyview (${arch}, release=${VERSION}, repo=${REPO})..."
     src_bin="$(download_release_binary "$arch")"
   fi
+  verify_elf_arch "$src_bin" "$arch"
+  # The checks below run the binary before it is installed; curl saves downloads as 0644.
+  if [ ! -x "$src_bin" ]; then
+    install -m 0755 "$src_bin" "$TMPDIR/vyview-candidate"
+    src_bin="$TMPDIR/vyview-candidate"
+  fi
 
   if [ "$UPDATE_CHECK" -eq 0 ]; then
     # Releases before the update check reject -update-url and would leave the unit failing.
@@ -626,10 +663,12 @@ main() {
       die "--no-update-check needs a vyview build that has the update check (\`vyview -version\` must run)"
   fi
 
+  check_speedtest_support "$src_bin"
+
   setup_storage "$ddir" "$run_user" "$run_group"
   configure_sysctl
   install_binary "$src_bin"
-  install_netspeed "$arch"
+  remove_legacy_netspeed
   install_systemd_units "$ddir" "$run_user" "$run_group"
 
   if [ "$SKIP_NGINX" -eq 0 ]; then

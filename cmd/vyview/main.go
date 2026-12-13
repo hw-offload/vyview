@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,27 +23,32 @@ import (
 	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/speedtest"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/wan"
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
-	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
-	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
-	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
-	authMode := flag.String("auth", "vyos", "authentication mode in live mode: vyos (VyOS OS login + trusted-proxy mTLS), mtls, or off")
-	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
-	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
-	profile := flag.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
-	probeSock := flag.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
-	netspeedBin := flag.String("netspeed", "", "absolute path to the netspeed binary for scheduled WAN speed tests in live mode (empty disables)")
-	speedInterval := flag.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
-	speedProviders := flag.String("speedtest-providers", "", "comma-separated netspeed providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
-	updateURL := flag.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
-	showVersion := flag.Bool("version", false, "print the vyview version and exit")
-	flag.Parse()
+	// A private flag set: linked M-Lab packages register -locate.url and
+	// -anonymize.ip on flag.CommandLine during init.
+	flags := flag.NewFlagSet("vyview", flag.ExitOnError)
+	addr := flags.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
+	unixSock := flags.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
+	allowLAN := flags.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
+	mode := flags.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
+	authMode := flags.String("auth", "vyos", "authentication mode in live mode: vyos (VyOS OS login + trusted-proxy mTLS), mtls, or off")
+	interval := flags.Duration("interval", time.Second, "telemetry sampling interval in live mode")
+	dataPath := flags.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
+	profile := flags.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
+	probeSock := flags.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
+	speedTests := flags.Bool("speedtest", false, "run scheduled WAN bandwidth tests in live mode; each full run moves several GB")
+	netspeedBin := flags.String("netspeed", "", "deprecated: any value enables -speedtest; the providers are built in")
+	speedInterval := flags.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
+	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
+	updateURL := flags.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
+	showVersion := flags.Bool("version", false, "print the vyview version and exit")
+	_ = flags.Parse(os.Args[1:])
 
 	if *showVersion {
 		fmt.Println("vyview", release.Version)
@@ -132,7 +139,11 @@ func main() {
 			pc = probe.NewClient(*probeSock)
 			prov.Probe = pc
 		}
-		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *netspeedBin, *speedInterval, *speedProviders))
+		if *netspeedBin != "" {
+			log.Printf("-netspeed is deprecated and its path is ignored: the speed-test providers are built in; use -speedtest")
+			*speedTests = true
+		}
+		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
 		uiHandler, err := demo.HandlerWithOptions(prov, uiOpts)
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
@@ -236,27 +247,35 @@ func startUpdateCheck(ctx context.Context, feed string) (demo.Options, error) {
 	return demo.Options{Release: checker.Status}, nil
 }
 
-// startSpeedTests schedules netspeed runs. A missing or invalid binary only
-// disables speed tests so the dashboard still starts after an upgrade.
-func startSpeedTests(ctx context.Context, store *ring.Store, bin string, interval time.Duration, providerList string) *wan.SpeedTester {
-	if bin == "" || interval <= 0 {
+// speedTestMemoryLimit is the Go soft memory limit while speed tests are
+// enabled: the providers run in this process, and waveform's garbage would
+// otherwise grow the heap far past its live size between collections.
+const speedTestMemoryLimit = 96 << 20
+
+// startSpeedTests schedules the built-in bandwidth providers. An invalid
+// provider list only disables speed tests so the dashboard still starts.
+func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, interval time.Duration, providerList string) *wan.SpeedTester {
+	if !enabled || interval <= 0 {
 		return nil
 	}
-	providers, err := wan.SelectSpeedProviders(providerList)
+	providers, err := speedtest.Select(providerList)
 	if err != nil {
 		log.Printf("speed tests disabled: %v", err)
 		return nil
 	}
-	tester, err := wan.NewSpeedTester(bin, providers, interval)
-	if err != nil {
-		log.Printf("speed tests disabled: %v", err)
-		return nil
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(speedTestMemoryLimit)
 	}
+	tester := wan.NewSpeedTester(providers, interval)
 	tester.OnRun = func(run wan.SpeedRun) {
 		down, up, latency := run.Medians()
 		store.RecordSpeedtest(ring.SpeedPoint{At: run.Done, DownBps: down, UpBps: up, LatencyMs: latency})
 	}
 	go tester.Run(ctx)
-	log.Printf("WAN speed tests: %s every %s, first run in %s", bin, interval, tester.FirstDelay)
+	names := make([]string, len(providers))
+	for i, p := range providers {
+		names[i] = p.Name
+	}
+	log.Printf("WAN speed tests: %s every %s, first run in %s", strings.Join(names, ","), interval, tester.FirstDelay)
 	return tester
 }

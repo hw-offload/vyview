@@ -80,9 +80,10 @@ Pass options after `bash -s --` when piping from `curl`, or after the script pat
 | `--auth <mode>` | `VYVIEW_AUTH` | `vyos` | Authentication mode: `vyos`, `mtls`, or `off`. Passed to the binary as `-auth`. |
 | `--interval <dur>` | `VYVIEW_INTERVAL` | `500ms` | Telemetry sample interval as a Go duration such as `500ms` or `1s`. Passed as `-interval`. |
 | `--data-dir <path>` | none | auto-detected ([§5.2](#52-files-and-settings)) | Directory that holds `vyview.ring`. |
-| `--netspeed <path>` | `VYVIEW_NETSPEED` | none | Enable scheduled bandwidth tests with this `netspeed` binary ([§12](#12-optional-bandwidth-tests)). |
-| `--speedtest-providers <list>` | `VYVIEW_SPEEDTEST_PROVIDERS` | all six | Comma-separated providers from `ookla,fast,fastly,cloudflare,mlab,waveform`. Requires `--netspeed`. |
-| `--speedtest-interval <dur>` | `VYVIEW_SPEEDTEST_INTERVAL` | `1h` | Time between bandwidth runs as a Go duration such as `1h` or `6h`. Requires `--netspeed`. |
+| `--speedtest` | `VYVIEW_SPEEDTEST=1` | off | Enable the built-in scheduled bandwidth tests ([§12](#12-optional-bandwidth-tests)). Passed to the binary as `-speedtest`. |
+| `--speedtest-providers <list>` | `VYVIEW_SPEEDTEST_PROVIDERS` | all six | Comma-separated providers from `ookla,fast,fastly,cloudflare,mlab,waveform`. Requires `--speedtest`. |
+| `--speedtest-interval <dur>` | `VYVIEW_SPEEDTEST_INTERVAL` | `1h` | Time between bandwidth runs as a Go duration such as `1h` or `6h`. Requires `--speedtest`. |
+| `--netspeed <path>` | `VYVIEW_NETSPEED` | none | Deprecated. Enables bandwidth tests like `--speedtest`, warns, and ignores the path. |
 | `--no-update-check` | none | off | Do not poll GitHub for newer releases. Passed to the binary as `-update-url none`. The binary must support `-version`; older releases are refused. |
 | `--no-persist` | none | off | Skip the `/config/user-data` copies and the image-upgrade boot hook ([§5.5](#55-image-upgrade-boot-hook)). |
 | `--skip-nginx` | none | off | Leave the Nginx configuration untouched during install and uninstall. Publish `/run/vyview-web/web.sock` yourself. |
@@ -111,8 +112,8 @@ Notes:
 
 1. Detects the architecture, the data directory and the service account. The web service runs as `vyos`, or as `root` if `vyos` does not exist. Its group is `vyattacfg`, or the account's primary group if `vyattacfg` does not exist.
 2. Downloads `vyview-linux-<arch>` or uses the `--local` binary. A download is checked against the release's `SHA256SUMS` when that asset and `sha256sum` are available. Either way, the file must be an ELF binary.
-3. Creates the data directory, sets the sysctls, stops any running vyview services and installs the binary.
-4. With `--netspeed`, checks that the file is an ELF binary for the router's architecture and installs it.
+3. Checks that the binary is for the router's architecture. With `--no-update-check`, checks that it supports `-version`; with `--speedtest`, that it supports `-speedtest`. Nothing on the router has changed yet if a check fails.
+4. Creates the data directory, sets the sysctls, stops any running vyview services and installs the binary. It removes `/usr/local/lib/vyview/netspeed` if an earlier release installed it.
 5. Writes, enables and starts both systemd units.
 6. Wires Nginx unless `--skip-nginx` is given.
 7. Installs the image-upgrade copies and boot hook unless `--no-persist` is given.
@@ -128,8 +129,7 @@ Notes:
 | `/etc/sysctl.d/90-vyview.conf` | Sets `net.netfilter.nf_conntrack_acct = 1` and `net.ipv4.ping_group_range = 0 2147483647`. Both values are also applied immediately. |
 | `/etc/nginx/snippets/vyview.conf` | Reverse-proxy locations ([§5.4](#54-nginx-integration)). |
 | `/etc/nginx/sites-available/default`, `/usr/share/vyos/templates/https/nginx.default.j2` | Adds `include snippets/vyview.conf;` and enables HTTP/2. The template is backed up once as `nginx.default.j2.orig`. |
-| `/usr/local/lib/vyview/netspeed` | Bandwidth-test binary, mode `0755`, only with `--netspeed`. |
-| `/config/user-data/vyview/vyview`, `/config/user-data/vyview/install.sh` | Copies of the binary and the installer for reinstalling after an image upgrade. With `--netspeed`, also `/config/user-data/vyview/netspeed`. |
+| `/config/user-data/vyview/vyview`, `/config/user-data/vyview/install.sh` | Copies of the binary and the installer for reinstalling after an image upgrade. A `netspeed` copy left there by an earlier release is removed. |
 | `/config/scripts/vyos-postconfig-bootup.script` | Boot hook between `# BEGIN VYVIEW` and `# END VYVIEW`. The installer creates the script if it is missing. |
 
 ### 5.3 systemd Units
@@ -138,12 +138,12 @@ Notes:
 | --- | --- | --- |
 | User / group | `root` / service group | `vyos` (or `root`) / `vyattacfg` (or the account's primary group) |
 | Supplementary groups | none | `adm`, `frrvty` and `systemd-journal`, where each exists |
-| Command | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-netspeed /usr/local/lib/vyview/netspeed` and any `-speedtest-providers` or `-speedtest-interval` with `--netspeed`, and `-update-url none` with `--no-update-check` |
+| Command | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-speedtest` and any `-speedtest-providers` or `-speedtest-interval` with `--speedtest`, and `-update-url none` with `--no-update-check` |
 | Runtime directory | `/run/vyview` (`0750`) | `/run/vyview-web` (`0755`) |
 | Capabilities | Bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH` | None (`CapabilityBoundingSet=` and `AmbientCapabilities=` are empty) |
 | Network | `IPAddressDeny=any`; address families `AF_UNIX AF_NETLINK` | Address families `AF_UNIX AF_INET AF_INET6 AF_NETLINK` |
 | Filesystem | `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes` | Same, plus `ReadWritePaths=<data dir>` |
-| Other | `NoNewPrivileges=yes`, `MemoryMax=32M`, `Restart=on-failure`; starts before `vyview.service` | `NoNewPrivileges=yes`, `MemoryMax=64M` (`96M` with `--netspeed`, `192M` when `waveform` is among the providers), `OOMPolicy=continue`, `Restart=on-failure`; starts after `network-online.target` and `vyview-probe.service` |
+| Other | `NoNewPrivileges=yes`, `MemoryMax=32M`, `Restart=on-failure`; starts before `vyview.service` | `NoNewPrivileges=yes`, `MemoryMax=64M` (`192M` with `--speedtest`), `OOMPolicy=continue`, `Restart=on-failure`; starts after `network-online.target` and `vyview-probe.service` |
 
 The generated unit files are described in [Deployment & Packaging](architecture/deployment-and-packaging.md#4-hardened-systemd-units).
 
@@ -164,13 +164,13 @@ The generated unit files are described in [Deployment & Packaging](architecture/
 `/usr/local/bin` and `/etc` belong to the running VyOS image, while `/config` survives image upgrades. When `/config/user-data` exists and `--no-persist` is not given, the installer saves the copies listed in [§5.2](#52-files-and-settings). It also adds a hook that runs at boot when `/usr/local/bin/vyview` is missing:
 
 ```sh
-/config/user-data/vyview/install.sh --local /config/user-data/vyview/vyview --auth <mode> --interval <interval> [--netspeed /config/user-data/vyview/netspeed [--speedtest-providers <list>] [--speedtest-interval <dur>]] [--no-update-check] --no-persist
+/config/user-data/vyview/install.sh --local /config/user-data/vyview/vyview --auth <mode> --interval <interval> [--speedtest [--speedtest-providers <list>] [--speedtest-interval <dur>]] [--no-update-check] --no-persist
 ```
 
 The hook writes its output to `/var/log/vyview-boot-install.log`. It reinstalls the binary, units, sysctls and Nginx wiring on the new image.
 
 - The hook carries `--auth`, `--interval`, the bandwidth-test options and `--no-update-check` only. After an image upgrade, a `--data-dir` override is replaced by the auto-detected directory, and Nginx is wired even if `--skip-nginx` was used.
-- The binary copy is refreshed on every run. When the installer is piped from `curl`, it has no file to copy. It downloads a copy from the `main` branch only if none exists yet, and keeps an existing copy.
+- The binary copy is refreshed on every run. When the installer runs from a file, it saves that file. When it is piped from `curl`, it has no file to copy, so it downloads `scripts/install.sh` from the `main` branch on every run. A copy saved by an older release may reject options the hook now passes, such as `--speedtest`. The download is saved only if it parses and accepts the hook's options. If the download fails, an existing copy that accepts them is kept; otherwise the installer warns that vyview will not be reinstalled after an image upgrade.
 
 ---
 
@@ -266,7 +266,7 @@ curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/insta
 
 Uninstall removes:
 
-- Both services, their unit files, `/usr/local/bin/vyview` and `/usr/local/lib/vyview/netspeed`.
+- Both services, their unit files and `/usr/local/bin/vyview`, plus `/usr/local/lib/vyview/netspeed` if an earlier release installed it.
 - `/etc/nginx/snippets/vyview.conf` and the `include` lines. Nginx is then reloaded if `nginx -t` passes. With `--skip-nginx`, the Nginx files are left untouched.
 - The boot hook block.
 - `/config/user-data/vyview`.
@@ -337,52 +337,39 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 | Sign-in page shows `Open the dashboard over HTTPS to sign in.` | Use `https://`, not `http://`. |
 | `Invalid username or password.` with correct credentials | Check that the account belongs to `vyattacfg`, `vyattaop`, `sudo` or `adm`, and that `vyview-probe.service` is running. |
 | `Too many failed login attempts. Try again in 1 minute.` | Wait one minute. |
-| `Invalid --speedtest-providers: ...` / `Invalid --speedtest-interval: ...` / `--speedtest-providers and --speedtest-interval require --netspeed` | Use lowercase provider names separated by commas, a Go duration such as `1h`, and pass `--netspeed` ([§12](#12-optional-bandwidth-tests)). |
-| `netspeed binary not found: <path>` / `<path> is not a linux/<arch> binary (ELF machine <n>); build netspeed with GOARCH=<arch>` | Check the `--netspeed` path, and build netspeed for the router's architecture ([§12.1](#121-build-netspeed)). |
-| Speed-test row shows `Failed · signal: killed` | netspeed exceeded the unit's `MemoryMax` and the kernel stopped it; the dashboard keeps running. Confirm with `sudo journalctl -k \| grep -i oom`, then raise the limit with `sudo systemctl edit vyview` (`[Service]` and `MemoryMax=256M`) or drop `waveform` from `--speedtest-providers` ([§12.3](#123-data-volume-and-privacy)). |
-| `/usr/local/bin/vyview has no -netspeed flag; bandwidth tests need vyview v0.1.5 or later (--version v0.1.5).` | The downloaded or `--local` vyview predates bandwidth tests. Rerun with `--version v0.1.5` or a newer local build. |
-| Log line `speed tests disabled: ...` | vyview runs without bandwidth tests. `stat <path>: no such file or directory` or `is not an executable file` means the netspeed binary is missing; re-run the installer with `--netspeed`. `unknown speed-test provider "<name>"` means a misspelled `--speedtest-providers` entry. |
-| **WAN → Vitals** shows `Speed tests are not configured` | Install with `--netspeed` ([§12](#12-optional-bandwidth-tests)). Once enabled, the cards show `First run at <time> UTC` until the first run, which starts five minutes after the service starts or as soon as **WAN → Vitals** is opened, whichever comes first. |
+| `Invalid --speedtest-providers: ...` / `Invalid --speedtest-interval: ...` / `--speedtest-providers and --speedtest-interval require --speedtest` | Use provider names from `ookla,fast,fastly,cloudflare,mlab,waveform` separated by commas, a Go duration such as `1h`, and pass `--speedtest` ([§12](#12-optional-bandwidth-tests)). |
+| `<path> is not a linux/<arch> binary (ELF machine <n>)` | The `--local` binary was built for another architecture. Use `vyview-linux-arm64` on `aarch64` and `vyview-linux-amd64` on `x86_64`. |
+| `<path> has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected.` | The downloaded or `--local` vyview predates the built-in providers (`v0.1.7` and earlier ran a separate `netspeed` binary). Use a newer `--version` or local build. |
+| `WARN: --netspeed is deprecated and its path is ignored: ...` | The providers are built into vyview; replace `--netspeed <path>` with `--speedtest`. Tests are enabled either way. |
+| `vyview.service` restarts during a bandwidth run, or the journal shows `oom-kill` for it | The unit exceeded `MemoryMax` and the kernel stopped the whole service, which `Restart=on-failure` then restarts; the interrupted run is lost and the next first run is scheduled. Confirm with `sudo journalctl -k \| grep -i oom`, then raise the limit with `sudo systemctl edit vyview` (`[Service]` and `MemoryMax=256M`) or drop `waveform` from `--speedtest-providers` ([§12.2](#122-data-volume-privacy-and-memory)). |
+| Log line `speed tests disabled: unknown speed-test provider "<name>"` | vyview runs without bandwidth tests because `-speedtest-providers` has a misspelled entry. Re-run the installer with a valid `--speedtest-providers`. |
+| **WAN → Vitals** shows `Speed tests are not configured` | Install with `--speedtest` ([§12](#12-optional-bandwidth-tests)). Once enabled, the cards show `First run at <time> UTC` until the first run, which starts five minutes after the service starts or as soon as **WAN → Vitals** is opened, whichever comes first. |
+| `WARN: Could not refresh /config/user-data/vyview/install.sh; keeping the existing copy.` | The router could not download the current installer from GitHub. The saved copy still accepts the hook's options, so the boot hook works. Re-run the installer later to refresh it. |
+| `WARN: Could not save a current install.sh in /config/user-data/vyview; vyview will not be reinstalled after an image upgrade. ...` | The download failed and the saved copy is missing or predates the options the hook passes. Download `install.sh`, then run it from the file (`sudo bash ./install.sh ...`) so that the installer saves itself ([§5.5](#55-image-upgrade-boot-hook)). |
 | vyview is missing after a VyOS image upgrade | Read `/var/log/vyview-boot-install.log`. Confirm that `/config/user-data/vyview/` contains `vyview` and `install.sh`, and that the hook block exists in `/config/scripts/vyos-postconfig-bootup.script`. |
 
 ---
 
 ## 12. Optional: Bandwidth Tests
 
-**WAN → Vitals** can show scheduled download and upload measurements. vyview runs [`netspeed`](https://github.com/mihakralj/ookla-cli) once per interval, one provider after another, shows each provider's result, and keeps only the medians across providers as history in `vyview.ring`. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. Without `--netspeed`, no bandwidth tests run and the Vitals cards read *Speed tests are not configured*.
+**WAN → Vitals** can show scheduled download and upload measurements. vyview has six bandwidth providers built in and runs them inside `vyview.service` once per interval, one after another. It shows each provider's result and keeps only the medians across providers as history in `vyview.ring`. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. Without `--speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are not configured*.
 
-> **Warning:** These tests saturate the WAN link and can transfer many gigabytes per run. Read [§12.3](#123-data-volume-and-privacy) before enabling them on a metered, capped or shared connection.
+> **Warning:** These tests saturate the WAN link and can transfer many gigabytes per run. Read [§12.2](#122-data-volume-privacy-and-memory) before enabling them on a metered, capped or shared connection.
 
-### 12.1 Build netspeed
+### 12.1 Install with Bandwidth Tests
 
-netspeed is built from source. The repository requires Go `1.25.5` or newer. On a development machine:
-
-```sh
-git clone https://github.com/mihakralj/ookla-cli
-cd ookla-cli
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o netspeed ./cmd/netspeed
-```
-
-Use `GOARCH=amd64` for x86_64 routers. Copy the result to the router:
+Add `--speedtest`. It works with both the piped and the local installer:
 
 ```sh
-scp netspeed <user>@<router-address>:
+curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest
 ```
 
-### 12.2 Install with Bandwidth Tests
-
-Pass the copied file to the installer. It works with both the piped and the local installer:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --netspeed ./netspeed
-```
-
-Bandwidth tests need vyview `v0.1.5` or later; add `--version v0.1.5` while an older release is still `latest`. The installer checks that the installed vyview has the `-netspeed` flag and that `./netspeed` is an ELF binary for the router's architecture, installs it as `/usr/local/lib/vyview/netspeed`, adds `-netspeed` to `vyview.service` and raises the unit's `MemoryMax` ([§5.3](#53-systemd-units)). With the boot hook, it also keeps a copy in `/config/user-data/vyview/netspeed` and reinstalls it after image upgrades.
+The installer checks that the selected vyview supports `-speedtest` before it changes anything, adds `-speedtest` to `vyview.service` and raises the unit's `MemoryMax` ([§5.3](#53-systemd-units)). The boot hook carries the same options across image upgrades. Releases up to `v0.1.7` ran a separate `netspeed` binary instead; the installer removes that binary and its `/config/user-data` copy, and still accepts `--netspeed <path>` as a deprecated alias of `--speedtest`.
 
 To run fewer providers or run less often:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --netspeed ./netspeed --speedtest-providers ookla,fastly --speedtest-interval 6h
+curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest --speedtest-providers ookla,fastly --speedtest-interval 6h
 ```
 
 The first run starts five minutes after vyview starts, or as soon as a signed-in user opens **WAN → Vitals**, whichever comes first. Later runs follow the interval from the start of the first run. Every service restart, including an upgrade, schedules a new first run. Confirm the schedule in the log:
@@ -391,27 +378,30 @@ The first run starts five minutes after vyview starts, or as soon as a signed-in
 sudo journalctl -u vyview | grep 'WAN speed tests'
 ```
 
-It prints `WAN speed tests: /usr/local/lib/vyview/netspeed every 1h0m0s, first run in 5m0s`. Options are not saved: repeat `--netspeed` and the other options on every re-run of the installer, or the tests are disabled. To disable them, re-run the installer without `--netspeed`.
+It prints `WAN speed tests: ookla,fast,fastly,cloudflare,mlab,waveform every 1h0m0s, first run in 5m0s`. Options are not saved: repeat `--speedtest` and the other options on every re-run of the installer, or the tests are disabled. To disable them, re-run the installer without `--speedtest`.
 
-### 12.3 Data Volume and Privacy
+Running the binary by hand, the same options are `-speedtest`, `-speedtest-providers <list>` and `-speedtest-interval <dur>`. `-netspeed <path>` is accepted as a deprecated alias of `-speedtest`; vyview logs a warning and ignores the path.
 
-Each provider runs with the limits below. Volume grows with link speed; the estimates assume a `1 Gb/s` symmetric link.
+### 12.2 Data Volume, Privacy and Memory
 
-| Provider | Service | Limits passed by vyview | Data per run |
+Each provider runs with the limits below and stops after `3m` at most. Volume grows with link speed; the estimates assume a `1 Gb/s` symmetric link.
+
+| Provider | Service | Built-in limits | Data per run |
 | --- | --- | --- | --- |
-| `ookla` | Speedtest.net | netspeed defaults (`128 MB` planned) | up to `128 MB` |
-| `fast` | Fast.com | `--max-total-bytes 400000000` | up to `400 MB` |
-| `fastly` | Fastly speed test | `--max-payload-size 25m` | about `340 MB` |
-| `cloudflare` | speed.cloudflare.com | `--max-total-bytes 1000000000 --max-duration 90s` | up to `1 GB` |
-| `mlab` | M-Lab NDT7 | netspeed defaults (about `10 s` per direction) | about `2.5 GB` |
-| `waveform` | Waveform bufferbloat test | `--max-duration 2m`, netspeed's `8 GiB` cap | about `5 GB` (two `20 s` loaded phases) |
+| `ookla` | Speedtest.net | `5 s` per direction, `128 MB` total | up to `128 MB` |
+| `fast` | Fast.com | `400 MB` total | up to `400 MB` |
+| `fastly` | Fastly speed test | payload size classes up to `25 MB` | about `340 MB` |
+| `cloudflare` | speed.cloudflare.com | `1 GB` total, `90 s` | up to `1 GB` |
+| `mlab` | M-Lab NDT7 | about `10 s` per direction | about `2.5 GB` |
+| `waveform` | Waveform bufferbloat test | `2m`, `8 GiB` total | about `5 GB` (two `20 s` loaded phases) |
 
 - With all six providers, one run moves about `9 GB` and keeps the link saturated for three to five minutes. At the default `1h` interval that is roughly `6.5 TB` per 30 days. Use `--speedtest-providers` and `--speedtest-interval` to stay within your plan; `ookla,fastly` every `6h` is under `2 GB` per day.
+- Faster links move more. On a link that measured about `5 Gb/s`, one run moved about `20 GiB`: `mlab` took about `11 GiB`, and `waveform` reached its `8 GiB` cap and reported a failure.
 - Other traffic on the link slows down during a run, and a busy link lowers the results.
 - Results are measured from the router and can read low when the router's CPU, not the link, is the bottleneck.
-- The router's public IP address is visible to every provider. **M-Lab publishes its raw measurement records, including the public IP address, indefinitely and without opt-out** ([M-Lab privacy policy](https://www.measurementlab.net/privacy/)). Leave `mlab` out of `--speedtest-providers` to avoid this. vyview never passes netspeed's `--share` options.
-- netspeed runs inside `vyview.service` with `GOMEMLIMIT=64MiB`. Measured on a 1 Gb/s link, each provider alone peaks at `13–20 MB`, except `waveform` (about `250 MB` without the limit); during a full run the whole unit, dashboard included, peaked at `148–164 MB`. The installer therefore raises `MemoryMax` to `192M` when `waveform` is selected. If a run still exceeds the limit, the kernel kills netspeed (vyview sets its `oom_score_adj` to `1000`), `OOMPolicy=continue` keeps the dashboard running, and that provider is recorded as failed.
+- The router's public IP address is visible to every provider. **M-Lab publishes its raw measurement records, including the public IP address, indefinitely and without opt-out** ([M-Lab privacy policy](https://www.measurementlab.net/privacy/)). Leave `mlab` out of `--speedtest-providers` to avoid this. vyview never uploads results to the Fastly or Waveform result-sharing services. `fast`, `fastly` and `mlab` send the User-Agent `vyview/<version>`, and M-Lab also receives `client_name=vyview`; `cloudflare` and `waveform` send Go's default User-Agent, and `ookla` sends `ookla-cli/1.2.0.84 linux/<arch>`.
+- The providers run one at a time inside the vyview process, so no other program is installed or started. With `--speedtest`, vyview sets a `96 MiB` Go soft memory limit unless `GOMEMLIMIT` is set, and the installer raises the unit's `MemoryMax` from `64M` to `192M`. A run with all six providers peaked at about `110 MB` on an arm64 router with a `1 Gb/s` link, during the `waveform` test, and at about `130 MB` on an amd64 router with a link of about `5 Gb/s`; memory returns to about `20 MB` afterwards. If the kernel stops vyview for exceeding `MemoryMax`, the whole dashboard restarts and the interrupted run is lost ([§11](#11-troubleshooting)).
 
-### 12.4 Check the Results
+### 12.3 Check the Results
 
 Open **WAN → Vitals**. The **Download** and **Upload** cards show the medians of the latest run, and **Bandwidth by provider** lists each provider's download, upload, latency, data transferred, and result: complete, partial with the reason the provider stopped, or failed with its error. A partial result still counts toward the medians. The **Bandwidth history** chart plots one point per run.

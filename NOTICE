@@ -25,9 +25,17 @@ Go modules linked into the vyview binary
 ----------------------------------------
 
 github.com/anthropics/anthropic-sdk-go     Copyright 2023 Anthropic, PBC.          MIT
+github.com/araddon/dateparse               Copyright (c) 2015-2017 Aaron Raddon    MIT
 github.com/bahlo/generic-list-go           Copyright (c) 2009 The Go Authors       BSD-3-Clause
 github.com/buger/jsonparser                Copyright (c) 2016 Leonid Bugaev        MIT
+github.com/gorilla/websocket               Copyright (c) 2013 The Gorilla WebSocket Authors
+                                                                                   BSD-2-Clause
 github.com/invopop/jsonschema              Copyright (C) 2014 Alec Thomas          MIT
+github.com/m-lab/go                        Copyright 2017 Google LLC               Apache-2.0
+github.com/m-lab/locate                    Measurement Lab authors                 Apache-2.0
+github.com/m-lab/ndt-server                Measurement Lab authors                 Apache-2.0
+github.com/m-lab/ndt7-client-go            Measurement Lab authors                 Apache-2.0
+github.com/m-lab/tcp-info                  Measurement Lab authors                 Apache-2.0
 github.com/mozilla-ai/any-llm-go           Copyright 2024 Mozilla AI               Apache-2.0
 github.com/openai/openai-go                Copyright 2025 OpenAI                   Apache-2.0
 github.com/pb33f/ordered-map/v2            pb33f ordered-map authors               Apache-2.0
@@ -39,6 +47,8 @@ github.com/tidwall/pretty                  Copyright (c) 2017 Josh Baker        
 github.com/tidwall/sjson                   Copyright (c) 2016 Josh Baker           MIT
 go.yaml.in/yaml/v4                         Copyright 2011-2016 Canonical Ltd.      Apache-2.0
                                            Copyright (c) 2006-2011 Kirill Simonov  MIT (libyaml port)
+golang.org/x/mod                           Copyright 2009 The Go Authors           BSD-3-Clause
+golang.org/x/net                           Copyright 2009 The Go Authors           BSD-3-Clause
 golang.org/x/sync                          Copyright 2009 The Go Authors           BSD-3-Clause
 
 Each module's full license text is in its source at the pinned version.

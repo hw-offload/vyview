@@ -2,8 +2,6 @@ package live
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +11,8 @@ import (
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/speedtest"
+	"github.com/mihakralj/vyview/internal/speedtest/output"
 	"github.com/mihakralj/vyview/internal/system"
 	"github.com/mihakralj/vyview/internal/wan"
 )
@@ -114,7 +114,7 @@ func TestInternetVitalsLoadOutsidePageRender(t *testing.T) {
 		t.Fatalf("dns = %+v", k)
 	}
 	if k := kpis["Download"]; k.Value != "—" || k.Detail != "Speed tests are not configured" {
-		t.Fatalf("download without netspeed = %+v", k)
+		t.Fatalf("download without speed tests = %+v", k)
 	}
 	if v.Refresh != 0 {
 		t.Fatalf("idle vitals must not ask the browser to refresh, got %ds", v.Refresh)
@@ -146,18 +146,11 @@ func TestInternetVitalsWithoutIPv6DefaultRoute(t *testing.T) {
 }
 
 func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "netspeed")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	providers, err := wan.SelectSpeedProviders("fastly")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tester, err := wan.NewSpeedTester(bin, providers, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tester := wan.NewSpeedTester([]speedtest.Provider{{Name: "fastly", Timeout: time.Minute,
+		Run: func(ctx context.Context, _ output.Sink) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}}}, time.Hour)
 	tester.FirstDelay = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})

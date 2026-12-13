@@ -3,13 +3,15 @@ package wan
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest"
+	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 func TestServiceCachesAndCoalescesCollections(t *testing.T) {
@@ -78,7 +80,7 @@ func TestServiceCachesAndCoalescesCollections(t *testing.T) {
 }
 
 func TestServiceVitalsReportsSpeedStatusUncached(t *testing.T) {
-	tester := &SpeedTester{Bin: "/opt/netspeed"}
+	tester := NewSpeedTester([]speedtest.Provider{{Name: "fastly", Run: fastlyComplete}}, time.Hour)
 	svc := &Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Hour,
 		ProbeDNS: func(context.Context, Resolver) (time.Duration, error) { return 0, nil }}
 	if v := svc.Vitals(context.Background()); !v.Speed.Enabled || v.Speed.HasRun || v.Speed.Running != "" {
@@ -96,19 +98,14 @@ func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})
 	ran := make(chan SpeedRun, 2)
-	tester := &SpeedTester{
-		Bin:        "/opt/netspeed",
-		Providers:  []SpeedProvider{{Name: "fastly", Args: []string{"fastly"}, Timeout: time.Minute}},
-		Interval:   time.Hour,
-		FirstDelay: 2 * time.Hour,
-		OnRun:      func(r SpeedRun) { ran <- r },
-	}
-	tester.exec = func(_ context.Context, _ string, _ []string, stderr io.Writer) error {
-		calls.Add(1)
-		<-release
-		_, _ = io.WriteString(stderr, fastlyStderr)
-		return nil
-	}
+	tester := NewSpeedTester([]speedtest.Provider{{Name: "fastly", Timeout: time.Minute,
+		Run: func(ctx context.Context, sink output.Sink) error {
+			calls.Add(1)
+			<-release
+			return fastlyComplete(ctx, sink)
+		}}}, time.Hour)
+	tester.FirstDelay = 2 * time.Hour
+	tester.OnRun = func(r SpeedRun) { ran <- r }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go tester.Run(ctx)
@@ -123,7 +120,7 @@ func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
 	for range 3 {
 		svc.Vitals(context.Background())
 	}
-	waitUntil(t, "netspeed start", func() bool { return calls.Load() == 1 })
+	waitUntil(t, "speed test start", func() bool { return calls.Load() == 1 })
 	close(release)
 	select {
 	case <-ran:
@@ -141,7 +138,7 @@ func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	if n := calls.Load(); n != 1 {
-		t.Fatalf("netspeed ran %d times, want 1", n)
+		t.Fatalf("speed test ran %d times, want 1", n)
 	}
 }
 

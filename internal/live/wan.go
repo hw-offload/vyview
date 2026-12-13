@@ -358,7 +358,7 @@ func speedTable(s wan.SpeedStatus) demo.VitalsTable {
 		Columns: []string{"Provider", "Download", "Upload", "Latency", "Data", "Result"}}
 	switch {
 	case !s.Enabled:
-		t.Empty = "Speed tests are off. Install netspeed and start vyview with -netspeed; see the install guide."
+		t.Empty = "Speed tests are off. Start vyview with -speedtest; see the install guide."
 		return t
 	case !s.HasRun:
 		t.Empty = "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
