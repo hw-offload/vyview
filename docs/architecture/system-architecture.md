@@ -84,7 +84,7 @@ Every local socket's reachability, last success timestamp, and error count are s
 | --- | --- | --- | --- |
 | **Kea DHCPv4 / DHCPv6** | `/run/kea/dhcp4-ctrl.sock`, `dhcp6-ctrl.sock` (JSON) | `lease4-get-all`, `lease6-get-all`, `stat-lease4-get`, `statistic-get-all` | `30 s` |
 | **strongSwan IPsec** | `/run/charon.vici` (pure-Go VICI client) | `list-sas` only (no initiate/terminate) | `10 s` |
-| **Podman containers** (`set container`) | `vyview-podman` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) → `/run/vyview-podman/state.json` → `vyview-probe` | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, and `/containers/{hex-id}/json`. Only selected runtime fields are written; no start/stop/exec. The probe reports a missing snapshot or one older than `30 s` as unavailable. | Snapshot every `10 s`; web cache `10 s` |
+| **Podman containers** (`set container`) | `vyview-podman` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) → `/run/vyview-podman/state.json` → `vyview-probe` | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, `/containers/{hex-id}/json`, and `/containers/{hex-id}/logs?stdout=true&stderr=true&tail=100&timestamps=true`. Only selected runtime fields are written (mount destinations without host paths, isolation settings, the last 100 log lines); no start/stop/exec. The probe reports a missing snapshot or one older than `30 s` as unavailable. | Snapshot every `10 s`; web cache `10 s` |
 | **Suricata** *(optional)* | `eve.json` stats tail or UNIX socket | `dump-counters` (verdict summaries only) | `10 s` |
 
 ### 3.3 Allowlisted Read-Only Executables (No Shell)

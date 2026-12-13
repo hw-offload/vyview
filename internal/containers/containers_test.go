@@ -125,6 +125,7 @@ func TestAllowlist(t *testing.T) {
 		"/containers/stats?stream=false&all=true",
 		"/containers/3f2a9c1b7d4e/json",
 		"/containers/3f2a9c1b7d4e8f60a1b2c3d4e5f60718293a4b5c6d7e8f9012345678abcdef01/json",
+		"/containers/3f2a9c1b7d4e/logs?stdout=true&stderr=true&tail=100&timestamps=true",
 	}
 	for _, p := range ok {
 		if !allowed(p) {
@@ -135,6 +136,9 @@ func TestAllowlist(t *testing.T) {
 		"/containers/3f2a9c1b7d4e/start",
 		"/containers/3f2a9c1b7d4e/exec",
 		"/containers/3f2a9c1b7d4e/logs",
+		"/containers/3f2a9c1b7d4e/logs?stdout=true&stderr=true&tail=100&timestamps=true&follow=true",
+		"/containers/3f2a9c1b7d4e/logs?stdout=true&stderr=true&tail=all&timestamps=true",
+		"/containers/adguard/logs?stdout=true&stderr=true&tail=100&timestamps=true",
 		"/containers/adguard/json",
 		"/containers/../json",
 		"/containers/3f2a9c1b7d4e/json?size=true",
@@ -229,6 +233,9 @@ func (f *fakePodman) start(t *testing.T) string {
 		switch {
 		case uri == "/v4.0.0/libpod/info":
 			_, _ = w.Write([]byte(`{"version":{"Version":"5.4.0"}}`))
+			return
+		case uri == "/v4.0.0/libpod/containers/7c1d2e3f4a5b/logs?stdout=true&stderr=true&tail=100&timestamps=true":
+			_, _ = w.Write(append(frame(1, "2026-12-13T10:00:01Z Starting Home Assistant\n"), frame(2, "2026-12-13T10:00:05Z Home Assistant started\n")...))
 			return
 		case strings.Contains(uri, "/stats") && f.stats != 0 && f.stats != http.StatusOK:
 			http.Error(w, "container stats resource only available for cgroup v2", f.stats)

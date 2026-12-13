@@ -169,8 +169,8 @@ func TestContainersRouteAndNavigation(t *testing.T) {
 			t.Errorf("/containers exposes a %q control", verb)
 		}
 	}
-	if !strings.Contains(get("/containers?scenario=normal").Body.String(), `href="/containers?scenario=normal&amp;sel=c-adguard&amp;tab=containers#details"`) {
-		t.Error("map links must keep the scenario and open the container details")
+	if !strings.Contains(get("/containers?scenario=normal").Body.String(), `href="/containers/adguard?scenario=normal" class="cmap-link"`) {
+		t.Error("map links must keep the scenario and open the container page")
 	}
 	if rec := get("/containers?sel=c-speedtest"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "speedtest · details") {
 		t.Fatalf("container details: %d", rec.Code)

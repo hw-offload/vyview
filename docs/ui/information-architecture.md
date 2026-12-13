@@ -108,7 +108,7 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `interfaces` | Interface state, counters, neighbors, ports, optics, supported tunnel interfaces, and `map` for topology; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), [VPN](pages/07-vpn.md), and [Topology](pages/16-topology.md) |
 | `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
 | `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
-| `container` | Podman containers, their networks and published ports, shown when `container` is configured or Podman reports containers; [Containers](pages/21-containers.md) |
+| `container` | Podman containers, their networks and published ports, shown when `container` is configured or Podman reports containers, with a page per container; [Containers](pages/21-containers.md) |
 | `firewall`, `nat`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › acceleration`; [Firewall & NAT](pages/06-firewall-nat.md) |
 | `qos` | Configured shaping and queue views; [QoS](pages/09-qos.md) |
 | `system` | System identity and resources; the preview's separate `conntrack` and `nat` operational links require the connection-tracking source. `conntrack` lists flows and offload path; `nat` lists observed SNAT/DNAT translations from those same entries, not configured NAT rules. The target catalogue places conntrack under `system` and NAT under its own root. Supported acceleration/environment views remain capability-gated; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
@@ -154,7 +154,7 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 
 | Navigation path | CLI reference | Options or supplemental evidence |
 | --- | --- | --- |
-| `container` | `show container` | `json`; per-container `log <x>` belongs on the container page |
+| `container` | `show container` | `json`; per-container `log <x>` is the Logs tab of `/containers/{name}` |
 | `container › images` | `show container image` | Image inventory |
 | `container › networks` | `show container network` | Network inventory |
 | `container › interfaces` | `show container interface` | Container interfaces |
