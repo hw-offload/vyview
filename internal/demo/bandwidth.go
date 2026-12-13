@@ -22,13 +22,11 @@ func demoBandwidth(scenario string) (Section, string) {
 		{"waveform", "Complete", "3.82 GiB transferred", 934, 897, 6.1, 0.9},
 	}
 	if scenario == "warning" {
-		providers[5].status, providers[5].detail = "Failed", "uplink phase: maximum total payload bytes reached · 1.40 GiB transferred"
+		// A failed run keeps showing the provider's last result from the ring.
+		providers[5].status, providers[5].detail = "Failed", "uplink phase: maximum total payload bytes reached · 1.40 GiB transferred · last result 13:00 UTC"
 	}
 	for i, p := range providers {
 		values := []string{mbps(p.down), mbps(p.up), ms(p.ping), ms(p.jitter)}
-		if p.status == "Failed" {
-			values = []string{"—", "—", "—", "—"} // earlier runs still chart below
-		}
 		rec := Record{ID: p.name, Name: p.name, Status: p.status, Detail: p.detail, Values: values}
 		rec.Spark, rec.SparkTX = demoHistory(p.down, p.up, i)
 		rec.RXLabel, rec.TXLabel = "max "+mbps(maxOf(rec.Spark)), "max "+mbps(maxOf(rec.SparkTX))

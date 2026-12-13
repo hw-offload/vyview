@@ -372,7 +372,7 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 
 ## 12. Bandwidth Tests
 
-**WAN → Vitals** shows scheduled download and upload measurements. vyview has six bandwidth providers built in and, by default, runs them inside `vyview.service` once an hour, one after another. **WAN → Bandwidth** shows each provider's result and history; the ring keeps the medians across providers and each provider's download and upload. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. With `--no-speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are turned off*.
+**WAN → Vitals** shows scheduled download and upload measurements. vyview has six bandwidth providers built in and, by default, runs them inside `vyview.service` once an hour, one after another. **WAN → Bandwidth** shows each provider's result and history; the ring keeps the medians across providers and each provider's download, upload, ping, and jitter. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. With `--no-speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are turned off*.
 
 > **Warning:** Bandwidth tests are on by default. They saturate the WAN link and each full run transfers several gigabytes, about `9 GB` on a `1 Gb/s` link and about `20 GiB` on a `5 Gb/s` link, every hour. On a metered, capped or shared connection, install with `--no-speedtest` or reduce the tests ([§12.1](#121-turn-off-or-reduce-bandwidth-tests)), and read [§12.2](#122-data-volume-privacy-and-memory).
 
@@ -403,7 +403,7 @@ curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/insta
 
 While tests run, the installer raises the unit's `MemoryMax` to `256M`. The boot hook carries the same options across image upgrades. Before it changes anything, the installer checks whether the selected vyview has built-in bandwidth tests. Releases up to `v0.1.7` do not: they ran a separate `netspeed` binary, which the installer removes together with its `/config/user-data` copy. Such a release is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them, which stops the install. `--netspeed <path>` is still accepted as a deprecated alias of `--speedtest`.
 
-The first run starts five minutes after vyview starts, or as soon as a signed-in user opens **WAN → Vitals**, whichever comes first, once an internet connection is detected. Later runs follow the interval from the start of the previous run. Every service restart, including an upgrade, schedules a new first run. Confirm the schedule in the log:
+The first run starts five minutes after vyview starts, or as soon as a signed-in user opens **WAN → Vitals**, whichever comes first, once an internet connection is detected. Later runs follow the interval from the start of the previous run. Every service restart, including an upgrade, schedules a new first run; until it completes, the pages show the last results kept in `vyview.ring`, and the log reads `WAN speed tests: restored <n> earlier runs from the ring`. When the ring is unavailable (`vyview.ring fallback to live-only`) or vyview runs with `-data-path none`, nothing is kept and the cards read `—` until the first run. Confirm the schedule in the log:
 
 ```sh
 sudo journalctl -u vyview | grep 'WAN speed tests'
@@ -437,4 +437,4 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 
 ### 12.3 Check the Results
 
-Open **WAN → Vitals**: the **Download** and **Upload** cards show the medians of the latest run. Open **WAN → Bandwidth** for each provider's download, upload, ping, jitter, data transferred, and result (complete, partial with the reason the provider stopped, or failed with its error), with a history chart of the provider's earlier runs. A partial result still counts toward the medians.
+Open **WAN → Vitals**: the **Download** and **Upload** cards show the medians of the latest run, or of the last stored run after a restart. Open **WAN → Bandwidth** for each provider's download, upload, ping, jitter, data transferred, and result (complete, partial with the reason the provider stopped, or failed with its error), with a history chart of the provider's earlier runs. A partial result still counts toward the medians.

@@ -25,16 +25,33 @@ type SpeedPoint struct {
 	Providers                 []ProviderSpeed // usable results only
 }
 
-// ProviderSpeed is one provider's rates in a run; NaN marks a direction it did not measure.
+// ProviderSpeed is one provider's result in a run; NaN marks a value it did not report.
 type ProviderSpeed struct {
-	Name           string
-	DownBps, UpBps float64
+	Name                                string
+	DownBps, UpBps, LatencyMs, JitterMs float64
 }
 
-// SpeedSample is one provider's measurement at a time; NaN marks a missing direction.
+// SpeedSample is one provider's measurement at a time; NaN marks a value it did not report.
 type SpeedSample struct {
-	At             time.Time
-	DownBps, UpBps float64
+	At                                  time.Time
+	DownBps, UpBps, LatencyMs, JitterMs float64
+}
+
+// providerFields are the per-provider series kept in vyview.ring, as
+// wan:speedtest:<provider>:<field>.
+var providerFields = []string{"down_bps", "up_bps", "latency_ms", "jitter_ms"}
+
+func (p *ProviderSpeed) field(name string) *float64 {
+	switch name {
+	case "down_bps":
+		return &p.DownBps
+	case "up_bps":
+		return &p.UpBps
+	case "latency_ms":
+		return &p.LatencyMs
+	default:
+		return &p.JitterMs
+	}
 }
 
 // NullableSeries is the /api/series shape for sparse metrics: JSON null marks a gap.
@@ -78,8 +95,9 @@ func (s *Store) RecordSpeedtest(p SpeedPoint) {
 		}
 		rates := map[string]float64{speedDownKey: p.DownBps, speedUpKey: p.UpBps, speedLatKey: p.LatencyMs}
 		for _, ps := range p.Providers {
-			rates[providerSpeedKey(ps.Name, "down_bps")] = ps.DownBps
-			rates[providerSpeedKey(ps.Name, "up_bps")] = ps.UpBps
+			for _, f := range providerFields {
+				rates[providerSpeedKey(ps.Name, f)] = *ps.field(f)
+			}
 		}
 		for key, v := range rates {
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {
@@ -179,73 +197,106 @@ func providerSpeedKey(provider, field string) string {
 	return speedMetric + ":" + provider + ":" + field
 }
 
-// ProviderSpeedHistory returns up to limit of each provider's newest measurements,
-// oldest first. Runs where a provider produced no usable result are skipped.
-func (s *Store) ProviderSpeedHistory(providers []string, limit int) map[string][]SpeedSample {
-	out := make(map[string][]SpeedSample, len(providers))
-	now := time.Now().UTC()
-	cutoff := now.Add(time.Minute)
-
+// LoadSpeedHistory restores the persisted runs of the last 90 days into RAM, so
+// the last known results are there from the first page render and later reads
+// never touch the file. Call it once at startup with the configured providers.
+func (s *Store) LoadSpeedHistory(providers []string) int {
 	s.mu.RLock()
 	rf := s.persist
-	if len(s.speed) > 0 {
-		cutoff = s.speed[0].At.Truncate(time.Minute)
+	s.mu.RUnlock()
+	if rf == nil {
+		return 0
 	}
+	keys := []string{speedDownKey, speedUpKey, speedLatKey}
+	for _, name := range providers {
+		for _, f := range providerFields {
+			keys = append(keys, providerSpeedKey(name, f))
+		}
+	}
+	now := time.Now().UTC()
+	persisted := rf.ReadRange(keys, now.Add(-maxSpeedPoints*time.Hour), now, 0)
+
+	nan := math.NaN()
+	runs := map[int64]*SpeedPoint{}
+	run := func(at time.Time) *SpeedPoint {
+		p := runs[at.Unix()]
+		if p == nil {
+			p = &SpeedPoint{At: at.UTC(), DownBps: nan, UpBps: nan, LatencyMs: nan}
+			runs[at.Unix()] = p
+		}
+		return p
+	}
+	for key, field := range map[string]func(*SpeedPoint) *float64{
+		speedDownKey: func(p *SpeedPoint) *float64 { return &p.DownBps },
+		speedUpKey:   func(p *SpeedPoint) *float64 { return &p.UpBps },
+		speedLatKey:  func(p *SpeedPoint) *float64 { return &p.LatencyMs },
+	} {
+		for _, pt := range persisted[key] {
+			*field(run(pt.Timestamp)) = float64(pt.Avg)
+		}
+	}
+	for _, name := range providers {
+		for _, f := range providerFields {
+			for _, pt := range persisted[providerSpeedKey(name, f)] {
+				p := run(pt.Timestamp)
+				i := slices.IndexFunc(p.Providers, func(ps ProviderSpeed) bool { return ps.Name == name })
+				if i < 0 {
+					p.Providers = append(p.Providers, ProviderSpeed{Name: name, DownBps: nan, UpBps: nan, LatencyMs: nan, JitterMs: nan})
+					i = len(p.Providers) - 1
+				}
+				*p.Providers[i].field(f) = float64(pt.Avg)
+			}
+		}
+	}
+	loaded := make([]SpeedPoint, 0, len(runs))
+	for _, p := range runs {
+		loaded = append(loaded, *p)
+	}
+	sort.Slice(loaded, func(i, j int) bool { return loaded[i].At.Before(loaded[j].At) })
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.speed) > 0 {
+		first := s.speed[0].At
+		loaded = slices.DeleteFunc(loaded, func(p SpeedPoint) bool { return !p.At.Before(first) })
+	}
+	s.speed = append(loaded, s.speed...)
+	if len(s.speed) > maxSpeedPoints {
+		s.speed = s.speed[len(s.speed)-maxSpeedPoints:]
+	}
+	return len(loaded)
+}
+
+// LatestSpeed returns the newest run in RAM, restored or measured.
+func (s *Store) LatestSpeed() (SpeedPoint, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.speed) == 0 {
+		return SpeedPoint{}, false
+	}
+	p := s.speed[len(s.speed)-1]
+	p.Providers = slices.Clone(p.Providers)
+	return p, true
+}
+
+// ProviderSpeedHistory returns up to limit of each provider's newest results from
+// RAM, oldest first. Runs where a provider produced no usable result are skipped.
+func (s *Store) ProviderSpeedHistory(providers []string, limit int) map[string][]SpeedSample {
+	out := make(map[string][]SpeedSample, len(providers))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	for _, name := range providers {
 		var newest []SpeedSample
 		for i := len(s.speed) - 1; i >= 0 && len(newest) < limit; i-- {
 			for _, ps := range s.speed[i].Providers {
 				if ps.Name == name {
-					newest = append(newest, SpeedSample{At: s.speed[i].At, DownBps: ps.DownBps, UpBps: ps.UpBps})
+					newest = append(newest, SpeedSample{At: s.speed[i].At, DownBps: ps.DownBps, UpBps: ps.UpBps, LatencyMs: ps.LatencyMs, JitterMs: ps.JitterMs})
 					break
 				}
 			}
 		}
 		slices.Reverse(newest)
 		out[name] = newest
-	}
-	s.mu.RUnlock()
-
-	if rf == nil {
-		return out
-	}
-	var keys []string
-	for _, name := range providers {
-		if len(out[name]) < limit {
-			keys = append(keys, providerSpeedKey(name, "down_bps"), providerSpeedKey(name, "up_bps"))
-		}
-	}
-	if len(keys) == 0 {
-		return out
-	}
-	persisted := rf.ReadRange(keys, now.Add(-maxSpeedPoints*time.Hour), now, 0)
-	for _, name := range providers {
-		if len(out[name]) >= limit {
-			continue
-		}
-		rows := map[int64]*SpeedSample{}
-		add := func(key string, set func(*SpeedSample, float64)) {
-			for _, pt := range persisted[key] {
-				if !pt.Timestamp.Before(cutoff) {
-					continue
-				}
-				row := rows[pt.Timestamp.Unix()]
-				if row == nil {
-					row = &SpeedSample{At: pt.Timestamp, DownBps: math.NaN(), UpBps: math.NaN()}
-					rows[pt.Timestamp.Unix()] = row
-				}
-				set(row, float64(pt.Avg))
-			}
-		}
-		add(providerSpeedKey(name, "down_bps"), func(r *SpeedSample, v float64) { r.DownBps = v })
-		add(providerSpeedKey(name, "up_bps"), func(r *SpeedSample, v float64) { r.UpBps = v })
-		older := make([]SpeedSample, 0, len(rows))
-		for _, row := range rows {
-			older = append(older, *row)
-		}
-		sort.Slice(older, func(i, j int) bool { return older[i].At.Before(older[j].At) })
-		all := append(older, out[name]...)
-		out[name] = all[max(0, len(all)-limit):]
 	}
 	return out
 }

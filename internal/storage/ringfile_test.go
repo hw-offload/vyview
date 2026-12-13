@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -124,5 +125,31 @@ func TestMultiTierRollupsT3T4(t *testing.T) {
 	r120 := rf2.ReadRange([]string{"iface:all:rx_bps"}, base.Add(-119*24*time.Hour), base.Add(2*time.Hour), 100)
 	if len(r120["iface:all:rx_bps"]) < 2 {
 		t.Fatalf("expected >= 2 T4 points in 120d query, got %d", len(r120["iface:all:rx_bps"]))
+	}
+}
+
+func TestReadRangeSeamKeepsEachMinuteOnce(t *testing.T) {
+	rf, err := Open(Options{Path: filepath.Join(t.TempDir(), "vyview.ring"), Profile: ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rf.Close()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(5 * time.Minute)
+	for m := 0; m < 8; m++ {
+		if err := rf.WriteT2Slot(base.Add(time.Duration(m)*time.Minute).Unix(), map[string]Aggregate{
+			"k": {Min: 1, Avg: float32(m), Max: 1, P95: 1, Valid: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A 30-day span reads the 5-minute rollup of minutes 0-4 and blends in the
+	// minutes after that bucket ends; minutes 1-4 must not come back twice.
+	got := rf.ReadRange([]string{"k"}, base.Add(-29*24*time.Hour), base.Add(time.Hour), 0)["k"]
+	var minutes []int
+	for _, pt := range got {
+		minutes = append(minutes, int(pt.Timestamp.Sub(base)/time.Minute))
+	}
+	if fmt.Sprint(minutes) != "[0 5 6 7]" || got[0].Avg != 2 {
+		t.Fatalf("minutes = %v, rollup avg = %v", minutes, got[0].Avg)
 	}
 }

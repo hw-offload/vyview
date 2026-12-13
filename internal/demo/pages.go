@@ -130,11 +130,18 @@ type WANVitalsProvider interface {
 // WANVitalNames are the key-vitals cards, in display order.
 var WANVitalNames = []string{"WAN IPv4", "WAN IPv6", "Public IPv4", "Public IPv6", "DNS", "Clock offset", "Download", "Upload"}
 
-// WANVitalsPlaceholder keeps the loaded layout while collection runs.
-func WANVitalsPlaceholder() *WANVitals {
+// WANVitalsPlaceholder keeps the loaded layout while collection runs; known
+// cards, already in memory, render as they are and the rest read pending.
+func WANVitalsPlaceholder(known ...KPI) *WANVitals {
 	v := &WANVitals{Placeholder: true, Updated: "Checking addresses, resolvers, time sources, and the latest speed test…"}
 	for _, name := range WANVitalNames {
-		v.Metrics = append(v.Metrics, KPI{Name: name, Value: "—", Status: "pending"})
+		k := KPI{Name: name, Value: "—", Status: "pending"}
+		for _, kk := range known {
+			if kk.Name == name {
+				k = kk
+			}
+		}
+		v.Metrics = append(v.Metrics, k)
 	}
 	for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}} {
 		v.Tables = append(v.Tables, VitalsTable{ID: t[0], Title: t[1], Empty: "Loading…"})
