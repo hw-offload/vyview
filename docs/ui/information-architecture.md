@@ -54,6 +54,7 @@ flowchart TD
 ### Header, Breadcrumbs, and Page Actions
 
 - Keep router identity (hostname, VyOS and kernel versions, uptime, last refresh) visible in the header. Show HA role only when a valid source reports it.
+- The header shows the running vyview build as a version chip; a release tag links to its release notes, and `dev` or untagged builds are plain text. When the server-side update check finds a newer release, a `vX.Y.Z available` chip with `icon-update` links to that release's notes in a new tab. Both chips only inform: the UI never downloads or installs a build. The check is described in [Deployment & Packaging](../architecture/deployment-and-packaging.md#5-build-release--upgrade-hygiene).
 - Breadcrumbs show the router, page and selected path, for example `router › Configuration › service dhcp-server`.
 - The health verdict links to its evidence on Overview and to the full [Health & Alerts](pages/14-health-alerts.md) view.
 - The page header may show installed op-mode tabs, permalink, export, and a copyable CLI equivalent. A copy control copies text only.

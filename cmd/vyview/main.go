@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/mihakralj/vyview/internal/live"
 	"github.com/mihakralj/vyview/internal/metrics"
 	"github.com/mihakralj/vyview/internal/probe"
+	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/storage"
@@ -37,13 +39,20 @@ func main() {
 	netspeedBin := flag.String("netspeed", "", "absolute path to the netspeed binary for scheduled WAN speed tests in live mode (empty disables)")
 	speedInterval := flag.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
 	speedProviders := flag.String("speedtest-providers", "", "comma-separated netspeed providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
+	updateURL := flag.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
+	showVersion := flag.Bool("version", false, "print the vyview version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("vyview", release.Version)
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	if *mode == "probe" {
-		log.Printf("vyview-probe read-only UNIX socket: %s", *probeSock)
+		log.Printf("vyview-probe %s read-only UNIX socket: %s", release.Version, *probeSock)
 		srv := &probe.Server{}
 		if err := srv.ListenAndServe(ctx, *probeSock); err != nil {
 			log.Fatalf("vyview-probe failed: %v", err)
@@ -66,17 +75,22 @@ func main() {
 		}
 	}
 
+	log.Printf("vyview %s", release.Version)
+	uiOpts, err := startUpdateCheck(ctx, *updateURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	var ringStore *ring.Store
 	var ringFile *storage.RingFile
 	var handler http.Handler
-	var err error
 	listenDesc := "http://" + *addr
 	if *unixSock != "" {
 		listenDesc = "unix://" + *unixSock
 	}
 	switch *mode {
 	case "demo":
-		handler, err = demo.Handler()
+		handler, err = demo.HandlerWithOptions(demo.Fixtures{}, uiOpts)
 		if err != nil {
 			log.Fatalf("initialize demo: %v", err)
 		}
@@ -119,7 +133,7 @@ func main() {
 			prov.Probe = pc
 		}
 		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *netspeedBin, *speedInterval, *speedProviders))
-		uiHandler, err := demo.HandlerWithProvider(prov)
+		uiHandler, err := demo.HandlerWithOptions(prov, uiOpts)
 		if err != nil {
 			log.Fatalf("initialize live mode: %v", err)
 		}
@@ -204,6 +218,22 @@ func main() {
 			log.Printf("close vyview.ring: %v", err)
 		}
 	}
+}
+
+// startUpdateCheck polls the release feed in the background so the header can
+// show when a newer vyview is published.
+func startUpdateCheck(ctx context.Context, feed string) (demo.Options, error) {
+	if feed == "" || feed == "none" {
+		log.Print("update check disabled")
+		return demo.Options{}, nil
+	}
+	checker, err := release.NewChecker(feed, release.Version)
+	if err != nil {
+		return demo.Options{}, fmt.Errorf("invalid -update-url: %w", err)
+	}
+	go checker.Run(ctx)
+	log.Printf("update check: %s every 12h", feed)
+	return demo.Options{Release: checker.Status}, nil
 }
 
 // startSpeedTests schedules netspeed runs. A missing or invalid binary only

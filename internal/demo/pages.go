@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
@@ -33,6 +34,7 @@ type ShellMeta struct {
 	RuntimeRoots map[string]bool
 	Interfaces   map[string]bool
 	SelectedNode string
+	Release      release.Status
 }
 
 // MetaProvider is optionally implemented by live providers to customize shell chrome.
@@ -269,6 +271,8 @@ type Shell struct {
 	Hostname, Footer                  string
 	User, LogoutCSRF                  string
 	AssetVer                          string
+	Version, VersionURL, VersionNote  string
+	UpdateVersion, UpdateURL          string
 	Rail                              []NavSection
 	Mobile                            []NavItem
 	SearchURL, Home                   string
@@ -304,8 +308,29 @@ func shellWithMeta(path, heading, scenario, rangeID, theme string, meta ShellMet
 		AssetVer:  assetVersion,
 		SearchURL: viewURLMode(meta.Live, "/search", scenario, rangeID, "scoutTheme", theme),
 		Home:      viewURLMode(meta.Live, "/", scenario, rangeID, "scoutTheme", theme)}
+	s.setRelease(meta.Release)
 	s.buildNavigation(path, meta)
 	return s
+}
+
+func (s *Shell) setRelease(rel release.Status) {
+	if rel.Current == "" {
+		rel.Current = release.Version
+	}
+	s.Version, s.VersionURL = rel.Current, release.ReleaseURL(rel.Current)
+	s.VersionNote = "vyview " + rel.Current
+	switch {
+	case rel.Available:
+		s.UpdateVersion, s.UpdateURL = rel.Latest, rel.URL
+		s.VersionNote += "; " + rel.Latest + " is available"
+	case rel.Latest != "":
+		s.VersionNote += "; newest release " + rel.Latest
+	case rel.Err != "":
+		s.VersionNote += "; update check failed, see the vyview log"
+	}
+	if !rel.CheckedAt.IsZero() {
+		s.VersionNote += ", checked " + rel.CheckedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
 }
 
 var destinations = []Destination{

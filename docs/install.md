@@ -31,6 +31,7 @@ flowchart LR
 | Network | Outbound HTTPS to GitHub: `raw.githubusercontent.com` for the installer, `github.com` and its release download hosts for the binary and `SHA256SUMS`, and `api.github.com` when `--token` is used. A local install from copied files needs no network access ([§10](#10-build-from-source-and-install-a-local-binary)). |
 | Tools | `curl` to download, `sha256sum` for the checksum check, and `python3` only with `--token`. |
 | WAN vitals | The **WAN → Vitals** tab sends outbound HTTPS to `api.ipify.org`/`api6.ipify.org`, `4.ident.me`/`6.ident.me` or `ipv4.seeip.org`/`ipv6.seeip.org`, and one DNS query to each upstream resolver, when the tab is opened and at most once a minute. Optional bandwidth tests are covered in [§12](#12-optional-bandwidth-tests). |
+| Update check | The web service fetches `https://github.com/mihakralj/vyview/releases/latest/download/version.json` (redirected to GitHub's release download host) 15 seconds after start and then every 12 hours, and shows a `vX.Y.Z available` chip in the header when a newer release exists. The request carries only `User-Agent: vyview/<version>`. Nothing is downloaded or installed; upgrade with [§8](#8-upgrade). Turn it off with `--no-update-check`. |
 
 Enable `service https` if it is not already enabled:
 
@@ -82,6 +83,7 @@ Pass options after `bash -s --` when piping from `curl`, or after the script pat
 | `--netspeed <path>` | `VYVIEW_NETSPEED` | none | Enable scheduled bandwidth tests with this `netspeed` binary ([§12](#12-optional-bandwidth-tests)). |
 | `--speedtest-providers <list>` | `VYVIEW_SPEEDTEST_PROVIDERS` | all six | Comma-separated providers from `ookla,fast,fastly,cloudflare,mlab,waveform`. Requires `--netspeed`. |
 | `--speedtest-interval <dur>` | `VYVIEW_SPEEDTEST_INTERVAL` | `1h` | Time between bandwidth runs as a Go duration such as `1h` or `6h`. Requires `--netspeed`. |
+| `--no-update-check` | none | off | Do not poll GitHub for newer releases. Passed to the binary as `-update-url none`. The binary must support `-version`; older releases are refused. |
 | `--no-persist` | none | off | Skip the `/config/user-data` copies and the image-upgrade boot hook ([§5.5](#55-image-upgrade-boot-hook)). |
 | `--skip-nginx` | none | off | Leave the Nginx configuration untouched during install and uninstall. Publish `/run/vyview-web/web.sock` yourself. |
 | `--uninstall` | none | none | Remove vyview ([§9](#9-uninstall)). |
@@ -136,7 +138,7 @@ Notes:
 | --- | --- | --- |
 | User / group | `root` / service group | `vyos` (or `root`) / `vyattacfg` (or the account's primary group) |
 | Supplementary groups | none | `adm`, `frrvty` and `systemd-journal`, where each exists |
-| Command | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-netspeed /usr/local/lib/vyview/netspeed` and any `-speedtest-providers` or `-speedtest-interval` with `--netspeed` |
+| Command | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-netspeed /usr/local/lib/vyview/netspeed` and any `-speedtest-providers` or `-speedtest-interval` with `--netspeed`, and `-update-url none` with `--no-update-check` |
 | Runtime directory | `/run/vyview` (`0750`) | `/run/vyview-web` (`0755`) |
 | Capabilities | Bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH` | None (`CapabilityBoundingSet=` and `AmbientCapabilities=` are empty) |
 | Network | `IPAddressDeny=any`; address families `AF_UNIX AF_NETLINK` | Address families `AF_UNIX AF_INET AF_INET6 AF_NETLINK` |
@@ -162,12 +164,12 @@ The generated unit files are described in [Deployment & Packaging](architecture/
 `/usr/local/bin` and `/etc` belong to the running VyOS image, while `/config` survives image upgrades. When `/config/user-data` exists and `--no-persist` is not given, the installer saves the copies listed in [§5.2](#52-files-and-settings). It also adds a hook that runs at boot when `/usr/local/bin/vyview` is missing:
 
 ```sh
-/config/user-data/vyview/install.sh --local /config/user-data/vyview/vyview --auth <mode> --interval <interval> [--netspeed /config/user-data/vyview/netspeed [--speedtest-providers <list>] [--speedtest-interval <dur>]] --no-persist
+/config/user-data/vyview/install.sh --local /config/user-data/vyview/vyview --auth <mode> --interval <interval> [--netspeed /config/user-data/vyview/netspeed [--speedtest-providers <list>] [--speedtest-interval <dur>]] [--no-update-check] --no-persist
 ```
 
 The hook writes its output to `/var/log/vyview-boot-install.log`. It reinstalls the binary, units, sysctls and Nginx wiring on the new image.
 
-- The hook carries `--auth`, `--interval` and the bandwidth-test options only. After an image upgrade, a `--data-dir` override is replaced by the auto-detected directory, and Nginx is wired even if `--skip-nginx` was used.
+- The hook carries `--auth`, `--interval`, the bandwidth-test options and `--no-update-check` only. After an image upgrade, a `--data-dir` override is replaced by the auto-detected directory, and Nginx is wired even if `--skip-nginx` was used.
 - The binary copy is refreshed on every run. When the installer is piped from `curl`, it has no file to copy. It downloads a copy from the `main` branch only if none exists yet, and keeps an existing copy.
 
 ---
@@ -200,12 +202,14 @@ Behind the proxy, password sign-in works only over HTTPS. After five failed atte
 
    Expect these lines:
 
-   - `vyview-probe read-only UNIX socket: /run/vyview/probe.sock`
+   - `vyview-probe <version> read-only UNIX socket: /run/vyview/probe.sock`
+   - `vyview <version>`
+   - `update check: https://github.com/mihakralj/vyview/releases/latest/download/version.json every 12h`, or `update check disabled` with `--no-update-check`
    - `Persistent datastore: <path> (...)`
    - `Authentication enabled: mode=vyos trustProxy=true`
    - `Live read-only telemetry (500ms interval, SSE + /metrics enabled): unix:///run/vyview-web/web.sock`
 
-   The values in parentheses and the mode follow your options.
+   The values in parentheses and the mode follow your options. `sudo /usr/local/bin/vyview -version` prints the installed version, which the dashboard header also shows.
 
 3. Query the probe helper's health endpoint. It prints `{"ok":true}`:
 
@@ -286,13 +290,13 @@ Uninstall keeps:
    mise exec -- make release-binaries
    ```
 
-   This target writes `dist/vyview-linux-arm64`, `dist/vyview-linux-amd64` and `dist/SHA256SUMS`. Without npm, build one architecture with the matching line from the `release-binaries` target. The generated assets are already in the repository:
+   This target writes `dist/vyview-linux-arm64`, `dist/vyview-linux-amd64` and `dist/SHA256SUMS`, stamped with the version from `git describe` (for example `v0.1.6+3-gabc1234`). Without npm, build one architecture with the matching line from the `release-binaries` target. The generated assets are already in the repository:
 
    ```sh
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/vyview-linux-amd64 ./cmd/vyview
+   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X github.com/mihakralj/vyview/internal/release.Version=<version>" -o dist/vyview-linux-amd64 ./cmd/vyview
    ```
 
-   To reproduce a published release, check out its tag and run `GOFLAGS=-buildvcs=false make -o css release-binaries`. The binaries match the release's `SHA256SUMS`; without `-buildvcs=false`, Go stamps the Git revision into the binary and the digest differs. Each release binary also has a build-provenance attestation: `gh attestation verify vyview-linux-arm64 --repo mihakralj/vyview`.
+   Use the release tag for `<version>`, or the tag plus SemVer build metadata such as `v0.1.6+local` for a modified tree. Do not pass raw `git describe` output: `v0.1.6-3-gabc1234` is a pre-release that ranks below `v0.1.6`, so the header would offer an update you already have. Without the `-X` setting the binary reports `dev` and never shows an update alert. To reproduce a published release, check out its tag and run `GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=<tag>`. The binaries match the release's `SHA256SUMS`; without `-buildvcs=false`, Go stamps the Git revision into the binary and the digest differs. Each release binary also has a build-provenance attestation: `gh attestation verify vyview-linux-arm64 --repo mihakralj/vyview`.
 
 2. Copy the binary for the router's architecture and the installer to the router:
 

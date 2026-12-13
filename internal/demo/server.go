@@ -23,6 +23,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/aidiag"
 	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/mihakralj/vyview/internal/release"
 )
 
 //go:embed templates/*.html assets/*
@@ -61,7 +62,18 @@ func Handler() (http.Handler, error) {
 	return HandlerWithProvider(Fixtures{})
 }
 
+// Options configures chrome that describes the vyview build, not router data.
+type Options struct {
+	// Release reports the running build and the newest published release.
+	// Nil shows release.Version without update information.
+	Release func() release.Status
+}
+
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
+	return HandlerWithOptions(provider, Options{})
+}
+
+func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 	catalog := loadCatalog(provider)
 	tmpl, err := template.ParseFS(files, "templates/*.html")
 	if err != nil {
@@ -113,6 +125,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		}
 		meta.User = auth.UserFromContext(ctx)
 		meta.LogoutCSRF = auth.CSRFFromContext(ctx)
+		if opts.Release != nil {
+			meta.Release = opts.Release()
+		}
 		return meta
 	}
 
