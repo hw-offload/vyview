@@ -40,7 +40,7 @@ func firewallZones(p *Page) {
 			policy.RuleIDs = append(policy.RuleIDs, id)
 			record := row(id, name, "Example", "Placeholder zone policy evidence; no match details or router configuration were read.", "", e.from+" → "+e.to, match, action, "—", "—")
 			record.Category = "zone-policy"
-			p.Sections[0].Records = append(p.Sections[0].Records, record)
+			p.Sections[1].Records = append(p.Sections[1].Records, record)
 		}
 		p.ZonePolicies = append(p.ZonePolicies, policy)
 	}
@@ -70,15 +70,15 @@ func enhancePage(p *Page, path, rangeID string) {
 		p.Series = map[string]*Series{"talkers": newSeries("Example aggregate client throughput", "Mb/s", rangeID, []int{160, 210, 250, 420, 690, 540, 420, 720, 180})}
 	case "/firewall":
 		firewallZones(p)
-		p.Summaries = map[string][]KPI{"chains": {
+		p.Summaries = map[string][]KPI{"rules": {
 			{"Chains", "3", "Example rulesets", "ok"},
 			{"Policy", "Drop", "Default WAN input", "ok"},
 			{"Dropped packets", "407", "Example snapshot", "warning"},
 		}}
-		p.Evidence = map[string][]EvidencePanel{"chains": {
+		p.Evidence = map[string][]EvidencePanel{"rules": {
 			{Title: "Chains and named rulesets", Source: "Example firewall snapshot", Columns: []string{"Default action", "Rules"}, Rows: []EvidenceRow{
-				{"WAN-IN", "/firewall?tab=chains&sel=wan-90", []string{"drop", "2 illustrated"}},
-				{"LAN-OUT", "/firewall?tab=chains&sel=lan-20", []string{"accept", "1 illustrated"}},
+				{"WAN-IN", "/firewall?tab=rules&sel=wan-90", []string{"drop", "2 illustrated"}},
+				{"LAN-OUT", "/firewall?tab=rules&sel=lan-20", []string{"accept", "1 illustrated"}},
 			}},
 		}}
 	case "/conntrack":

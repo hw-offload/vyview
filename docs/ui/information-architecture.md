@@ -14,7 +14,7 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 2. **Four cross-tree lenses.** `overview`, `wan`, `hosts`, and `log` sit above the tree. They are summaries, not a second taxonomy of every router subsystem.
 3. **Configuration is a destination, not a mode.** The navigation stack stays available while browsing saved configuration. Expanding or collapsing a branch changes only the display. There is no edit buffer, commit, save, discard, rollback, or other router mutation control.
 4. **Discover from the image.** Show only configured roots and children that are supported by the installed image and have valid backing sources. `interfaces`, `protocols`, and `system` may have useful runtime views without explicit configuration. Never turn an absent sensor or unsupported accelerator into a placeholder or zero.
-5. **Use op-mode vocabulary for tabs.** A tab corresponds to an installed `show` leaf where one exists. Hide unsupported leaves. Vyview-only derived views are clearly marked and identify their source and derivation.
+5. **Navigate vertically; adjust locally.** Pages and subviews belong to one hierarchy. Use op-mode vocabulary for a subview that corresponds to an installed `show` leaf and hide unsupported leaves. Keep chart ranges and table filters next to the data they affect. Vyview-only derived views identify their source and derivation.
 6. **Keep data sources native.** The configuration tree and op-mode definitions can supply navigation metadata; they are not permission to execute VyOS wrappers. Collectors continue to use native kernel interfaces, `/proc`, `/sys`, and approved local sockets as specified in the [Collector Source Map](../architecture/collector-source-map.md).
 7. **Read-only by construction.** The web UI has no mutating HTTP endpoint, arbitrary command runner, or action that changes router state. A displayed or copied CLI command is never executed by vyview.
 8. **Avoid fixed inventories.** Root counts, op-mode nouns, tabs, hardware, and sensors differ by image and release. Detect from the current image and validate on every supported VyOS family rather than encoding a rolling-branch count as product truth.
@@ -22,13 +22,15 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 ### Activity Rail
 
 - **Destinations:** The visible labels are lowercase: `overview`, `wan`, `hosts`, `log`, backed operational views, `configuration`, and `settings`. Configuration opens the saved tree; settings is for dashboard preferences. Saved roots without an operational view belong inside Configuration, not in the rail.
-- **Layout:** Follows the VS Code activity bar. Lenses and operational sections cluster at the top. `Configuration` and `Settings` are docked in the bottom-left corner below a hairline, `Configuration` directly above `Settings`. On windows too short for every entry the top cluster scrolls and the docked pair stays visible.
+- **Layout:** Lenses and operational sections cluster at the top. `Configuration` (including its open subviews) and `Settings` are docked in the bottom-left corner. On short windows the top cluster scrolls independently of the dock.
+- **Rail toggle:** An icon-only control is fixed below Settings at the bottom edge, with a 48 px hit area and the `[` keyboard shortcut. There is no branded rail header. Switching rail width preserves the open branch; expanding or closing a branch updates both layouts.
 - **Root order:** Alphabetical is the target proposed by the report; verify its behavior against the installed image before claiming CLI parity. Only configured roots appear, except runtime roots explicitly allowed by the binding principles above.
 - **Branches:** Expand saved nodes and tag values in place on the Configuration page. Use the same path in breadcrumbs, object identity, and copied configuration paths.
-- **Desktop:** The collapsible navigation rail lists operational sections, not every saved branch or `show` noun. Commands remain searchable through the palette.
-- **Width:** The rail is as narrow as its widest label, `configuration`, allows. The gap between that word and the rail's right edge equals the gap between the rail's left edge and the icons (12 px), so the width follows the font instead of a fixed pixel value. Collapsed, the rail is one 48 px icon column plus its 1 px border, and the icons keep their x position. Sub-lists wrap long labels instead of widening the rail.
-- **Icons:** VS Code activity-bar proportions: 24 px Carbon icons centred in 48 px square items, so the icon, its side gaps and the item run 1:2:1. The brand mark is centred over the icon column and the brand name starts where the labels start.
-- **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `log`, and `more`. More lists operational views, configuration, and dashboard tools. It links to a standalone view index when JavaScript is off.
+- **Desktop:** The rail lists operational sections and their available subviews, e.g. `wan › Bandwidth`. Only the selected destination is marked as the current page. Existing `?tab=` deep links continue to select the same views. Commands remain searchable through the palette.
+- **Width:** The widest root label, `configuration`, sets the expanded rail width. Root icons and labels have 16 px outer side gaps. Collapsed, the rail is one 64 px icon column plus its 1 px border; root icons keep their x position. Long child labels wrap instead of widening the rail.
+- **Icons and disclosure:** Every rail node has a named Carbon icon. Child rows are at least 40 px tall (44 px for coarse pointers) and hang from one slim branch guide 8 px from the rail's left edge, in both expanded and collapsed modes. The selected child's indicator is centred on that guide. A third level indents another 12 px. In the collapsed rail, activating a branch reveals its smaller icons centred below the root without widening the rail or leaving the page. Activating it again closes it. Leaf icons remain ordinary links.
+- **Single-view roots:** A root with only one view links straight to that view and has no child row (for example `container` opens the containers page). Its subviews, if any, appear directly under the root.
+- **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `log`, and `more`. The current page's **View:** disclosure opens the same vertical list of named subviews and works without JavaScript. More lists operational views, configuration, and dashboard tools. It links to a standalone view index when JavaScript is off.
 - **Settings:** The `settings` item is docked directly below `configuration` in the rail and listed in the mobile menu. Its **Tools** card links AI Diagnostics, which has no rail entry of its own. The rail keeps `settings` highlighted while AI Diagnostics is open.
 
 ```mermaid
@@ -57,7 +59,7 @@ flowchart TD
 - The header shows the running vyview build as a version chip; a release tag links to its release notes, and `dev` or untagged builds are plain text. When the server-side update check finds a newer release, a `vX.Y.Z available` chip with `icon-update` links to that release's notes in a new tab. Both chips only inform: the UI never downloads or installs a build. The check is described in [Deployment & Packaging](../architecture/deployment-and-packaging.md#5-build-release--upgrade-hygiene).
 - Breadcrumbs show the router, page and selected path, for example `router › Configuration › service dhcp-server`.
 - The health verdict links to its evidence on Overview and to the full [Health & Alerts](pages/14-health-alerts.md) view.
-- The page header may show installed op-mode tabs, permalink, export, and a copyable CLI equivalent. A copy control copies text only.
+- The page header identifies the current view; it does not repeat the sidebar as a row of tabs. A permalink, export, or copyable CLI equivalent can stay with the data. A copy control copies text only.
 - Object identity is the actual configuration path or stable runtime identifier, not a display-only shorthand.
 
 ---
@@ -81,7 +83,7 @@ flowchart TD
 
 The palette must not run `ping`, `traceroute`, `mtr`, packet capture, arbitrary `show` commands, or any `set`/`commit` command. A command without a corresponding safe view can be copied for use in the router CLI, but is never launched by the web UI. Search indexes and answer cards include only currently supported data sources.
 
-**Preview boundaries.** The server indexes `show` and optional `monitor/log` definitions under `/opt/vyatta/share/vyatta-op/templates` once per handler lifetime. It reads literal help and notes whether a run directive exists; it never stores the directive body or evaluates dynamic completions. Restart after an image change. Missing, unreadable and oversized definitions have an explicit unavailable or partial-index state. The demo catalog is illustrative.
+**Preview boundaries.** The server indexes `show` and optional `monitor/log` definitions under `/opt/vyatta/share/vyatta-op/templates` once per handler lifetime. It reads literal help and notes whether a run directive exists; it never stores the directive body or evaluates dynamic completions. Restart after an image change. Missing, unreadable and oversized definitions have an explicit unavailable or partial-index state.
 
 Palette input stays in the browser. History retains only literal installed command names in the current tab session, not pasted text, argument values, configuration paths or table patterns. Table operations use rendered record rows; `match` and `no-match` accept literal text, `^`, `$`, `.`, and one `.*` wildcard, not an unrestricted regular expression. Live evidence indexing uses saved configuration, ring data and fresh existing snapshots; opening the palette does not start a collector. The fixture has individual DHCP leases; the live DHCP pool-utilization table is **not** a lease list. An installed command without indexed backing remains documentation, not a link.
 
@@ -182,7 +184,6 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `firewall › zone-policy` | `show firewall zone-policy` | Zone relationships |
 | `firewall › groups` | `show firewall group` | `detail` |
 | `firewall › flowtables` ◦ | No single CLI equivalent | nft flowtable counters |
-| `firewall › check` ◦ | No single CLI equivalent | Read-only security check |
 | `high-availability › vrrp` | `show vrrp`; `monitor log vrrp` | `detail`, `statistics`; state-event history |
 | `high-availability › virtual-server` | `show virtual-server` | Virtual-server state |
 | `high-availability › failover` ◦ | No single CLI equivalent | Hub for conntrack-sync, config-sync, WAN failover, and DHCP HA |

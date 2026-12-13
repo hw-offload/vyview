@@ -45,3 +45,15 @@ test('zone matrix works on mobile and is omitted when unavailable', async ({ pag
   await expect(page.getByRole('region', { name: 'Zone matrix' })).toHaveCount(0)
   await expect(page.getByText('This fixture source is unavailable.')).toBeVisible()
 })
+
+test('firewall rules and groups render under named group headers', async ({ page }) => {
+  await page.goto('/firewall?tab=rules')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  for (const view of ['Zones', 'Rules', 'Groups']) {
+    await expect(nav.getByRole('link', { name: view, exact: true })).toBeVisible()
+  }
+  const records = page.getByRole('region', { name: 'Record list' })
+  await expect(records.getByRole('rowheader', { name: /IPv4 WAN-IN/ })).toBeVisible()
+  await page.goto('/firewall?tab=groups')
+  await expect(page.getByRole('region', { name: 'Record list' }).getByRole('rowheader', { name: /Network groups/ })).toBeVisible()
+})

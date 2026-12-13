@@ -12,7 +12,11 @@ import (
 	"github.com/mihakralj/vyview/internal/release"
 )
 
-type testProvider struct{ Fixtures }
+type testProvider struct{ emptyProvider }
+
+func (testProvider) Meta(context.Context) ShellMeta {
+	return ShellMeta{Hostname: "injected-router"}
+}
 
 func TestAIDiagnosticsPage(t *testing.T) {
 	handler, err := Handler()
@@ -52,9 +56,13 @@ func TestInjectedProviderAndRouteCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system?range=7d&scenario=normal", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "7d / normal") {
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system?range=7d", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "7d / </td>") || !strings.Contains(body, "injected-router") {
 		t.Fatalf("provider parameters or snapshot not reflected in response: %d", rec.Code)
+	}
+	if strings.Contains(body, `name="scenario"`) || strings.Contains(body, "Demo data") {
+		t.Fatal("live metadata must not enable fixture chrome or scenario form fields")
 	}
 	handler, err = Handler()
 	if err != nil {
@@ -171,7 +179,7 @@ func TestAssetCachingHeaders(t *testing.T) {
 func TestTopbarShowsBuildAndNewerRelease(t *testing.T) {
 	const tag = "https://github.com/mihakralj/vyview/releases/tag/"
 	status := release.Status{Current: "v0.1.6", Latest: "v0.1.7", URL: tag + "v0.1.7", Available: true}
-	handler, err := HandlerWithOptions(Fixtures{}, Options{Release: func() release.Status { return status }})
+	handler, err := newHandler(Fixtures{}, Options{Release: func() release.Status { return status }}, fixtureScenario)
 	if err != nil {
 		t.Fatal(err)
 	}

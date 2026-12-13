@@ -2,13 +2,51 @@ package demo
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
-func row(id, name, status, detail, related string, values ...string) Record {
-	return Record{ID: id, Name: name, Status: status, Detail: detail, Related: related, Values: values}
+type Fixtures struct{}
+
+func Handler() (http.Handler, error) {
+	return newHandler(Fixtures{}, Options{}, fixtureScenario)
+}
+
+func fixtureScenario(raw string) (string, ShellMeta, error) {
+	meta := ShellMeta{Hostname: "demo-router", Footer: "Demonstration only · No router is connected · All data is simulated"}
+	if raw == "" {
+		raw = "warning"
+	}
+	switch raw {
+	case "normal", "warning":
+		meta.Config = fixtureTree
+	case "unavailable":
+	default:
+		return "", ShellMeta{}, errors.New("unknown demo scenario")
+	}
+	meta.RootSections = make(map[string][]Section)
+	for _, path := range []string{"/config", "/logs", "/clients", "/internet"} {
+		page, err := (Fixtures{}).Page(context.Background(), path, "24h", raw)
+		if err != nil {
+			return "", ShellMeta{}, err
+		}
+		for _, sec := range page.Sections {
+			meta.RootSections[path] = append(meta.RootSections[path], Section{ID: sec.ID, Title: sec.Title})
+		}
+	}
+	return raw, meta, nil
+}
+
+func shell(path, heading, scenario, rangeID, theme string) Shell {
+	scenario, meta, _ := fixtureScenario(scenario)
+	return shellWithMeta(path, heading, scenario, rangeID, theme, meta)
+}
+
+func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {
+	return Fixture(rangeID, scenario)
 }
 
 func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, error) {
@@ -108,6 +146,8 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 				{"memory", "Memory used", "24%", 24, 100},
 			}}
 		case path == "/logs":
+			page.Sections[1].Columns = []string{"Timestamp", "Object", "Detail"}
+			page.Sections[1].Records = TimelineRecords(fixtureOverviewEvents())
 			page.Series = map[string]*Series{"journal": newSeries("Journal entries per bucket", "entries", rangeID, []int{1, 4, 3, 5, 2, 3, 2, 12, 9})}
 		case path == "/vpn/wireguard":
 			page.Series = map[string]*Series{"peers": newSeries("Phone peer handshake age", "min", rangeID, []int{1, 2, 3, 4, 5, 6, 7, 9, 12})}
@@ -232,15 +272,19 @@ func fixturePages() map[string]Page {
 				row("lan-wan", "LAN to Internet", "Observed", "Aggregate upstream path through the primary WAN.", "/topology", "br0", "eth0", "9 GB"),
 			}},
 		}},
-		"/firewall": {Title: "Firewall", Description: "Rule counters and zone policy.", Source: "Firewall counters", Sections: []Section{
-			{"chains", "Chains & rules", []string{"Chain", "Match", "Verdict", "Packets", "Bytes"}, []Record{
-				row("wan-10", "Rule 10", "Accept", "Accept established and related packets.", "/conntrack", "WAN-IN", "state established, related", "accept", "1.28M", "1.3 GB"),
-				row("wan-90", "Rule 90", "Drop", "Default drop for unmatched input.", "/logs", "WAN-IN", "any", "drop", "407", "38 KiB"),
-				row("lan-20", "Rule 20", "Accept", "Permit LAN forwarding to the WAN.", "/topology", "LAN-OUT", "source LAN", "accept", "813k", "900 MiB"),
+		"/firewall": {Title: "Firewall", Description: "Zones, rules grouped by chain, groups and flowtables.", Source: "Firewall counters", Sections: []Section{
+			{"zones", "Zones", []string{"Interfaces", "Default action", "From zones"}, []Record{
+				row("zone-lan", "LAN", "Drop", "LAN zone.", "", "br0", "drop", "WAN, VPN"),
+				row("zone-wan", "WAN", "Drop", "WAN zone.", "", "eth0", "drop", "LAN"),
 			}},
-			{"zones", "Zone matrix", []string{"From", "To", "Verdict"}, []Record{
-				row("lan-wan", "LAN → WAN", "Accept", "LAN traffic may leave through the WAN.", "", "LAN", "WAN", "allow"),
-				row("wan-lan", "WAN → LAN", "Drop", "Unsolicited ingress is dropped.", "", "WAN", "LAN", "drop"),
+			{"rules", "Rules", []string{"Match", "Verdict", "Packets", "Bytes"}, []Record{
+				inGroup("IPv4 WAN-IN", row("wan-10", "Rule 10", "Accept", "Accept established and related packets.", "/conntrack", "state established, related", "accept", "1.28M", "1.3 GB")),
+				inGroup("IPv4 WAN-IN", row("wan-90", "Rule 90", "Drop", "Default drop for unmatched input.", "/logs", "any", "drop", "407", "38 KiB")),
+				inGroup("IPv4 LAN-OUT", row("lan-20", "Rule 20", "Accept", "Permit LAN forwarding to the WAN.", "/topology", "source LAN", "accept", "813k", "900 MiB")),
+			}},
+			{"groups", "Groups", []string{"Members", "Description"}, []Record{
+				inGroup("Network groups", row("grp-lan", "LAN-V4", "2 members", "Internal networks.", "", "192.0.2.0/25, 192.0.2.128/25", "Internal networks")),
+				inGroup("Port groups", row("grp-web", "WEB", "2 members", "Web ports.", "", "80, 443", "Web ports")),
 			}},
 		}},
 		"/conntrack": {Title: "conntrack", Description: "Example connection state and hardware path.", Source: "Connection-tracking snapshot", Sections: []Section{
@@ -356,4 +400,9 @@ func fixturePages() map[string]Page {
 			{"display", "Display", nil, nil},
 		}},
 	}
+}
+
+func inGroup(group string, r Record) Record {
+	r.Group = group
+	return r
 }

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -207,6 +208,8 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		podSnap = &pod
 	}
 	hidden[demo.ContainersPath] = !demo.HasContainers(podSnap, config)
+	zones, _ := vyosconfig.ExtractZones(config)
+	_, flowtables, _ := vyosconfig.ExtractFirewall(config)
 	ifaces := make(map[string]bool, len(snap.Interfaces.Interfaces))
 	for _, iface := range snap.Interfaces.Interfaces {
 		if !iface.KernelInternal {
@@ -216,6 +219,12 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	return demo.ShellMeta{
 		Config:     config,
 		Interfaces: ifaces,
+		RootSections: map[string][]demo.Section{
+			"/config": configSections, "/logs": logSections, "/clients": hostSections,
+			"/internet": wanSections(probeSections, hasSnap && pickWAN(snap.Interfaces) != nil),
+			"/firewall": firewallSections(len(zones) > 0, len(flowtables) > 0, false),
+			"/routing":  routingSections, "/services": serviceSections,
+		},
 		RuntimeRoots: map[string]bool{
 			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
 			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
@@ -573,21 +582,14 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 		if gw.Target != o.WANGateway || o.WANGateway == "" {
 			gw.HasData = false
 		}
-		// If neither ICMP nor the TCP fallback produced a result, probeIP can
-		// carry a local execution error instead of parsed ICMP packet statistics.
-		for _, pr := range []*diag.ProbeResult{&gw, &up} {
-			if pr.Method == "ICMP" && !pr.Reachable && !strings.Contains(pr.Detail, "no echo replies received") {
-				pr.HasData = false
-			}
-		}
 		checkLevel := func(pr diag.ProbeResult) int {
 			if !pr.HasData {
 				return -1
 			}
-			if !pr.Reachable || pr.LossPct >= 20 || pr.AvgMS >= 500 {
+			if !pr.Reachable || (pr.LossMeasured && pr.LossPct >= 20) || pr.AvgMS >= 500 {
 				return 2
 			}
-			if pr.LossPct >= 10 || pr.AvgMS >= 200 {
+			if (pr.LossMeasured && pr.LossPct >= 10) || pr.AvgMS >= 200 {
 				return 1
 			}
 			return 0
@@ -605,7 +607,7 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 				value = fmt.Sprintf("%.1f ms", r.AvgMS)
 			}
 			detail := strings.TrimSpace(r.Target + " · " + r.Method)
-			if r.Method == "ICMP" {
+			if r.LossMeasured {
 				detail += fmt.Sprintf(" · %.0f%% loss", r.LossPct)
 			}
 			o.WANChecks = append(o.WANChecks, demo.KPI{Name: c.name, Value: value, Detail: detail})
@@ -719,19 +721,19 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		page.Path, page.Title = path, "WAN"
 		page.Description = "Default-route uplink and scheduled gateway, DNS, and upstream checks."
 		page.Source = "Kernel default route and link counters; scheduled probes"
-		if hasSnap {
-			if wan := pickWAN(snap.Interfaces); wan != nil {
-				rx, tx := "Collecting…", "Collecting…"
-				if r := snap.Rates[wan.Name]; r.HasRate {
-					rx, tx = formatRate(r.RxBps), formatRate(r.TxBps)
-				}
-				page.Sections = append(page.Sections, demo.Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}, Records: []demo.Record{
-					{ID: "uplink", Name: wan.Name, Status: wan.State, Detail: "Kernel default-route interface.", Related: "/interfaces/" + url.PathEscape(wan.Name), Values: []string{rx, tx}},
-				}})
+		wan := pickWAN(snap.Interfaces)
+		page.Sections = wanSections(page.Sections, hasSnap && wan != nil)
+		if hasSnap && wan != nil {
+			rx, tx := "Collecting…", "Collecting…"
+			if r := snap.Rates[wan.Name]; r.HasRate {
+				rx, tx = formatRate(r.RxBps), formatRate(r.TxBps)
+			}
+			page.Sections[len(page.Sections)-1].Records = []demo.Record{
+				{ID: "uplink", Name: wan.Name, Status: wan.State, Detail: "Kernel default-route interface.", Related: "/interfaces/" + url.PathEscape(wan.Name), Values: []string{rx, tx}},
 			}
 		}
 		bandwidth, note := p.bandwidthTab()
-		page.Sections = append([]demo.Section{{ID: "vitals", Title: "Vitals"}, bandwidth}, page.Sections...)
+		page.Sections[1] = bandwidth
 		page.TabNotes = map[string]string{"bandwidth": note}
 		page.Vitals = demo.WANVitalsPlaceholder(p.vitalsFromMemory(snap.Interfaces, hasSnap)...)
 		return page, nil
@@ -1748,12 +1750,7 @@ func (p *Provider) configPage() demo.Page {
 		Title:       "Configuration",
 		Description: "Server-redacted saved configuration, set commands, two-revision diff, and commit history.",
 		Source:      "/config/config.boot & /config/archive",
-		Sections: []demo.Section{
-			{ID: "tree", Title: "Tree", Columns: []string{"Value"}},
-			{ID: "set", Title: "Set commands", Columns: []string{"Command"}},
-			{ID: "diff", Title: "Diff", Columns: []string{"Before", "After"}},
-			{ID: "history", Title: "History", Columns: []string{"Timestamp", "User", "Source", "Comment"}},
-		},
+		Sections:    slices.Clone(configSections),
 	}
 	cfg, ok := p.loadConfigCached()
 	if !ok {
@@ -1854,10 +1851,7 @@ func journalView(jSnap logs.Snapshot, hasJournal bool, cfg vyosconfig.Snapshot) 
 		Title:       "Logs & Events",
 		Description: "Live systemd journald snapshot and curated commit/fault timeline.",
 		Source:      "journalctl (allowlisted read-only) & /config/archive/commits",
-		Sections: []demo.Section{
-			{ID: "journal", Title: "Journal", Columns: []string{"Timestamp", "Unit", "Message"}},
-			{ID: "events", Title: "Timeline", Columns: []string{"Timestamp", "Category", "Detail"}},
-		},
+		Sections:    slices.Clone(logSections),
 	}
 
 	if hasJournal {
@@ -1946,10 +1940,7 @@ func routingView(rSnap routing.Snapshot, ok bool) demo.Page {
 		Title:       "Routing",
 		Description: "Live FRR RIB/FIB routes (with longest-prefix IP lookup) and BGP/BFD peer state.",
 		Source:      "FRR vtysh JSON (allowlisted read-only)",
-		Sections: []demo.Section{
-			{ID: "routes", Title: "RIB / FIB", Columns: []string{"Next hop", "Protocol", "Interface", "VRF"}},
-			{ID: "neighbors", Title: "Neighbors", Columns: []string{"Protocol", "ASN / Info", "Prefixes / Uptime"}},
-		},
+		Sections:    slices.Clone(routingSections),
 	}
 	if !ok {
 		page.Description = "FRR routing snapshot unavailable (requires frrvty group access to vtysh)."
@@ -2078,10 +2069,7 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		Title:       "Traffic & Clients",
 		Description: "Live per-client conntrack traffic accounting, DHCP/hosts name resolution, and ARP/NDP neighbor cache.",
 		Source:      "nf_conntrack via vyview-probe & Netlink RTM_GETNEIGH",
-		Sections: []demo.Section{
-			{ID: "talkers", Title: "Top talkers", Columns: []string{"Address", "Interface", "Flows", "Received", "Sent", "Offload"}},
-			{ID: "neighbors", Title: "Neighbors & clients", Columns: []string{"Hostname", "Interface", "MAC", "Identity", "Family"}},
-		},
+		Sections:    slices.Clone(hostSections),
 	}
 
 	names := p.loadClientNamesCached()
@@ -2271,12 +2259,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 		Title:       "Services",
 		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, and IPsec/VRRP.",
 		Source:      "chronyc, systemd, Kea leases, podman.sock & config.boot",
-		Sections: []demo.Section{
-			{ID: "status", Title: "Daemons & NTP", Columns: []string{"Reading", "Detail"}},
-			{ID: "dhcp", Title: "DHCP pools", Columns: []string{"Subnet", "Leases", "Utilization"}},
-			{ID: "containers", Title: "Containers", Columns: []string{"Image", "State", "Network", "Source"}},
-			{ID: "ha", Title: "IPsec & VRRP", Columns: []string{"Type", "Interface / Peer", "Detail"}},
-		},
+		Sections:    slices.Clone(serviceSections),
 	}
 	sSnap := p.loadServicesCached(ctx)
 	var recs []demo.Record
@@ -2608,245 +2591,6 @@ func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.Mo
 	p.modCache[iface] = cachedModule{info: info, ok: ok, at: time.Now()}
 	p.cacheMu.Unlock()
 	return info, ok
-}
-
-func (p *Provider) firewallPage(ctx context.Context) demo.Page {
-	var cfgRoot *vyosconfig.Node
-	if cfg, ok := p.loadConfigCached(); ok {
-		cfgRoot = cfg.Root
-	}
-
-	nft, hasNft := p.loadNftCached(ctx)
-	useLiveNft := hasNft && (len(nft.Rules) > 0 || len(nft.Flowtables) > 0)
-
-	var page demo.Page
-	if useLiveNft {
-		page = demo.Page{
-			Path:        "/firewall",
-			Title:       "Firewall",
-			Description: "Live nftables rule counters, zone policy matrix, flowtables, and read-only security checks.",
-			Source:      "nftables JSON via vyview-probe & /config/config.boot",
-			Sections: []demo.Section{
-				{ID: "chains", Title: "Chains & rules", Columns: []string{"Table / Chain", "Match", "Verdict", "Packets", "Bytes"}},
-				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Family / Table", "Offload", "Devices"}},
-				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
-			},
-		}
-		for i, r := range nft.Rules {
-			label := r.Comment
-			if label == "" {
-				label = fmt.Sprintf("handle %d", r.Handle)
-			}
-			verdictTitle := strings.ToUpper(r.Verdict[:min(1, len(r.Verdict))]) + r.Verdict[min(1, len(r.Verdict)):]
-			chainLoc := fmt.Sprintf("%s/%s · %s", r.Family, r.Table, r.Chain)
-			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-				ID:      fmt.Sprintf("nft-%d", i),
-				Name:    label,
-				Status:  verdictTitle,
-				Detail:  fmt.Sprintf("%s · %s → %s (%s packets, %s).", chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)),
-				Related: "/conntrack",
-				Values:  []string{chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)},
-			})
-		}
-		for i, ft := range nft.Flowtables {
-			mode := "software"
-			if ft.Offload {
-				mode = "hardware offload"
-			}
-			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
-				ID:      fmt.Sprintf("ft-%d", i),
-				Name:    ft.Name,
-				Status:  "Active",
-				Detail:  fmt.Sprintf("nftables flowtable %s (%s) across %s.", ft.Name, mode, strings.Join(ft.Devices, ", ")),
-				Related: "/dataplane",
-				Values:  []string{ft.Family + "/" + ft.Table, mode, strings.Join(ft.Devices, ", ")},
-			})
-		}
-	} else {
-		page = demo.Page{
-			Path:        "/firewall",
-			Title:       "Firewall",
-			Description: "Configured VyOS firewall chains, zone policy matrix, flowtables, and security checks.",
-			Source:      "/config/config.boot (firewall stanza)",
-			Sections: []demo.Section{
-				{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
-				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Offload", "Interfaces"}},
-				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
-			},
-		}
-		if cfgRoot != nil {
-			rules, tables, _ := vyosconfig.ExtractFirewall(cfgRoot)
-			for i, r := range rules {
-				det := r.Description
-				if det == "" {
-					det = fmt.Sprintf("%s %s rule %s (%s).", r.Family, r.Chain, r.RuleID, r.Match)
-				}
-				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-					ID:      fmt.Sprintf("fw-%d", i),
-					Name:    "Rule " + r.RuleID,
-					Status:  strings.ToUpper(r.Action[:min(1, len(r.Action))]) + r.Action[min(1, len(r.Action)):],
-					Detail:  det,
-					Related: "/dataplane",
-					Values:  []string{r.Family, r.Chain, r.Match, r.Action},
-				})
-			}
-			for _, ft := range tables {
-				page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
-					ID:      "ft-" + ft.Name,
-					Name:    "Flowtable " + ft.Name,
-					Status:  "Active",
-					Detail:  fmt.Sprintf("Firewall flowtable %s with %s offload across %s.", ft.Name, ft.Offload, strings.Join(ft.Interfaces, ", ")),
-					Related: "/dataplane",
-					Values:  []string{ft.Offload, strings.Join(ft.Interfaces, ", ")},
-				})
-			}
-		}
-	}
-
-	// Populate interactive Zone Policy Matrix from VyOS `firewall zone` definitions
-	// (or base input/forward/output chains when zones aren't configured).
-	zones, baseChains := vyosconfig.ExtractZones(cfgRoot)
-	populateLiveZoneMatrix(&page, zones, baseChains)
-
-	// Populate Tab 3: Security check ("Is my firewall safe?").
-	secChecks := vyosconfig.AnalyzeSecurity(cfgRoot, useLiveNft)
-	var passCnt, warnCnt, infoCnt int
-	for _, sc := range secChecks {
-		switch sc.Status {
-		case "Pass":
-			passCnt++
-		case "Warning":
-			warnCnt++
-		default:
-			infoCnt++
-		}
-		rem := sc.Remediation
-		if rem == "" {
-			rem = "OK"
-		}
-		page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
-			ID:      sc.ID,
-			Name:    sc.Name,
-			Status:  sc.Status,
-			Detail:  sc.Detail,
-			Related: sc.Related,
-			Values:  []string{sc.Category, sc.Reading, rem},
-		})
-	}
-	warnSt := "ok"
-	if warnCnt > 0 {
-		warnSt = "warning"
-	}
-	zoneCountLabel := fmt.Sprintf("%d", len(zones))
-	zoneSub := "explicit VyOS zones"
-	if len(zones) == 0 && len(baseChains) > 0 {
-		zoneCountLabel = fmt.Sprintf("%d chains", len(baseChains))
-		zoneSub = "base filter hooks"
-	}
-	page.Summaries = map[string][]demo.KPI{
-		"security": {
-			{Name: "Passed", Value: fmt.Sprintf("%d", passCnt), Detail: "hardening checks passed", Status: "ok"},
-			{Name: "Warnings", Value: fmt.Sprintf("%d", warnCnt), Detail: "recommended fixes", Status: warnSt},
-			{Name: "Informational", Value: fmt.Sprintf("%d", infoCnt), Detail: "optional hardening", Status: "ok"},
-			{Name: "Policy scope", Value: zoneCountLabel, Detail: zoneSub, Status: "ok"},
-		},
-	}
-	return page
-}
-
-func populateLiveZoneMatrix(page *demo.Page, zones []vyosconfig.FirewallZone, baseChains []vyosconfig.BaseChainPolicy) {
-	if len(zones) > 0 {
-		for _, z := range zones {
-			page.ZoneNames = append(page.ZoneNames, z.Name)
-		}
-		for _, dst := range zones {
-			byFrom := make(map[string]vyosconfig.ZoneFromPolicy, len(dst.From))
-			for _, fp := range dst.From {
-				byFrom[fp.FromZone] = fp
-			}
-			for _, src := range zones {
-				if src.Name == dst.Name {
-					continue
-				}
-				pol := demo.ZonePolicy{From: src.Name, To: dst.Name, Action: dst.DefaultAction}
-				if fp, ok := byFrom[src.Name]; ok {
-					pol.Action = fp.Action
-					// Match any existing rule records belonging to the referenced named chain.
-					for _, rec := range page.Sections[0].Records {
-						chainCol := ""
-						if len(rec.Values) > 0 {
-							chainCol = rec.Values[0]
-							if len(rec.Values) > 1 && !strings.Contains(chainCol, "·") {
-								chainCol = rec.Values[1]
-							}
-						}
-						if (fp.IPv4Chain != "" && strings.Contains(chainCol, fp.IPv4Chain)) ||
-							(fp.IPv6Chain != "" && strings.Contains(chainCol, fp.IPv6Chain)) {
-							pol.RuleIDs = append(pol.RuleIDs, rec.ID)
-						}
-					}
-					if len(pol.RuleIDs) == 0 && fp.RuleCount > 0 {
-						// Synthesize IDs solely to preserve the "+N" exception badge count.
-						for i := 0; i <= fp.RuleCount; i++ {
-							pol.RuleIDs = append(pol.RuleIDs, fmt.Sprintf("z-%s-%s-%d", src.Name, dst.Name, i))
-						}
-					}
-				}
-				page.ZonePolicies = append(page.ZonePolicies, pol)
-			}
-		}
-		return
-	}
-
-	// Non-zone VyOS routers: derive a compact directional matrix from base input/forward/output filters.
-	if len(baseChains) == 0 {
-		return
-	}
-	page.ZoneNames = []string{"External", "Forwarded", "LOCAL"}
-	actionFor := func(bc vyosconfig.BaseChainPolicy) string {
-		act := bc.DefaultAction
-		if bc.RuleCount > 0 && ((bc.AcceptRules > 0 && (act == "drop" || act == "reject")) || (bc.DropRules > 0 && act == "accept")) {
-			return "mixed"
-		}
-		return act
-	}
-	matchHookIDs := func(hook string) []string {
-		var ids []string
-		upperHook := strings.ToUpper(hook)
-		for _, rec := range page.Sections[0].Records {
-			hay := strings.ToUpper(strings.Join(rec.Values, " "))
-			if strings.Contains(hay, upperHook) {
-				ids = append(ids, rec.ID)
-			}
-		}
-		return ids
-	}
-	seen := map[string]bool{}
-	for _, bc := range baseChains {
-		switch bc.Hook {
-		case "input":
-			if !seen["input"] {
-				seen["input"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "External", To: "LOCAL", Action: actionFor(bc), RuleIDs: matchHookIDs("input"),
-				})
-			}
-		case "forward":
-			if !seen["forward"] {
-				seen["forward"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "External", To: "Forwarded", Action: actionFor(bc), RuleIDs: matchHookIDs("forward"),
-				})
-			}
-		case "output":
-			if !seen["output"] {
-				seen["output"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "LOCAL", To: "External", Action: actionFor(bc), RuleIDs: matchHookIDs("output"),
-				})
-			}
-		}
-	}
 }
 
 func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
@@ -3336,11 +3080,7 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 		Title:       "Diagnostics",
 		Description: "Live WAN connectivity chain and scheduled gateway, DNS, and upstream reachability probes.",
 		Source:      "Scheduled 15 s ICMP/DNS/TCP probes (in-RAM history)",
-		Sections: []demo.Section{
-			{ID: "chain", Title: "Connectivity chain", Columns: []string{"Target / Check", "Reading", "Detail"}},
-			{ID: "targets", Title: "Probe targets", Columns: []string{"Target", "Method", "Avg RTT", "Min / Max", "Loss"}},
-			{ID: "history", Title: "Probe history", Columns: []string{"Time (UTC)", "Summary"}},
-		},
+		Sections:    slices.Clone(probeSections),
 	}
 
 	var ds diag.Snapshot
@@ -3421,8 +3161,14 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 				minMax = fmt.Sprintf("%.1f / %.1f ms", pr.MinMS, pr.MaxMS)
 			}
 			lossStr := "—"
-			if pr.HasData {
+			if pr.LossMeasured {
 				lossStr = fmt.Sprintf("%.0f%%", pr.LossPct)
+			}
+			probeDetail := "—"
+			if !pr.HasData || !pr.Reachable {
+				if pr.Detail != "" {
+					probeDetail = pr.Detail
+				}
 			}
 			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
 				ID:      fmt.Sprintf("target-%d", idx),
@@ -3430,7 +3176,7 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 				Status:  st,
 				Detail:  det,
 				Related: "/diagnostics",
-				Values:  []string{tgt, pr.Method, avgStr, minMax, lossStr},
+				Values:  []string{tgt, pr.Method, avgStr, minMax, lossStr, probeDetail},
 			})
 		}
 		for idx, ev := range ds.History {
@@ -3489,14 +3235,14 @@ func diagKPIStatus(st string) string {
 }
 
 func formatLossKPI(pr diag.ProbeResult, hasRun bool) string {
-	if !hasRun || !pr.HasData {
+	if !hasRun || !pr.LossMeasured {
 		return "—"
 	}
 	return fmt.Sprintf("%.0f%%", pr.LossPct)
 }
 
 func diagLossKPIStatus(pr diag.ProbeResult, hasRun bool) string {
-	if !hasRun || !pr.HasData {
+	if !hasRun || !pr.LossMeasured {
 		return "unknown"
 	}
 	if pr.LossPct > 0 {

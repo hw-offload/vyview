@@ -41,6 +41,15 @@ func TestHelpListsOnlyVyviewFlags(t *testing.T) {
 	}
 }
 
+func TestRejectsDemoModeBeforeStartup(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-mode", "demo", "-update-url", ":invalid")
+	cmd.Env = append(os.Environ(), "VYVIEW_TEST_RUN_MAIN=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), `unknown -mode "demo"`) {
+		t.Fatalf("expected a mode error, got %v:\n%s", err, out)
+	}
+}
+
 // Speed tests are on unless turned off; each run then waits for an internet connection.
 func TestLiveModeSchedulesSpeedTestsByDefault(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -51,7 +60,7 @@ func TestLiveModeSchedulesSpeedTestsByDefault(t *testing.T) {
 		want  string
 	}{
 		{nil, "WAN speed tests: ookla,fast,fastly,cloudflare,mlab,waveform every 1h0m0s, first run in 5m0s; each run waits for an internet connection"},
-		{[]string{"-speedtest=false"}, "WAN speed tests: off (-speedtest=false)"},
+		{[]string{"-mode", "live", "-speedtest=false"}, "WAN speed tests: off (-speedtest=false)"},
 		{[]string{"-speedtest-interval", "0"}, "WAN speed tests: off (-speedtest-interval 0)"},
 	} {
 		if got := liveStartupLog(t, tc.flags...); !strings.Contains(got, tc.want) {
@@ -65,7 +74,7 @@ func liveStartupLog(t *testing.T, flags ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	args := append([]string{"-mode", "live", "-addr", "127.0.0.1:0", "-auth", "off", "-data-path", "none",
+	args := append([]string{"-addr", "127.0.0.1:0", "-auth", "off", "-data-path", "none",
 		"-probe-sock", "none", "-update-url", "none"}, flags...)
 	cmd := exec.CommandContext(ctx, os.Args[0], args...)
 	cmd.Env = append(os.Environ(), "VYVIEW_TEST_RUN_MAIN=1")

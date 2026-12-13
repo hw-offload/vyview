@@ -39,11 +39,16 @@ func TestOverviewVerdictUsesCorroboratedFreshSymptoms(t *testing.T) {
 			d.Upstream.Reachable = false
 			d.Gateway.Reachable = false
 		}},
-		{"two affected targets", "Degraded", func(d *diag.Snapshot) { d.Upstream.AvgMS = 220; d.Gateway.LossPct = 10 }},
+		{"two affected targets", "Degraded", func(d *diag.Snapshot) {
+			d.Upstream.AvgMS = 220
+			d.Gateway.LossPct = 10
+			d.Gateway.LossMeasured = true
+		}},
 		{"two failed targets", "Down", func(d *diag.Snapshot) { d.Upstream.Reachable = false; d.Gateway.Reachable = false }},
 		{"no ping measurement", "Unknown", func(d *diag.Snapshot) {
-			d.Upstream = diag.ProbeResult{Target: d.Upstream.Target, HasData: true, Method: "ICMP", Detail: "ping: permission denied", LossPct: 100}
+			d.Upstream = diag.ProbeResult{Target: d.Upstream.Target, Method: "ICMP", Detail: "ICMP socket permission denied", LossPct: 100}
 			d.Gateway.Reachable = false
+			d.Gateway.HasData = false
 		}},
 		{"DNS failure", "Degraded", func(d *diag.Snapshot) { d.DNS.Reachable = false }},
 	} {

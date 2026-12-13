@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 	"os/exec"
 	"strconv"
 	"time"
@@ -28,7 +27,6 @@ var (
 	WGPath         = "/usr/bin/wg"
 	EthtoolPath    = "/usr/sbin/ethtool"
 	UnixChkpwdPath = "/usr/sbin/unix_chkpwd"
-	PingPath       = "/usr/bin/ping"
 	YnlPath        = "/usr/local/bin/ynl"
 )
 
@@ -129,23 +127,6 @@ func RunYnlAsk(ctx context.Context, op string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("disallowed ynl ask operation %q", op)
 	}
-}
-
-// RunPing executes read-only `ping -n -c <count> -W 1 -i 0.2 <ip>` after strictly
-// validating target as a literal IPv4/IPv6 address (no hostnames, no flags, no shell).
-func RunPing(ctx context.Context, target string, count int) ([]byte, error) {
-	addr, err := netip.ParseAddr(target)
-	if err != nil {
-		return nil, fmt.Errorf("invalid ping target IP %q", target)
-	}
-	if count <= 0 {
-		count = 3
-	}
-	if count > 5 {
-		count = 5
-	}
-	args := []string{"-n", "-c", strconv.Itoa(count), "-W", "1", "-i", "0.2", addr.String()}
-	return runAllowlisted(ctx, PingPath, args)
 }
 
 // VerifyUnixPassword validates a local Linux/VyOS account password via

@@ -72,7 +72,7 @@ Every common operational question is answerable in **≤ 3 clicks in the GUI** a
 | *"Why is my internet not working?"* | Overview → WAN lens / Diagnostics (`1`) | Step-by-step chain highlighting first failing step (`Link → DHCP/IP → Default route → Gateway RTT/loss → DNS → External probe`) + recent WAN events and last commit |
 | *"Why is … not working?"* (device, site, VPN) | `Ctrl/Cmd-K` → query (`1`) → match (`2`) | Device: lease, ARP/NDP, port, matching firewall rules/drops. Site: DNS, conntrack, NAT, drops. VPN: handshake/SA state |
 | *"What devices are visible to my router?"* | Hosts (`1`) → device (`2`) | Per-segment/VLAN OT asset inventory: name, IP, MAC, OUI vendor, identity source (DHCP/ARP/NDP/LLDP), first/last seen, detected protocols, traffic |
-| *"Is my firewall safe?"* | Firewall & NAT (`1`) → Security check (`2`) | Read-only pass/fail audit: WAN default drop, no exposed WAN services, port forwards + rules, zones without policy, never-matched rules, DNS-bypass detection |
+| *"Is my firewall safe?"* | Health → Security posture (`2`) | Read-only pass/fail audit: WAN default drop, no exposed WAN services, port forwards + rules, zones without policy, never-matched rules, DNS-bypass detection |
 | *"Am I protected well enough?"* | Health pill (`1`) → Security (`2`) | Combined posture score: firewall check + default password / factory SSH key detection, SSH management-only, image age, cert expiry, unexpected open ports |
 | *"If something fails, what takes over?"* | Redundancy (`1`) | VRRP master/backup, `conntrack-sync` state, WAN failover path, MRP ring status |
 

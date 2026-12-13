@@ -58,10 +58,6 @@ func init() {
 	assetVersion = hex.EncodeToString(bundle.Sum(nil)[:6])
 }
 
-func Handler() (http.Handler, error) {
-	return HandlerWithProvider(Fixtures{})
-}
-
 // Options configures chrome that describes the vyview build, not router data.
 type Options struct {
 	// Release reports the running build and the newest published release.
@@ -74,6 +70,18 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 }
 
 func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
+	return newHandler(provider, opts, func(raw string) (string, ShellMeta, error) {
+		if raw != "" {
+			return "", ShellMeta{}, errors.New("scenarios are not supported")
+		}
+		return "", ShellMeta{Live: true}, nil
+	})
+}
+
+func newHandler(provider Provider, opts Options, selectScenario func(string) (string, ShellMeta, error)) (http.Handler, error) {
+	if provider == nil {
+		return nil, errors.New("dashboard requires a snapshot provider")
+	}
 	catalog := loadCatalog(provider)
 	tmpl, err := template.ParseFS(files, "templates/*.html")
 	if err != nil {
@@ -118,10 +126,10 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
 
-	shellMeta := func(ctx context.Context) ShellMeta {
-		var meta ShellMeta
-		if mp, ok := provider.(MetaProvider); ok {
+	shellMeta := func(ctx context.Context, meta ShellMeta) ShellMeta {
+		if mp, ok := provider.(MetaProvider); ok && meta.Live {
 			meta = mp.Meta(ctx)
+			meta.Live = true
 		}
 		meta.User = auth.UserFromContext(ctx)
 		meta.LogoutCSRF = auth.CSRFFromContext(ctx)
@@ -132,14 +140,18 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 	}
 
 	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
-		meta := shellMeta(ctx)
+		scenario, meta, err := selectScenario(q.Get("scenario"))
+		if err != nil {
+			return "", nil, err.Error(), nil
+		}
+		meta = shellMeta(ctx, meta)
 		if selection := strings.TrimSpace(q.Get("node")); selection != "" {
 			meta.SelectedNode = selection
 			if len(meta.SelectedNode) > 1024 {
 				return "", nil, "configuration path too long", nil
 			}
 			if reqPath != "/config" && reqPath != "/tree" && reqPath != "/search" {
-				expected, _, _ := strings.Cut(inferredNode(reqPath, configFor(meta, q.Get("scenario"))), " ")
+				expected, _, _ := strings.Cut(inferredNode(reqPath, meta.Config), " ")
 				given, _, _ := strings.Cut(meta.SelectedNode, " ")
 				if expected != given {
 					return "", nil, "configuration path does not belong to this view", nil
@@ -159,13 +171,6 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 		}
 		if !meta.Live && (rangeID == "live" || rangeID == "30d" || rangeID == "90d") {
 			return "", nil, "unknown range", nil
-		}
-		scenario := q.Get("scenario")
-		if scenario == "" {
-			scenario = "warning"
-		}
-		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
-			return "", nil, "unknown demo scenario", nil
 		}
 		theme := q.Get("scoutTheme")
 		if theme != "" && theme != "dark" && theme != "light" && theme != "system" {
@@ -202,7 +207,7 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 				view.EvidenceLinks["event:"+event.ID] = viewURLMode(meta.Live, "/logs", scenario, eventRange, "tab", "events", "sel", event.ID, "scoutTheme", theme) + "#details"
 			}
 			links := make(map[string]string)
-			for _, branch := range branchChildren(configFor(meta, scenario)) {
+			for _, branch := range branchChildren(meta.Config) {
 				links[branch.Name] = evidence("/config", "node", branch.Name)
 			}
 			for _, item := range view.Shell.Rail {
@@ -241,10 +246,6 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 			return "", nil, "", err
 		}
 		page.Path = reqPath
-		if _, fixture := provider.(Fixtures); fixture && reqPath == "/logs" && scenario != "unavailable" {
-			page.Sections[1].Columns = []string{"Timestamp", "Object", "Detail"}
-			page.Sections[1].Records = TimelineRecords(fixtureOverviewEvents())
-		}
 		if sort := q.Get("sort"); sort != "" && sort != "name" && sort != "status" {
 			return "", nil, "unknown sort", nil
 		}
@@ -322,12 +323,9 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
-		scenario := r.URL.Query().Get("scenario")
-		if scenario == "" {
-			scenario = "warning"
-		}
-		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
-			http.Error(w, "unknown demo scenario", http.StatusBadRequest)
+		scenario, _, err := selectScenario(r.URL.Query().Get("scenario"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		vitals, err := vp.WANVitals(r.Context(), scenario)
@@ -577,9 +575,10 @@ func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
 				if time.Since(lastPatch) >= patchInterval {
 					name, data, bad, err := buildView(r.Context(), targetPath, q)
 					if errors.Is(err, ErrNotFound) {
+						scenario, meta, _ := selectScenario(q.Get("scenario")) // validated before streaming
 						name = "page.html"
 						data = PageView{
-							Shell: shellWithMeta(targetPath, "Source unavailable", "", q.Get("range"), q.Get("scoutTheme"), shellMeta(r.Context())),
+							Shell: shellWithMeta(targetPath, "Source unavailable", scenario, q.Get("range"), q.Get("scoutTheme"), shellMeta(r.Context(), meta)),
 							Page: Page{
 								Path: targetPath, Title: "Source unavailable",
 								Description: "This view no longer has current source readings. Available views remain in navigation.",

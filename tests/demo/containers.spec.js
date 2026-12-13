@@ -4,7 +4,7 @@ const AxeBuilder = require('@axe-core/playwright').default
 test('containers view maps networks and links each container to its page', async ({ page }) => {
   await page.goto('/containers')
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  await expect(nav.getByRole('link', { name: 'containers' })).toHaveAttribute('aria-current', 'page')
+  await expect(nav.getByRole('link', { name: 'container', exact: true })).toHaveAttribute('aria-current', 'page')
 
   const map = page.getByRole('group', { name: 'Container map' })
   await expect(map).toBeVisible()
@@ -40,8 +40,8 @@ test('container page shows six read-only tabs', async ({ page }) => {
   await page.getByRole('region', { name: 'Record list' }).getByRole('link', { name: 'homeassistant' }).click()
   await expect(page).toHaveURL(/\/containers\/homeassistant$/)
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
-  await expect(nav.getByRole('link', { name: 'containers' })).toHaveAttribute('aria-current', 'page')
-
+  await expect(nav.getByRole('link', { name: 'container', exact: true })).toHaveClass(/nav-section-active/)
+  await expect(nav.getByRole('link', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page')
   for (const tab of ['Overview', 'Network', 'Storage', 'Security', 'Config', 'Logs']) {
     await expect(page.getByRole('link', { name: tab, exact: true })).toBeVisible()
   }

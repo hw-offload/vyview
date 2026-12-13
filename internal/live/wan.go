@@ -422,7 +422,7 @@ const bandwidthPoints = 96
 // joins the chart, before the run ends. Until this process measures a provider,
 // or when its latest run failed, the row shows the last result kept in the ring.
 func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
-	sec := demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "History"}}
+	sec := bandwidthHeader
 	latest := map[string]wan.SpeedResult{}
 	for _, r := range s.Latest.Results {
 		latest[r.Provider] = r

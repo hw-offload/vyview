@@ -1,6 +1,6 @@
 # vyview
 
-**vyview** is a read-only, real-time dashboard prototype for [VyOS](https://vyos.io) routers. The repository has a fixture-backed demo and an experimental live mode for collecting local Linux/VyOS telemetry. The full product scope—including broad routing, VPN, services, acceleration, redundancy, and historical views—is specified in `docs/`; those specifications describe intended behavior, not a claim that every feature is implemented or validated on router hardware.
+**vyview** is a read-only, real-time dashboard prototype for [VyOS](https://vyos.io) routers. It collects local Linux/VyOS telemetry. The full product scope—including broad routing, VPN, services, acceleration, redundancy, and historical views—is specified in `docs/`; those specifications describe intended behavior, not a claim that every feature is implemented or validated on router hardware.
 
 The web UI is designed to remain read-only. An opt-in MCP interface with audit-logged `set → commit-confirm → save` writes is part of the target design, but is **not implemented in the current binary**.
 
@@ -48,39 +48,31 @@ Live `200 ms` (5 Hz) rings (`~1.5 MiB`, up to `60 fps` interpolation in `<vy-cha
 | Counter change to DOM latency | `< 1.5 s` | `200 ms` fast loop + up to `60 fps` interpolation when motion is allowed |
 | Accessibility | WCAG 2.2 AA | `0` serious/critical `axe-core` violations |
 
-## Demo and Live Modes
+## Running the Dashboard
 
-The default `demo` mode uses deterministic fixtures only; it does not read router data or implement authentication. It is not suitable for production deployment or internet exposure. By default the server binds only to loopback addresses (`-allow-lan` permits LAN evaluation on a test router).
-
-From the repository root, start the demo with Go 1.26.12 or newer. The bundled CSS is already available, so this command does not require mise or npm:
+`live` is the default mode. For local Linux development, run the dashboard on loopback without authentication, persistent storage, the privileged helper, scheduled bandwidth tests, or update checks:
 
 ```sh
-go run ./cmd/vyview
+go run ./cmd/vyview -auth off -data-path none -probe-sock none -speedtest=false -update-url none
 ```
 
-Open `http://127.0.0.1:8080`. Time ranges are fixture-backed and retained in the URL. Switch scenarios with `?scenario=normal`, `?scenario=warning` (default), or `?scenario=unavailable`. For a different local port, run `go run ./cmd/vyview -addr 127.0.0.1:8081`.
+Open `http://127.0.0.1:8080`. The dashboard shows telemetry from the host where it is running. The UI assets are embedded; use `make css` to rebuild them when developing the UI.
 
-When developing the UI, `mise exec -- make demo` rebuilds the icons, CSS, and charts before starting the server. With Go, Node, and npm already on your PATH, use `npm ci --ignore-scripts` to install dependencies without lifecycle scripts/build telemetry and `make demo` to rebuild and run without mise.
-
-Use the sidebar (collapsible via `[`) or **More** on mobile to visit all demo pages. Press **Ctrl+K** or **Cmd+K** to search pages and fixture records. Try an interface detail tab, longest-prefix lookup under **Routing → RIB / FIB**, the **Configuration → Diff** inspector, the clickable topology, or the simulated journal replay. **Settings** changes the scenario and theme; these preferences are carried in links rather than stored globally.
-
-The demo defaults to the dark palette from the [Design System](docs/ui/design-system.md). In **Settings**, choose **Light theme** or **System theme** to use the light palette or follow your system preference.
-
-**AI Diagnostics** adds a transient API-key field, provider/custom endpoint selection and models discovered by **Check endpoint**. Choose Security review, Optimization review or Health review, or enter your own prompt. Reviews include a minimized router snapshot; optionally preview the exact context first. Nothing is applied to the router. Keys are not saved, API charges may apply, and custom endpoints can reach private/local servers from the router. Use only trusted destinations and protect dashboard access with HTTPS or an SSH tunnel. The demo sends simulated evidence; see the [AI Diagnostics contract](docs/ui/pages/19-ai-diagnostics.md).
+**AI Diagnostics** adds a transient API-key field, provider/custom endpoint selection and models discovered by **Check endpoint**. Choose Security review, Optimization review or Health review, or enter your own prompt. Reviews include a minimized router snapshot; optionally preview the exact context first. Nothing is applied to the router. Keys are not saved, API charges may apply, and custom endpoints can reach private/local servers from the router. Use only trusted destinations and protect dashboard access with HTTPS. See the [AI Diagnostics contract](docs/ui/pages/19-ai-diagnostics.md).
 
 The experimental `live` mode reads telemetry from the local host. Both the installer and `-mode live` default to VyOS sign-in. On a router, open the dashboard through the VyOS HTTPS proxy and sign in with your operator or administrator account; the separate `probe` helper verifies the credentials. **Keep me signed in on this browser** is selected by default: only a session token is remembered, not your password. The banner shows your username and a **Sign out** icon. Sign in again after 12 hours idle, 7 days total, or a vyview service restart. Certificate-authenticated sessions show the certificate identity instead and have no password sign-out button.
 
-For local development without authentication, persistent storage, or the privileged helper, run `go run ./cmd/vyview -mode live -auth off -data-path none -probe-sock none` and keep the default loopback binding. Password mode refuses non-loopback HTTP listeners even with `-allow-lan`; use the HTTPS proxy with `-unix` for LAN access. The fixture demo never asks for router credentials.
+Password mode refuses non-loopback HTTP listeners even with `-allow-lan`; use the HTTPS proxy with `-unix` for LAN access. The dashboard has no 24-hour service runtime limit. Authentication sessions still expire.
 
 In `live` mode, **WAN** opens on **Vitals**: WAN and public IPv4/IPv6 addresses, upstream DNS resolvers with latency and protocol, NTP sources and clock offset, and the latest bandwidth medians. The address, DNS, and time checks run when the tab opens, at most once a minute; the public-address check contacts ipify, ident.me, or SeeIP. Bandwidth tests are on by default: once an internet connection is detected, six built-in providers run hourly inside vyview, with no helper binary, and each full run moves several GB. Install with `--no-speedtest` to turn them off; see [Bandwidth tests](docs/install.md#12-bandwidth-tests).
 
 The interface uses locally embedded [IBM Plex Sans 1.3.6](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-sans%401.3.6) and [IBM Plex Mono 2.5.0](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0). Both are licensed under the [SIL Open Font License 1.1](internal/demo/assets/fonts/LICENSE.txt). No font requests are sent to external services.
 
-Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://mihakralj.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. The demo covers those destinations and their main drill-down paths, but does not reproduce every widget or control. Live SSE subscriptions and some live collectors exist in `live` mode; they are not part of the fixture-only demo. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
+Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://mihakralj.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
 
-### Replacing Demo Data
+### Data Providers
 
-The HTTP handler accepts a read-only [`Provider`](internal/demo/pages.go) via `HandlerWithProvider`. The default [`Fixtures`](internal/demo/fixtures.go) implementation returns in-memory snapshots; the HTTP layer owns navigation, filtering, sorting, and presentation. A router-backed adapter can implement the same contract, honor the selected historical range, return `ErrNotFound` for absent entities, and return no records or samples for unavailable sources. Sanitize or redact sensitive data before constructing snapshots.
+The HTTP handler accepts a read-only [`Provider`](internal/demo/pages.go); the HTTP layer owns navigation, filtering, sorting, and presentation. Providers honor the selected historical range, return `ErrNotFound` for absent entities, and return no records or samples for unavailable sources. Sanitize or redact sensitive data before constructing snapshots.
 
 ## Project Tooling
 
@@ -106,7 +98,9 @@ mise exec -- npx playwright install chromium
 mise exec -- make browser
 ```
 
-`make check` builds the demo's UnoCSS utilities and tests static Go cross-compilation for Linux `arm64` and `amd64`. `mise exec -- make security` runs `govulncheck` and `npm audit`; `mise exec -- make sbom` writes CycloneDX inventories under `dist/`.
+The browser suite uses synthetic router data served by a Go test binary on loopback. That data and server are not shipped in `vyview`.
+
+`make check` builds the UI assets and runs the Go tests. `mise exec -- make security` runs `govulncheck` and `npm audit`; `mise exec -- make sbom` writes CycloneDX inventories under `dist/`.
 
 [`.mcp.json`](.mcp.json) registers the [gopls MCP server](https://go.dev/gopls/features/mcp) for coding agents that read it, such as GitHub Copilot CLI and Claude Code. It runs `gopls mcp`, so install `gopls` on your PATH with `go install golang.org/x/tools/gopls@latest`.
 

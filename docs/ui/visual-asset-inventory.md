@@ -1,6 +1,6 @@
 # Visual Asset & Icon Inventory
 
-> Semantic acquisition and design checklist for the complete planned GUI, not just the current demo. IBM Carbon is the selected SVG source; the broader catalogue remains a backlog, not a claim that every planned feature is implemented.
+> Semantic acquisition and design checklist for the complete planned GUI. IBM Carbon is the selected SVG source; the broader catalogue remains a backlog, not a claim that every planned feature is implemented.
 
 **Inventory:** 260 semantic icon slots in 10 categories, 41 non-icon visual components, and a complete 25-symbol legacy migration map. Slots can share drawings; optional extensions are marked P2.
 
@@ -22,7 +22,7 @@ Each `icon-*` name is a **semantic ID**, not an upstream vendor icon name. Only 
 
 | Priority | Meaning |
 | --- | --- |
-| **P0** | Foundation: shell, accessibility/status vocabulary, current demo migration, and core MVP visual coverage. |
+| **P0** | Foundation: shell, accessibility/status vocabulary, and core MVP visual coverage. |
 | **P1** | Full planned product: acquire before its owning page/feature ships; not a claim that the feature belongs in v0.1. |
 | **P2** | Extended device recognition or optional polish. Use only with reliable data and a real UI need. |
 

@@ -17,7 +17,7 @@ Milestone checkboxes below are **release acceptance gates**, not a feature-by-fe
 
 | Area | Current repository evidence | Delivery status |
 | --- | --- | --- |
-| Run modes | [`cmd/vyview/main.go`](../cmd/vyview/main.go) provides fixture-backed `demo`, local telemetry `live`, and the separate `probe` helper modes. | **Implemented** as prototype modes. |
+| Run modes | [`cmd/vyview/main.go`](../cmd/vyview/main.go) defaults to local telemetry (`live`) and provides the separate `probe` and `podman-export` helper modes. | **Implemented** as prototype modes. |
 | Live web adapter | [`internal/live`](../internal/live) adapts collected snapshots for pages and SSE; focused provider tests cover live rendering and streaming. | **In progress**; this is not full coverage of the target page specifications. |
 | Collection and storage | [`internal/collect`](../internal/collect), [`internal/system`](../internal/system), [`internal/probe`](../internal/probe), [`internal/ring`](../internal/ring), and [`internal/storage`](../internal/storage) contain implementation and tests. | **In progress**; target hardware, load, recovery, and endurance gates remain. |
 | Authentication and metrics | [`internal/auth`](../internal/auth) and [`internal/metrics`](../internal/metrics) provide prototype mechanisms; the installer configures the live and probe services. | **In progress**; verify identity, permissions, TLS/reverse-proxy assumptions, and supported VyOS releases before production use. |
@@ -30,7 +30,7 @@ Milestone checkboxes below are **release acceptance gates**, not a feature-by-fe
 
 ### `v0.1` — Read-Only Foundation & Core Visibility
 
-- [ ] **Runtime and safety:** Keep demo/live/probe modes explicit; enforce read-only HTTP routes, typed/allowlisted process execution, probe RPC allowlists, and safe auth defaults.
+- [ ] **Runtime and safety:** Keep web and helper roles separate; enforce read-only HTTP routes, typed/allowlisted process execution, probe RPC allowlists, and safe auth defaults.
 - [ ] **Core live pages:** Overview, Interfaces, System, Configuration, and Logs render real collected data with explicit source health and last-good behavior.
 - [ ] **VyOS-native navigation:** Validate the four lenses, operational sections, and read-only Configuration tree in the [Information Architecture](ui/information-architecture.md) on every supported image. Preserve existing HTTP routes and verify installed CLI metadata without executing commands.
 - [ ] **Collection and history:** Validate counter delta/reset handling, ring-store geometry and recovery, bounded memory, and SSE backpressure.

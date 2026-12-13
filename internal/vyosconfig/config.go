@@ -655,3 +655,45 @@ func walkFirewallHooks(family, chainPath string, nodes []*Node, out *[]FirewallR
 		}
 	}
 }
+
+// FirewallGroup summarizes a VyOS `firewall group <kind> <name>` object.
+type FirewallGroup struct {
+	Kind        string // e.g. "address-group", "network-group", "dynamic-group address-group"
+	Name        string
+	Description string
+	Members     []string
+}
+
+// ExtractFirewallGroups returns the reusable address, network, port, interface and other
+// firewall groups in configuration order.
+func ExtractFirewallGroups(root *Node) []FirewallGroup {
+	var out []FirewallGroup
+	var walk func(prefix string, nodes []*Node)
+	walk = func(prefix string, nodes []*Node) {
+		for _, n := range nodes {
+			kind, name, tagged := strings.Cut(n.Name, " ")
+			if !tagged {
+				if n.Block {
+					walk(prefix+n.Name+" ", n.Children)
+				}
+				continue
+			}
+			g := FirewallGroup{Kind: prefix + kind, Name: name}
+			for _, m := range n.Children {
+				switch {
+				case m.Name == "description":
+					g.Description = m.Value
+				case m.Value != "" && m.Name == "include":
+					g.Members = append(g.Members, "include "+m.Value)
+				case m.Value != "":
+					g.Members = append(g.Members, m.Value)
+				}
+			}
+			out = append(out, g)
+		}
+	}
+	if groups := findChild(findChild(root, "firewall"), "group"); groups != nil {
+		walk("", groups.Children)
+	}
+	return out
+}

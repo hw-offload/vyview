@@ -1,4 +1,4 @@
-.PHONY: check css browser security sbom demo icons release-binaries
+.PHONY: check css browser security sbom icons release-binaries
 
 # Build version: the tag on a tagged commit, otherwise the last tag with the
 # commit distance as SemVer build metadata (v0.1.6+3-gabc1234), so a newer
@@ -12,7 +12,7 @@ check: css
 
 css: icons
 	npm run check:css
-	npm run build:demo:css
+	npm run build:css
 	npm run build:charts
 
 icons:
@@ -20,9 +20,6 @@ icons:
 
 browser: css
 	npm run test:browser
-
-demo: css
-	go run ./cmd/vyview
 
 release-binaries: css
 	mkdir -p dist

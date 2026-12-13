@@ -7,8 +7,9 @@ if (railToggle) {
   }
   const toggleRail = () => {
     const next = document.documentElement.getAttribute('data-rail') === 'collapsed' ? 'expanded' : 'collapsed'
-    if (next === 'collapsed') document.documentElement.setAttribute('data-rail', 'collapsed')
-    else document.documentElement.removeAttribute('data-rail')
+    if (next === 'collapsed') {
+      document.documentElement.setAttribute('data-rail', 'collapsed')
+    } else document.documentElement.removeAttribute('data-rail')
     syncRail()
     try {
       localStorage.setItem(railKey, next)
@@ -16,6 +17,16 @@ if (railToggle) {
   }
   syncRail()
   railToggle.addEventListener('click', toggleRail)
+  railToggle.closest('.rail').addEventListener('click', event => {
+    const branch = event.target.closest('[data-rail-branch]')
+    if (!branch) return
+    const expand = branch.getAttribute('aria-expanded') !== 'true'
+    branch.closest('nav').querySelectorAll('[data-rail-branch]').forEach(button => {
+      const open = button === branch && expand
+      button.setAttribute('aria-expanded', String(open))
+      document.getElementById(button.getAttribute('aria-controls'))?.classList.toggle('nav-open', open)
+    })
+  })
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.key !== '[') return
     if (event.target.closest('input, textarea, select, [contenteditable]')) return
@@ -366,7 +377,18 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
           const railTemplate = document.createElement('div')
           railTemplate.innerHTML = payload.rail
           const nextNav = railTemplate.querySelector('.rail nav[aria-label="Main navigation"]')
-          if (currentNav && nextNav) morphChildren(currentNav, nextNav)
+          if (currentNav && nextNav) {
+            const expanded = new Map(Array.from(currentNav.querySelectorAll('[data-rail-branch]'),
+              button => [button.dataset.railBranch, button.getAttribute('aria-expanded')]))
+            for (const button of nextNav.querySelectorAll('[data-rail-branch]')) {
+              const prior = expanded.get(button.dataset.railBranch)
+              if (prior !== undefined) {
+                button.setAttribute('aria-expanded', prior)
+                nextNav.querySelector(`#${CSS.escape(button.getAttribute('aria-controls'))}`)?.classList.toggle('nav-open', prior === 'true')
+              }
+            }
+            morphChildren(currentNav, nextNav)
+          }
         }
         const sheet = document.querySelector('[data-tree-contents]')
         if (sheet && typeof payload.tree === 'string') {

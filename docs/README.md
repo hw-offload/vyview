@@ -2,7 +2,7 @@
 
 Welcome to the engineering and product documentation for **vyview** — a single-router, LAN-only, real-time and historical dashboard for [VyOS](https://vyos.io).
 
-The web interface is designed to be strictly read-only. The repository currently contains fixture-backed demo and experimental live/probe modes; the complete product scope is not yet implemented or hardware-validated. The opt-in MCP interface and its `set → commit-confirm → save` write-safety model are target design only, not current binary capabilities.
+The web interface is designed to be strictly read-only. The binary serves live telemetry, with separate probe and Podman export helpers; the complete product scope is not yet implemented or hardware-validated. The opt-in MCP interface and its `set → commit-confirm → save` write-safety model are target design only, not current binary capabilities.
 
 ## Authority & Status
 

@@ -25,7 +25,7 @@ test('Configuration branches expand and collapse in place without JavaScript', a
     await page.goto('/?range=1h&scoutTheme=light')
     const rail = page.getByRole('navigation', { name: 'Main navigation' })
     await rail.getByRole('link', { name: 'configuration', exact: true }).click()
-    await expect(rail.getByRole('link', { name: 'configuration', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(rail.getByRole('link', { name: 'Tree', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(rail.getByRole('link', { name: 'overview', exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: /^(Operate|Configure)$/, includeHidden: true })).toHaveCount(0)
     const tree = page.getByRole('region', { name: 'Saved configuration tree' })
@@ -97,6 +97,7 @@ test('second configuration tab lists and copies all set commands grouped by root
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/config')
+  await page.getByText('View: Tree', { exact: true }).click()
   await page.getByRole('navigation', { name: 'Section views' }).getByRole('link').nth(1).click()
   const block = page.locator('#config-set-commands')
   await expect(block).toBeVisible()
@@ -123,9 +124,124 @@ test('rail places lenses before operational sections and opens the selected sect
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
 
   await page.goto('/vpn/wireguard')
-  await expect(rail.getByRole('link', { name: 'wireguard', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(rail.getByRole('link', { name: 'wireguard', exact: true })).toHaveClass(/nav-section-active/)
+  await expect(rail.getByRole('link', { name: 'Peers', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(rail.getByRole('link', { name: 'routing' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Health & Alerts' })).toHaveCount(0)
+})
+
+test('expanded rail separates roots, children and nested views by size and indentation', async ({ page }) => {
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  const named = name => rail.getByRole('link', { name, exact: true })
+  const metrics = locator => locator.evaluate(link => {
+    const label = link.querySelector('.nav-label, .view-label')
+    const icon = link.querySelector('svg').getBoundingClientRect()
+    const row = link.getBoundingClientRect()
+    return { icon: icon.width, iconX: icon.x, textX: label.getBoundingClientRect().x,
+      font: parseFloat(getComputedStyle(label).fontSize), row: row.x, rowHeight: row.height }
+  })
+  for (const [path, root, child, nested] of [
+    ['/internet?tab=bandwidth', 'wan', 'Bandwidth'],
+    ['/vpn/wireguard', 'interfaces', 'wireguard', 'Peers'],
+  ]) {
+    await page.goto(path)
+    const parent = await metrics(named(root).and(rail.locator('[data-branch-link]')))
+    const sub = await metrics(named(child))
+    expect(parent.icon).toBe(32)
+    expect(sub.rowHeight).toBe(40)
+    expect(sub.icon).toBe(20)
+    expect(parent.font - sub.font).toBeGreaterThanOrEqual(3)
+    expect(sub.iconX - sub.row).toBeLessThanOrEqual(12)
+    if (nested) expect((await metrics(named(nested))).textX - sub.textX).toBeGreaterThanOrEqual(12)
+    const selected = rail.locator('.nav-sub [aria-current="page"]')
+    const { guide, indicator } = await guideAlignment(selected)
+    expect(guide).toBeLessThanOrEqual(9)
+    expect(indicator).toBeCloseTo(guide, 0)
+  }
+})
+
+const guideAlignment = link => link.evaluate(a => {
+  const rail = a.closest('.rail').getBoundingClientRect().x
+  let group = a.parentElement
+  while (getComputedStyle(group, '::before').content === 'none') group = group.parentElement
+  const guide = group.getBoundingClientRect().x + parseFloat(getComputedStyle(group, '::before').left) + 0.5
+  const box = a.getBoundingClientRect()
+  return { guide: guide - rail, indicator: box.x + parseFloat(getComputedStyle(a).borderLeftWidth) / 2 - rail }
+})
+
+test('rail width changes preserve open branches and keep the toggle at the bottom', async ({ page }) => {
+  await page.goto('/internet?tab=bandwidth')
+  const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  const bandwidth = rail.getByRole('link', { name: 'Bandwidth', exact: true })
+  await expect(rail.getByRole('link', { name: 'overview', exact: true }).locator('.nav-label')).toHaveCSS('font-size', '16px')
+  await expect(rail.getByRole('link', { name: 'overview', exact: true }).locator('.nav-label')).toHaveCSS('font-weight', '400')
+  await toggle.click()
+  await expect(bandwidth).toBeVisible()
+  await expect(rail.getByRole('button', { name: 'wan', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await rail.getByRole('button', { name: 'system', exact: true }).click()
+  const nat = rail.getByRole('link', { name: 'nat', exact: true })
+  await toggle.click()
+  await expect(nat).toBeVisible()
+  await expect(bandwidth).toBeHidden()
+  await page.keyboard.press('[')
+  await expect(nat).toBeVisible()
+  await expect(page.locator('.rail-header, .rail .brand')).toHaveCount(0)
+  const [control, shell] = await Promise.all([toggle.boundingBox(), page.locator('.rail').boundingBox()])
+  expect(control.y + control.height).toBeCloseTo(shell.y + shell.height, 1)
+  expect(control.height).toBeGreaterThanOrEqual(44)
+})
+
+test('a collapsed root discloses smaller, named child icons in place', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click()
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  const system = rail.getByRole('button', { name: 'system', exact: true })
+  await expect(system).toHaveAttribute('aria-expanded', 'false')
+  await system.focus()
+  await page.keyboard.press('Enter')
+  const nat = rail.getByRole('link', { name: 'nat', exact: true })
+  await expect(system).toHaveAttribute('aria-expanded', 'true')
+  await expect(system.locator('svg')).toHaveCSS('width', '32px')
+  await expect(nat.locator('svg')).toHaveCSS('width', '20px')
+  await expect(nat.locator('svg')).toHaveCSS('height', '20px')
+  const rootIcon = await system.locator('svg').boundingBox()
+  const childIcon = await nat.locator('svg').boundingBox()
+  expect(childIcon.x + childIcon.width / 2).toBeCloseTo(rootIcon.x + rootIcon.width / 2, 1)
+  expect(await nat.locator('..').evaluate(group => {
+    const guide = getComputedStyle(group, '::before')
+    return { width: guide.width, left: guide.left, content: guide.content }
+  })).toEqual({ width: '1px', left: '8px', content: '""' })
+  await expect(nat).toHaveAttribute('title', 'nat')
+  const collapsed = await guideAlignment(nat)
+  expect(collapsed.indicator).toBeCloseTo(collapsed.guide, 0)
+  const childRow = await nat.boundingBox()
+  expect(childRow.height).toBe(40)
+  expect(childRow.y).toBeGreaterThan((await system.boundingBox()).y)
+  await expect(page.locator('.rail')).toHaveCSS('width', '65px')
+  await expect(page).toHaveURL(/\/$/)
+  await system.press('Space')
+  await expect(nat).toBeHidden()
+  await system.click()
+  await nat.click()
+  await expect(page).toHaveURL(/\/nat$/)
+  await expect(rail.getByRole('button', { name: 'system', exact: true })).toHaveAttribute('aria-expanded', 'true')
+
+  await rail.getByRole('button', { name: 'wan', exact: true }).click()
+  await expect(system).toHaveAttribute('aria-expanded', 'false')
+  await expect(page).toHaveURL(/\/nat$/)
+  const bandwidth = rail.getByRole('link', { name: 'Bandwidth', exact: true })
+  await expect(bandwidth.locator('use')).toHaveAttribute('href', '#icon-bandwidth')
+  await expect(rail.getByRole('link', { name: 'Vitals', exact: true }).locator('use')).toHaveAttribute('href', '#icon-health')
+  await bandwidth.click()
+  await expect(page).toHaveURL(/\/internet\?tab=bandwidth$/)
+  await expect(bandwidth).toHaveAttribute('aria-current', 'page')
+  await rail.getByRole('button', { name: 'settings', exact: true }).click()
+  await expect(page).toHaveURL(/\/internet\?tab=bandwidth$/)
+  await rail.getByRole('link', { name: 'ai diagnostics', exact: true }).click()
+  await expect(page).toHaveURL(/\/ai-diagnostics$/)
+  await rail.getByRole('link', { name: 'overview', exact: true }).click()
+  await expect(page).toHaveURL(/\/$/)
 })
 
 test('system navigation separates conntrack and nat and uses lowercase labels', async ({ page }) => {
@@ -157,20 +273,16 @@ const railGeometry = async page => {
       range.selectNodeContents(element)
       return range.getBoundingClientRect().right
     }
-    const links = [...rail.querySelectorAll('nav a')].filter(link => !link.closest('.nav-sub'))
-    const labelOf = link => link.querySelector('.nav-label')
+    const links = [...rail.querySelectorAll('a, .rail-branch-toggle')].filter(link =>
+      link.closest('nav') && !link.closest('.nav-sub') && link.getBoundingClientRect().width)
+    const labelOf = link => link.querySelector('.nav-label') || link
     const icon = links[0].querySelector('.nav-icon').getBoundingClientRect()
-    const mark = rail.querySelector('.brand-mark').getBoundingClientRect()
-    const brandText = rail.querySelector('.brand-text')
     return {
       width: rect.width, bottom: rect.bottom, inner,
-      header: rail.querySelector('.rail-header').getBoundingClientRect().height,
-      byLabel: Object.fromEntries(links.map(link => [labelOf(link).textContent, link.getBoundingClientRect()])),
+      dockBottom: rail.querySelector('.rail-toggle').getBoundingClientRect().top,
+      byLabel: Object.fromEntries(links.map(link => [link.title, link.getBoundingClientRect()])),
       icon: { width: icon.width, height: icon.height, center: icon.left + icon.width / 2 - rect.left, rightGap: inner - icon.right },
-      markCenter: mark.left + mark.width / 2 - rect.left,
       labelLeft: labelOf(links[0]).getBoundingClientRect().left - rect.left,
-      brandTextLeft: brandText.getBoundingClientRect().left - rect.left,
-      brandTextClipped: brandText.scrollWidth > brandText.clientWidth,
       iconGap: icon.left - rect.left,
       wordGap: inner - Math.max(...links.map(link => textRight(labelOf(link)))),
       iconLefts: links.map(link => link.querySelector('.nav-icon').getBoundingClientRect().left),
@@ -184,34 +296,40 @@ test('rail docks Configuration above Settings in the bottom corner like an activ
   await page.setViewportSize({ width: 1280, height: 900 })
   for (const route of ['/', '/settings', '/ai-diagnostics', '/tree?node=interfaces', '/config']) {
     await page.goto(route)
-    const { byLabel: at, bottom } = await railGeometry(page)
-    expect(Math.abs(at.settings.bottom - bottom), route).toBeLessThanOrEqual(1)
-    expect(Math.abs(at.configuration.bottom - at.settings.top), route).toBeLessThanOrEqual(1)
+    const { byLabel: at, dockBottom: bottom } = await railGeometry(page)
+    if (['/settings', '/ai-diagnostics'].includes(route)) {
+      const last = await page.locator('.nav-dock').getByRole('link', { name: 'ai diagnostics' }).boundingBox()
+      expect(Math.abs(last.y + last.height - bottom), route).toBeLessThanOrEqual(1)
+    } else {
+      expect(Math.abs(at.settings.bottom - bottom), route).toBeLessThanOrEqual(1)
+    }
+    if (route === '/config') {
+      await expect(page.locator('.nav-dock').getByRole('link', { name: 'Tree', exact: true })).toBeVisible()
+      expect(at.configuration.bottom).toBeLessThan(at.settings.top)
+    } else {
+      expect(Math.abs(at.configuration.bottom - at.settings.top), route).toBeLessThanOrEqual(1)
+    }
     expect(at.overview.top, route).toBeLessThan(120)
     expect(at.system.bottom + 40, route).toBeLessThan(at.configuration.top)
   }
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
   const collapsed = await railGeometry(page)
-  expect(collapsed.width).toBe(49)
-  expect(Math.abs(collapsed.byLabel.settings.bottom - collapsed.bottom)).toBeLessThanOrEqual(1)
+  expect(collapsed.width).toBe(65)
+  expect(Math.abs(collapsed.byLabel.settings.bottom - collapsed.dockBottom)).toBeLessThanOrEqual(1)
 })
 
-test('rail icons keep VS Code activity-bar proportions: 24 px icons centred in 48 px items', async ({ page }) => {
+test('rail centres large root icons with 16 px side gaps', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/')
   const at = await railGeometry(page)
-  expect(at.icon).toMatchObject({ width: 24, height: 24 })
+  expect(at.icon).toMatchObject({ width: 32, height: 32 })
   for (const [label, row] of Object.entries(at.byLabel)) expect(row.height, label).toBe(48)
-  expect(at.iconGap).toBe(12)
-  expect(at.labelLeft).toBe(48)
-  expect(at.markCenter).toBe(at.icon.center)
-  expect(at.brandTextLeft).toBe(at.labelLeft)
-  expect(at.brandTextClipped).toBe(false)
+  expect(at.iconGap).toBe(16)
+  expect(at.labelLeft).toBe(64)
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
   const collapsed = await railGeometry(page)
-  expect(collapsed.inner).toBe(48)
+  expect(collapsed.inner).toBe(64)
   expect(collapsed.icon.rightGap).toBe(collapsed.iconGap)
-  expect(collapsed.markCenter).toBe(collapsed.icon.center)
 })
 
 test('rail is as narrow as its widest word allows, with equal gaps beside icon and word', async ({ page }) => {
@@ -220,13 +338,16 @@ test('rail is as narrow as its widest word allows, with equal gaps beside icon a
   const home = await railGeometry(page)
   expect(home.width).toBeLessThan(200)
   expect(new Set(home.iconLefts).size).toBe(1)
-  // The bold current Configuration label is the only state that is allowed to widen the rail.
   for (const route of ['/', '/tree?node=interfaces', '/tree?node=interfaces%20ethernet%20eth0', '/system', '/settings', '/config']) {
     await page.goto(route)
     const at = await railGeometry(page)
     expect(Math.abs(at.wordGap - at.iconGap), route).toBeLessThanOrEqual(1)
     expect(at.overflowX, route).toBeLessThanOrEqual(0)
-    if (route !== '/config') expect(at.width, route).toBeCloseTo(home.width, 1)
+    if (route === '/config') {
+      expect(at.width - home.width).toBeLessThanOrEqual(3)
+    } else {
+      expect(at.width, route).toBeCloseTo(home.width, 1)
+    }
     for (const right of at.subRights) expect(right, route).toBeLessThanOrEqual(at.inner - at.iconGap + 0.5)
   }
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
@@ -236,13 +357,11 @@ test('rail is as narrow as its widest word allows, with equal gaps beside icon a
 test('rail keeps the docked pair visible while the top cluster scrolls on short windows', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/tree?node=interfaces')
-  const tall = await railGeometry(page)
   await page.setViewportSize({ width: 1280, height: 420 })
   const before = await railGeometry(page)
-  expect(before.header).toBe(tall.header)
   expect(before.byLabel.settings.bottom).toBeLessThanOrEqual(420)
   expect(Math.abs(before.byLabel.configuration.bottom - before.byLabel.settings.top)).toBeLessThanOrEqual(1)
-  await page.locator('.rail nav').evaluate(nav => { nav.scrollTop = nav.scrollHeight })
+  await page.getByRole('navigation', { name: 'Main navigation' }).evaluate(nav => { nav.scrollTop = nav.scrollHeight })
   const after = await railGeometry(page)
   expect(after.byLabel.settings.bottom).toBeLessThanOrEqual(420)
   expect(after.byLabel.system.bottom).toBeLessThanOrEqual(after.byLabel.configuration.top + 1)
@@ -325,7 +444,6 @@ test('topology evidence deep links and example journal replay work', async ({ pa
 
 test('zone matrix and offload meters open the corresponding evidence', async ({ page }) => {
   await page.goto('/firewall')
-  await page.getByRole('link', { name: 'Zone matrix' }).click()
   const matrix = page.getByRole('region', { name: 'Zone matrix' })
   await matrix.getByRole('link', { name: 'WAN → LAN · mixed +2' }).click()
   await expect(page.getByText('Showing example rules for')).toContainText('WAN → LAN')
