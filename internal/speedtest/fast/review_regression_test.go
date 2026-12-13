@@ -518,6 +518,49 @@ func TestTargetRefreshWaitHonorsContext(t *testing.T) {
 	}
 }
 
+func TestRequestsInFlightAtPhaseStopAreNotFailures(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/netflix/speedtest/v2" {
+			fmt.Fprintf(writer, `{"client":{},"targets":[{"url":%q,"location":{}}]}`, server.URL+"/speedtest?"+testSignedQuery)
+			return
+		}
+		var first, last int64
+		if _, err := fmt.Sscanf(request.URL.Path, "/speedtest/range/%d-%d", &first, &last); err != nil {
+			t.Errorf("range path=%q", request.URL.Path)
+			return
+		}
+		writer.Header().Set("Content-Length", fmt.Sprint(last-first+1))
+		chunk := make([]byte, 1024)
+		for left := last - first + 1; left > 0 && request.Context().Err() == nil; left -= int64(len(chunk)) {
+			if _, err := writer.Write(chunk[:min(left, int64(len(chunk)))]); err != nil {
+				return
+			}
+			writer.(http.Flusher).Flush()
+			time.Sleep(2 * time.Millisecond)
+		}
+	}))
+	defer server.Close()
+	cfg := defaultOptions()
+	cfg.NoLatency = true
+	cfg.MinDuration, cfg.MaxDuration = time.Second, time.Second
+	cfg.discoveryEndpoint = server.URL + "/netflix/speedtest/v2"
+	writer, _ := output.New("json", io.Discard, io.Discard)
+	transport := testTransport(t, server)
+	transport.overall = time.Minute
+	run := &runner{cfg: cfg, transport: transport, budget: newByteBudget(cfg), writer: writer}
+	final, err := run.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Download.StopReason != "max_duration" || final.Download.Requests.Failed != 0 || len(final.Download.PartialErrors) != 0 {
+		t.Fatalf("stop=%s requests=%+v errors=%+v", final.Download.StopReason, final.Download.Requests, final.Download.PartialErrors)
+	}
+	if final.Status != "complete" {
+		t.Fatalf("a phase that reached its own stop rule is complete, got %s", final.Status)
+	}
+}
+
 func TestBudgetTruncationAndNestedErrorsArePartial(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

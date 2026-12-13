@@ -236,6 +236,11 @@ func (r *Runner) runSample(ctx context.Context, phase int, direction Direction, 
 		var httpError *HTTPError
 		if r.cfg.Mode == "public" && errors.As(err, &httpError) && httpError.Status == http.StatusTooManyRequests && attempt < 3 {
 			delay := retryDelay(httpError.RetryAfter, time.Now().UTC())
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay {
+				// Waiting out the limit would only run out the clock.
+				r.stop("rate_limited")
+				return final
+			}
 			r.progressf("phase=%d direction=%s public_429_retry=%d delay=%s", phase, direction, attempt+1, delay)
 			if sleepErr := sleepContext(ctx, delay); sleepErr != nil {
 				r.recordError(sleepErr, phase, direction, false)
@@ -462,7 +467,7 @@ func (r *Runner) Run(ctx context.Context) Result {
 		result.Status = "complete"
 	} else {
 		result.Stop.Partial = true
-		if reason == "interrupted" || reason == "max_duration" || reason == "local_byte_budget" {
+		if reason == "interrupted" || reason == "max_duration" || reason == "local_byte_budget" || reason == "rate_limited" {
 			result.Status = "partial"
 		} else {
 			result.Status = "error"

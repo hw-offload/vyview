@@ -8,12 +8,13 @@ import (
 	"time"
 )
 
+// The web client widens to 12 streams through ping-cf-N.waveform.com, which
+// challenges non-browser clients, so the engine stays on its six Cloudflare
+// streams and lets the block grow to the cap instead.
 const (
-	adaptiveInitialStreams   = 6
-	adaptiveMaximumStreams   = 12
+	adaptiveStreams          = 6
 	adaptiveInitialBlock     = 10000.0
 	adaptiveGrowthThreshold  = 1.8
-	adaptiveTransitionBytes  = 15000000 * 6
 	adaptiveBlockCap         = 25000000.0
 	adaptiveResizeEvery      = 10
 	adaptiveResizeMultiplier = 3.0
@@ -39,7 +40,7 @@ func runEstimation(ctx context.Context, initialUpdate time.Duration, baseline ba
 	if zeroTime <= 0 || math.IsNaN(zeroTime) || math.IsInf(zeroTime, 0) {
 		return nil, fmt.Errorf("invalid zero-request baseline %.6fms", zeroTime)
 	}
-	streams := adaptiveInitialStreams
+	streams := adaptiveStreams
 	updateMS := float64(initialUpdate) / float64(time.Millisecond)
 	targetMS, updateMS := adaptiveTarget(zeroTime, streams, updateMS)
 	block := adaptiveInitialBlock
@@ -74,7 +75,7 @@ func runEstimation(ctx context.Context, initialUpdate time.Duration, baseline ba
 			RoundedBlock:  int64(math.Round(block)),
 			Branch:        "probe",
 		}
-		if streams == adaptiveMaximumStreams && block*float64(streams) > adaptiveBlockCap*adaptiveMaximumStreams {
+		if block > adaptiveBlockCap {
 			block = adaptiveBlockCap
 			entry.ProposedBlock = block
 			entry.RoundedBlock = adaptiveBlockCap
@@ -83,21 +84,8 @@ func runEstimation(ctx context.Context, initialUpdate time.Duration, baseline ba
 			diagnostics.FinalBranch = entry.Branch
 			break
 		}
-		if block*float64(streams) > adaptiveTransitionBytes {
-			block *= float64(streams) / adaptiveMaximumStreams
-			streams = adaptiveMaximumStreams
-			targetMS, updateMS = adaptiveTarget(zeroTime, streams, updateMS)
-			entry.Streams = streams
-			entry.TargetMS = targetMS
-			entry.UpdateMS = updateMS
-			entry.ProposedBlock = block
-			entry.RoundedBlock = int64(math.Round(block))
-			entry.Branch = "transition_12_streams"
-		}
 		if ratio < adaptiveGrowthThreshold {
-			if entry.Branch != "transition_12_streams" {
-				entry.Branch = "ratio_below_growth_threshold"
-			}
+			entry.Branch = "ratio_below_growth_threshold"
 			diagnostics.Iterations = append(diagnostics.Iterations, entry)
 			diagnostics.FinalBranch = entry.Branch
 			break

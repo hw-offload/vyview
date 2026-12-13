@@ -418,13 +418,18 @@ const bandwidthPoints = 96
 
 // bandwidthSection lists every configured provider with its newest usable
 // result and charted history; download is drawn below the centerline, upload
-// above. Until this process measures a provider, or when its latest run
-// failed, the row shows the last result kept in the ring.
+// above. A provider finished in the run in progress shows that result, and it
+// joins the chart, before the run ends. Until this process measures a provider,
+// or when its latest run failed, the row shows the last result kept in the ring.
 func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
 	sec := demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "History"}}
 	latest := map[string]wan.SpeedResult{}
 	for _, r := range s.Latest.Results {
 		latest[r.Provider] = r
+	}
+	current := map[string]bool{}
+	for _, r := range s.Current {
+		latest[r.Provider], current[r.Provider] = r, true
 	}
 	now := time.Now()
 	for _, name := range s.Providers {
@@ -437,6 +442,10 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 		r, measured := latest[name]
 		if measured {
 			rec.Status, rec.Detail = speedOutcome(r)
+		}
+		if current[name] && r.Usable() {
+			hist = append(hist[:len(hist):len(hist)], ring.SpeedSample{At: r.At, DownBps: r.DownBps, UpBps: r.UpBps})
+			hist = hist[max(0, len(hist)-bandwidthPoints):]
 		}
 		switch {
 		case measured && r.Usable():

@@ -18,6 +18,14 @@ var (
 	errBodyStalled   = errors.New("response body made no progress before request timeout")
 )
 
+// transferStatusError is a throughput response outside 2xx. Its body is not
+// payload, so the transfer counts as failed rather than as throughput.
+type transferStatusError int
+
+func (e transferStatusError) Error() string {
+	return fmt.Sprintf("transfer response HTTP status %d (expected 2xx)", int(e))
+}
+
 func classifyError(err error) string {
 	if err == nil {
 		return ""
@@ -31,6 +39,13 @@ func classifyError(err error) string {
 		return "cancelled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "request_timeout"
+	}
+	var transferStatus transferStatusError
+	if errors.As(err, &transferStatus) {
+		if transferStatus == http.StatusTooManyRequests {
+			return "rate_limited"
+		}
+		return "http_status"
 	}
 	var statusError latencyStatusError
 	if errors.As(err, &statusError) {
