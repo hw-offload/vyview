@@ -58,7 +58,7 @@ Never:
 
 Once changes are staged, deploy them to the user's AMD64 test router without waiting to be asked, and present the staged diff together with the running build. Deploying is not a commit or push; the Git rules still apply.
 
-- Build the exact staged tree, never the working tree: export it with `git checkout-index -a --prefix=<tmp>/`, then run the linux/amd64 `go build` line of `release-binaries` in `<tmp>` (skip its `css` prerequisite). Generated assets are tracked, so regenerate them with `make css` and stage them first.
+- Build the exact staged tree, never the working tree: export it with `git checkout-index -a --prefix=<tmp>/`, then run the linux/amd64 `go build` line of `release-binaries` in `<tmp>` (skip its `css` prerequisite) with `$(LDFLAGS)` expanded for `VERSION=<last tag>+tree.<12-hex tree id>`; the export has no `.git`, so it would otherwise report `dev`. Generated assets are tracked, so regenerate them with `make css` and stage them first.
 - The build is static, `-trimpath` and reproducible under the pinned toolchain. If its SHA-256 equals the digest already running on the router, the staged tree is already deployed: say so instead of redeploying.
 - Upload over SSH, compare SHA-256 before and after install, and install as `vyview-tree-<12-hex tree id>` in `/usr/local/lib/vyview-amd64-preview/`. Keep the previous binaries as rollback.
 - Preflight the new binary on a scratch loopback port, then replace only the transient `vyview-native-preview-*` web units, recreating each with its existing flags and hardening (non-root user, `ProtectSystem=strict`, `NoNewPrivileges`, `UMask=0077`, `MemoryMax`). Leave the probe unit and the permanent VyOS configuration alone. Redeploys keep the existing expiry; no web unit outlives the probe.

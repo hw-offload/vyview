@@ -496,7 +496,7 @@ html[data-rail="collapsed"] .rail nav a {
 
 .breadcrumb {
   display: flex;
-  min-width: 0;
+  min-width: min-content;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
   gap: 9px;
@@ -507,6 +507,7 @@ html[data-rail="collapsed"] .rail nav a {
 
 .breadcrumb strong {
   color: var(--text);
+  overflow-wrap: normal;
 }
 
 .demo-badge,
@@ -533,6 +534,48 @@ html[data-rail="collapsed"] .rail nav a {
 .demo-badge.live-badge {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.build {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.top-actions .version-chip {
+  max-width: 18ch;
+  overflow: hidden;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: 400 var(--type-caption)/1.4 "IBM Plex Mono", ui-monospace, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-actions a.version-chip:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.top-actions .update-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--info) 55%, var(--border));
+  background: color-mix(in srgb, var(--info) 12%, var(--surface-2));
+  color: var(--info);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.top-actions .update-chip:hover {
+  background: color-mix(in srgb, var(--info) 22%, var(--surface-2));
 }
 
 .config-find {
@@ -1380,6 +1423,10 @@ td {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.top-actions {
+  justify-content: flex-end;
 }
 
 .top-actions kbd {

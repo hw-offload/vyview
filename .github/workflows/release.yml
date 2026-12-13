@@ -84,13 +84,31 @@ jobs:
 
       # -buildvcs=false keeps the digest equal to a build of the same tree
       # exported without .git, so releases can be compared with deployments.
+      # VERSION is stamped into the binary and compared with version.json.
       - name: Build release binaries
         run: |
           rm -rf dist
-          GOFLAGS=-buildvcs=false make -o css release-binaries
+          GOFLAGS=-buildvcs=false make -o css release-binaries VERSION="$TAG"
           make sbom
           cp LICENSE NOTICE dist/
-          (cd dist && sha256sum LICENSE NOTICE go-sbom.json npm-sbom.json >> SHA256SUMS && cat SHA256SUMS)
+
+      # version.json is the update feed: the VyOS update-check shape
+      # ([0].version, [0].url, [0].timestamp) plus per-architecture assets.
+      # vyview reads it from releases/latest/download/version.json.
+      - name: Write the update feed and checksums
+        run: |
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          stamp=$(TZ=UTC0 git for-each-ref --format='%(taggerdate:format-local:%Y-%m-%dT%H:%M:%SZ)' "refs/tags/$TAG")
+          [[ -n "$stamp" ]] || stamp=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "refs/tags/$TAG")
+          asset() {
+            jq -n --arg url "$base/download/$TAG/vyview-linux-$1" --arg sha256 "$(sha256sum "dist/vyview-linux-$1" | cut -d' ' -f1)" '{url: $url, sha256: $sha256}'
+          }
+          jq -n --arg version "$TAG" --arg url "$base/tag/$TAG" --arg timestamp "$stamp" \
+            --argjson amd64 "$(asset amd64)" --argjson arm64 "$(asset arm64)" \
+            '[{version: $version, url: $url, timestamp: $timestamp, assets: {"linux-amd64": $amd64, "linux-arm64": $arm64}}]' > dist/version.json
+          jq -e --arg tag "$TAG" '.[0].version == $tag and (.[0].timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' dist/version.json >/dev/null
+          cat dist/version.json
+          (cd dist && sha256sum LICENSE NOTICE go-sbom.json npm-sbom.json version.json >> SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/attest-build-provenance@v4
         with:
@@ -127,10 +145,13 @@ jobs:
           [[ "$(uname -m)" == "$MACHINE" ]]
           file "vyview-linux-$ARCH" | grep -q 'statically linked'
           chmod +x "vyview-linux-$ARCH"
-          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 & pid=$!
+          reported=$("./vyview-linux-$ARCH" -version)
+          [[ "$reported" == "vyview $TAG" ]] || { echo "::error::-version printed '$reported', want 'vyview $TAG'."; exit 1; }
+          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 -update-url none & pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for _ in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 1; done
-          curl -fsS -o /dev/null -w "page %{http_code}\n" http://127.0.0.1:18080/
+          curl -fsS -o page.html -w "page %{http_code}\n" http://127.0.0.1:18080/
+          grep -qF ">$TAG</a>" page.html || { echo "::error::The header does not show $TAG."; exit 1; }
           curl -fsS -o /dev/null -w "asset %{http_code}\n" http://127.0.0.1:18080/assets/app.css
 
   publish:
@@ -189,7 +210,7 @@ jobs:
             echo '```'
             cat dist/SHA256SUMS
             echo '```'
-            echo "Static, stripped (\`-trimpath -s -w\`) and reproducible with Go $go_version from tag \`$TAG\`: \`GOFLAGS=-buildvcs=false make -o css release-binaries\`."
+            echo "Static, stripped (\`-trimpath -s -w\`) and reproducible with Go $go_version from tag \`$TAG\`: \`GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=$TAG\`."
           } >> body.md
           echo "TITLE=$title" >> "$GITHUB_ENV"
 
@@ -205,3 +226,15 @@ jobs:
           gh release download "$TAG" --dir published
           (cd published && sha256sum -c SHA256SUMS)
           gh release view "$TAG" --json url,isDraft,isPrerelease --jq '"\(.url) draft=\(.isDraft) prerelease=\(.isPrerelease)"'
+
+      - name: Check the update feed that running vyview builds poll
+        if: ${{ !contains(env.TAG, '-') }}
+        run: |
+          feed="$GITHUB_SERVER_URL/$GH_REPO/releases/latest/download/version.json"
+          for _ in $(seq 12); do
+            latest=$(curl -fsSL "$feed" | jq -r '.[0].version' || true)
+            [[ "$latest" == "$TAG" ]] && { echo "$feed -> $latest"; exit 0; }
+            sleep 10
+          done
+          echo "::error::$feed reports '${latest:-nothing}', not $TAG."
+          exit 1

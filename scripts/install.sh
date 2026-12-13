@@ -24,6 +24,7 @@ INTERVAL="${VYVIEW_INTERVAL:-500ms}"
 DATA_DIR=""
 PERSIST_UPGRADE=1
 SKIP_NGINX=0
+UPDATE_CHECK=1
 UNINSTALL=0
 NETSPEED_SRC="${VYVIEW_NETSPEED:-}"
 SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
@@ -56,6 +57,7 @@ Options:
                       Comma-separated netspeed providers (default: all six)
   --speedtest-interval <dur>
                       Bandwidth test interval, e.g. 1h or 6h (default: 1h)
+  --no-update-check   Do not poll GitHub for newer vyview releases
   --no-persist        Do not install /config/user-data upgrade survival hook
   --skip-nginx        Do not modify VyOS service https Nginx configuration
   --uninstall         Remove vyview services, binary, Nginx snippet, and boot hook
@@ -79,6 +81,7 @@ while [ $# -gt 0 ]; do
     --netspeed)   NETSPEED_SRC="${2:-}"; shift 2 ;;
     --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
     --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
+    --no-update-check) UPDATE_CHECK=0; shift ;;
     --no-persist) PERSIST_UPGRADE=0; shift ;;
     --skip-nginx) SKIP_NGINX=1; shift ;;
     --uninstall)  UNINSTALL=1; shift ;;
@@ -396,7 +399,8 @@ EOF
   # netspeed runs inside this unit's cgroup with GOMEMLIMIT=64MiB; with waveform the unit peaked
   # at 148 MB (about 250 MB for waveform alone without the limit). OOMPolicy=continue keeps the dashboard up if a child is
   # OOM-killed anyway; vyview marks netspeed as the preferred victim.
-  local speed_flags="" memory_max="64M"
+  local speed_flags="" memory_max="64M" update_flags=""
+  [ "$UPDATE_CHECK" -eq 1 ] || update_flags=" -update-url none"
   if [ -n "$NETSPEED_SRC" ]; then
     speed_flags="$(speedtest_flags - "$NETSPEED_PATH")"
     memory_max="96M"
@@ -418,7 +422,7 @@ Group=${run_group}
 ${supp_groups:+SupplementaryGroups=${supp_groups}}
 RuntimeDirectory=vyview-web
 RuntimeDirectoryMode=0755
-ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval ${INTERVAL} -auth ${AUTH_MODE} -data-path ${ddir}/vyview.ring${speed_flags}
+ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval ${INTERVAL} -auth ${AUTH_MODE} -data-path ${ddir}/vyview.ring${speed_flags}${update_flags}
 Restart=on-failure
 RestartSec=3s
 AmbientCapabilities=
@@ -569,7 +573,8 @@ install_upgrade_persistence() {
     curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" -o "${CONFIG_PERSIST_DIR}/install.sh" 2>/dev/null && chmod 0755 "${CONFIG_PERSIST_DIR}/install.sh" || true
   fi
 
-  local speed_args=""
+  local speed_args="" update_args=""
+  [ "$UPDATE_CHECK" -eq 1 ] || update_args=" --no-update-check"
   if [ -n "$NETSPEED_SRC" ]; then
     if [ "$(realpath "$NETSPEED_PATH")" != "$(realpath -m "${CONFIG_PERSIST_DIR}/netspeed")" ]; then
       install -m 0755 "$NETSPEED_PATH" "${CONFIG_PERSIST_DIR}/netspeed"
@@ -588,7 +593,7 @@ install_upgrade_persistence() {
   cat >> "$BOOTUP_SCRIPT" <<EOF
 # BEGIN VYVIEW
 if [ ! -x ${BIN_PATH} ] && [ -x ${CONFIG_PERSIST_DIR}/install.sh ] && [ -x ${CONFIG_PERSIST_DIR}/vyview ]; then
-  ${CONFIG_PERSIST_DIR}/install.sh --local ${CONFIG_PERSIST_DIR}/vyview --auth ${AUTH_MODE} --interval ${INTERVAL}${speed_args} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
+  ${CONFIG_PERSIST_DIR}/install.sh --local ${CONFIG_PERSIST_DIR}/vyview --auth ${AUTH_MODE} --interval ${INTERVAL}${speed_args}${update_args} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
 fi
 # END VYVIEW
 EOF
@@ -613,6 +618,12 @@ main() {
   else
     log "Installing vyview (${arch}, release=${VERSION}, repo=${REPO})..."
     src_bin="$(download_release_binary "$arch")"
+  fi
+
+  if [ "$UPDATE_CHECK" -eq 0 ]; then
+    # Releases before the update check reject -update-url and would leave the unit failing.
+    "$src_bin" -version >/dev/null 2>&1 ||
+      die "--no-update-check needs a vyview build that has the update check (\`vyview -version\` must run)"
   fi
 
   setup_storage "$ddir" "$run_user" "$run_group"

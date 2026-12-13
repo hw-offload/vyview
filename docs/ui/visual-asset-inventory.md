@@ -85,6 +85,7 @@ Use the same identity in the rail, command palette, mobile navigation, page head
 | `icon-sidebar-collapse` | Collapse rail | Desktop shell |
 | `icon-sidebar-expand` | Expand rail | Collapsed shell |
 | `icon-external-link` | Arrow leaving square | External documentation |
+| `icon-update` | Arrow rising out of an outline (Carbon `upgrade`) | Header chip: newer vyview release available |
 | `icon-permalink` | Chain link | Share page, event, selected drawer |
 | `icon-pin` | Pin | Save view / pin topology node |
 | `icon-unpin` | Pin with removal indicator | Remove local pin |

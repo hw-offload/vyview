@@ -2,11 +2,14 @@ package demo
 
 import (
 	"context"
+	"html"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mihakralj/vyview/internal/release"
 )
 
 type testProvider struct{ Fixtures }
@@ -162,5 +165,56 @@ func TestAssetCachingHeaders(t *testing.T) {
 	handler.ServeHTTP(fontRec, httptest.NewRequest("GET", "/assets/fonts/IBMPlexSans-Regular.woff2", nil))
 	if !strings.Contains(fontRec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("expected immutable Cache-Control for font, got %q", fontRec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestTopbarShowsBuildAndNewerRelease(t *testing.T) {
+	const tag = "https://github.com/mihakralj/vyview/releases/tag/"
+	status := release.Status{Current: "v0.1.6", Latest: "v0.1.7", URL: tag + "v0.1.7", Available: true}
+	handler, err := HandlerWithOptions(Fixtures{}, Options{Release: func() release.Status { return status }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topbar := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: got %d", path, rec.Code)
+		}
+		_, rest, _ := strings.Cut(rec.Body.String(), `<header class="topbar">`)
+		bar, _, _ := strings.Cut(rest, "</header>")
+		return html.UnescapeString(bar)
+	}
+	for _, path := range []string{"/", "/interfaces", "/internet"} {
+		bar := topbar(path)
+		for _, want := range []string{
+			`<a class="version-chip" href="` + tag + `v0.1.6"`, `>v0.1.6</a>`,
+			`<a class="update-chip" data-update-available href="` + tag + `v0.1.7" target="_blank" rel="noopener noreferrer"`,
+			`aria-label="vyview v0.1.7 is available; running v0.1.6. Release notes open in a new tab."`,
+			`#icon-update`, `v0.1.7 available`,
+		} {
+			if !strings.Contains(bar, want) {
+				t.Errorf("%s topbar missing %q:\n%s", path, want, bar)
+			}
+		}
+	}
+
+	status = release.Status{Current: "v0.1.7", Latest: "v0.1.7", URL: tag + "v0.1.7"}
+	if bar := topbar("/"); strings.Contains(bar, "data-update-available") || !strings.Contains(bar, `>v0.1.7</a>`) {
+		t.Errorf("up-to-date build shows an update or hides its version:\n%s", bar)
+	}
+
+	status = release.Status{Current: "v0.1.6+tree.07d86b206330", Latest: "v0.1.6", URL: tag + "v0.1.6"}
+	if bar := topbar("/"); !strings.Contains(bar, `<span class="version-chip" title="vyview v0.1.6+tree.07d86b206330`) || strings.Contains(bar, "data-update-available") {
+		t.Errorf("unpublished build must show its version without a release link:\n%s", bar)
+	}
+
+	handler, err = Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bar := topbar("/"); !strings.Contains(bar, `class="version-chip"`) || !strings.Contains(bar, ">"+release.Version+"<") {
+		t.Errorf("default handler omits the running build %q:\n%s", release.Version, bar)
 	}
 }

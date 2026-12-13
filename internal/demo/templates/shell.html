@@ -60,6 +60,10 @@
   <div class="top-actions">
     <a data-search-link href="{{.SearchURL}}">Search <kbd>Ctrl K</kbd></a>
     <span class="demo-badge{{if .Live}} live-badge{{end}} font-semibold" {{if .Live}}data-live-badge{{end}}>{{template "status-icon" "info"}} {{if .Live}}Live{{else}}Demo data{{end}}</span>
+    <span class="build">
+      {{if .VersionURL}}<a class="version-chip" href="{{.VersionURL}}" target="_blank" rel="noopener noreferrer" title="{{.VersionNote}}">{{.Version}}</a>{{else}}<span class="version-chip" title="{{.VersionNote}}">{{.Version}}</span>{{end}}
+      {{if .UpdateURL}}<a class="update-chip" data-update-available href="{{.UpdateURL}}" target="_blank" rel="noopener noreferrer" title="{{.VersionNote}}" aria-label="vyview {{.UpdateVersion}} is available; running {{.Version}}. Release notes open in a new tab."><svg class="status-icon" aria-hidden="true" focusable="false"><use href="#icon-update"></use></svg> {{.UpdateVersion}} available</a>{{end}}
+    </span>
     {{if .User}}<div class="account-controls">
       <span class="account-name" title="{{.User}}">{{.User}}</span>
       {{if .LogoutCSRF}}<form method="post" action="/logout" class="logout-form">

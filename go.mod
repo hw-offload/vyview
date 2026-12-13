@@ -5,6 +5,7 @@ go 1.26.12
 require (
 	github.com/mozilla-ai/any-llm-go v0.10.0
 	github.com/openai/openai-go v1.12.0
+	golang.org/x/mod v0.43.0
 )
 
 tool (
@@ -59,7 +60,6 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
-	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
