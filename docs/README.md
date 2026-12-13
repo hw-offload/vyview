@@ -80,6 +80,7 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [Operate IA Research](reviews/operate-ia-research.md) | Historical digest of home-router scenario research; its evidence still informs Overview and the four lenses, while its eight-section rail is superseded. |
 | [VyOS-Native IA Research](reviews/vyos-native-ia-research.md) | Review of the VyOS-native sitemap proposal, representative op-mode source checks, adopted and adapted rules, evidence limits, and migration gates. |
 | [Chart Design Research](reviews/chart-design-research.md) | Findings and vyview decisions from the chart selection and visual-craft report, including quantitative-integrity rules, accessibility, responsive behavior, and evidence limits. |
+| [Firewall Dashboard Principles Analysis](reviews/firewall-dashboard-principles-analysis.md) | Mapping of a generic firewall-dashboard design brief (pfSense, FortiGate, PAN-OS, ASDM, SonicWall) onto the specs: coverage table, adapted and rejected items, and unverified statistics. |
 | [Feedback Log — @Haico](reviews/feedback-haico.md) | Incorporation log for `@Haico`'s 25-point OT/prosumer review of the brief and `v0.1.0-demo`. |
 | [Feedback Log — @Daegara](reviews/feedback-daegara.md) | Incorporation and cross-correlation log for `@Daegara`'s reviews of the tech stack, storage format, and `v0.1.0-demo`. |
 
@@ -94,4 +95,5 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [NetPulse Demo Analysis](reference/netpulse-demo-analysis.md) | Third-party OpenWrt dashboard analysis: IA, page patterns, visual language, API surface, and takeaways for vyview; links to the public demo instead of storing third-party screenshots. |
 | [Monitoring Gap Brief](reference/monitoring-gap-brief.md) | External brief on what ntopng, btop, Netdata, OPNsense Insight and router peers collect; two-plane (hardware offload vs kernel) model and a prioritized P0–P2 gap list. Plan cells are unverified. |
 | [Overview Benchmark Brief](reference/overview-benchmark-brief.txt) | Verbatim external brief behind the Overview Benchmark Analysis (plain text). |
+| [Firewall Dashboard Principles Brief](reference/firewall-dashboard-principles-brief.md) | Verbatim external brief "Universal Firewall Dashboard Design Principles" behind the Firewall Dashboard Principles Analysis. Several of its statistics are unverified. |
 | `docs/reference/mockups/` | Visual screen mockups `m01-overview.png` through `m16-topology.png` (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |

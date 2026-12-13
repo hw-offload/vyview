@@ -108,6 +108,8 @@ mise exec -- make browser
 
 `make check` builds the demo's UnoCSS utilities and tests static Go cross-compilation for Linux `arm64` and `amd64`. `mise exec -- make security` runs `govulncheck` and `npm audit`; `mise exec -- make sbom` writes CycloneDX inventories under `dist/`.
 
+[`.mcp.json`](.mcp.json) registers the [gopls MCP server](https://go.dev/gopls/features/mcp) for coding agents that read it, such as GitHub Copilot CLI and Claude Code. It runs `gopls mcp`, so install `gopls` on your PATH with `go install golang.org/x/tools/gopls@latest`.
+
 ## Documentation
 
 All architecture specifications, UI standards, page specs, roadmap milestones, review logs, and original reference mockups are organized under **[docs/README.md](docs/README.md)**:

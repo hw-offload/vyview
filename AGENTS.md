@@ -45,7 +45,7 @@ Never:
 - Before calling a defect pre-existing, prove it (`git log -S`, `git merge-base --is-ancestor`).
 - Counts, versions and totals are derived state; inspect the source instead of recording them in agent files.
 - Work through plan stages without pausing at a successful stage boundary. Stop for a real fork (state your recommendation).
-- Search with `rg`. Edit with an edit tool, not shell rewrites.
+- Search with `rg`. For Go symbols, references, package APIs and diagnostics, prefer the `gopls` MCP tools registered in `.mcp.json`. Edit with an edit tool, not shell rewrites.
 
 ## Git
 
