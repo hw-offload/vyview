@@ -2,22 +2,6 @@ package demo
 
 import "context"
 
-// demoSpeedtestSeries is an illustrative day of hourly speed-test medians in Mb/s.
-func demoSpeedtestSeries() *Series {
-	return &Series{
-		Title:      "Bandwidth history · median of providers",
-		Unit:       "Mb/s",
-		Max:        1000,
-		Points:     []int{912, 904, 921, 918, 897, 930, 925, 911, 642, 588, 701, 866, 903, 915, 920, 908, 899, 910, 874, 822, 790, 861, 905, 914},
-		TX:         []int{884, 879, 890, 886, 872, 893, 889, 880, 803, 776, 812, 861, 877, 885, 888, 880, 874, 882, 860, 841, 829, 858, 879, 886},
-		Annotation: "Hourly speed tests",
-		RXLabel:    "Download",
-		TXLabel:    "Upload",
-		Metric:     "wan:speedtest",
-		Mode:       "btop",
-	}
-}
-
 // WANVitals returns illustrative key vitals; addresses use documentation ranges.
 func (Fixtures) WANVitals(_ context.Context, scenario string) (WANVitals, error) {
 	if scenario == "unavailable" {

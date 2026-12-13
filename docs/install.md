@@ -437,4 +437,4 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 
 ### 12.3 Check the Results
 
-Open **WAN → Vitals**. The **Download** and **Upload** cards show the medians of the latest run, and **Bandwidth by provider** lists each provider's download, upload, latency, data transferred, and result: complete, partial with the reason the provider stopped, or failed with its error. A partial result still counts toward the medians. The **Bandwidth history** chart plots one point per run.
+Open **WAN → Vitals**. The **Download** and **Upload** cards show the medians of the latest run, and **Bandwidth by provider** lists each provider's download, upload, latency, data transferred, and result: complete, partial with the reason the provider stopped, or failed with its error. A partial result still counts toward the medians.

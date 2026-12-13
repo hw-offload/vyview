@@ -732,10 +732,6 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		}
 		page.Sections = append([]demo.Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
 		page.Vitals = demo.WANVitalsPlaceholder()
-		if page.Series == nil {
-			page.Series = map[string]*demo.Series{}
-		}
-		page.Series["vitals"] = &demo.Series{Title: "Bandwidth history · median of providers", Unit: "bps", Metric: "wan:speedtest", Mode: "btop"}
 		return page, nil
 	case path == "/settings":
 		return demo.Page{
