@@ -1,73 +1,18 @@
 package wan
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	"github.com/mihakralj/vyview/internal/speedtest"
+	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
-const (
-	instrumentationSchema = "netspeed.instrumentation.v1"
-	maxStderrTail         = 16 << 10
-)
-
-// SpeedProvider is one netspeed subcommand with bounded data volume and runtime.
-type SpeedProvider struct {
-	Name    string
-	Args    []string
-	Timeout time.Duration
-}
-
-// speedProviders is the default hourly set, in run order.
-var speedProviders = []SpeedProvider{
-	{Name: "ookla", Args: []string{"ookla", "--format", "json"}, Timeout: 3 * time.Minute},
-	{Name: "fast", Args: []string{"fast", "--format", "json", "--max-total-bytes", "400000000"}, Timeout: 3 * time.Minute},
-	{Name: "fastly", Args: []string{"fastly", "--format", "json", "--max-payload-size", "25m"}, Timeout: 3 * time.Minute},
-	{Name: "cloudflare", Args: []string{"cloudflare", "--format", "json", "--max-total-bytes", "1000000000", "--max-duration", "90s"}, Timeout: 3 * time.Minute},
-	{Name: "mlab", Args: []string{"mlab", "--format", "json"}, Timeout: 3 * time.Minute},
-	{Name: "waveform", Args: []string{"waveform", "--format", "json", "--max-duration", "2m"}, Timeout: 3 * time.Minute},
-}
-
-// SelectSpeedProviders resolves a comma-separated provider list; empty means all.
-func SelectSpeedProviders(list string) ([]SpeedProvider, error) {
-	if strings.TrimSpace(list) == "" {
-		return append([]SpeedProvider(nil), speedProviders...), nil
-	}
-	var out []SpeedProvider
-	seen := map[string]bool{}
-	for _, name := range strings.Split(list, ",") {
-		name = strings.TrimSpace(name)
-		var found *SpeedProvider
-		for i := range speedProviders {
-			if speedProviders[i].Name == name {
-				found = &speedProviders[i]
-			}
-		}
-		if found == nil {
-			return nil, fmt.Errorf("unknown speed-test provider %q", name)
-		}
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, *found)
-		}
-	}
-	return out, nil
-}
-
-// SpeedResult is the final instrumentation event of one provider run.
+// SpeedResult is the final snapshot of one provider run.
 type SpeedResult struct {
 	Provider   string
 	Status     string // complete, partial, error
@@ -125,53 +70,37 @@ func median(v []float64) float64 {
 	return (v[mid-1] + v[mid]) / 2
 }
 
-type instrumentationEvent struct {
-	Schema     string  `json:"schema_version"`
-	Status     string  `json:"status"`
-	StopReason string  `json:"stop_reason"`
-	DownBps    float64 `json:"download_bps"`
-	UpBps      float64 `json:"upload_bps"`
-	LatencyMs  float64 `json:"latency_ms"`
-	DownBytes  int64   `json:"download_bytes"`
-	UpBytes    int64   `json:"upload_bytes"`
-}
-
-// ParseInstrumentation extracts the final netspeed.instrumentation.v1 event and
-// the last human-readable stderr line. A run without a final event is an error.
-func ParseInstrumentation(provider string, stderr []byte) SpeedResult {
-	var final *instrumentationEvent
-	var lastText string
-	sc := bufio.NewScanner(bytes.NewReader(stderr))
-	sc.Buffer(make([]byte, 0, 4096), maxStderrTail)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "{") {
-			var ev instrumentationEvent
-			if json.Unmarshal([]byte(line), &ev) == nil && ev.Schema == instrumentationSchema {
-				if ev.Status != "" && ev.Status != "running" {
-					e := ev
-					final = &e
-				}
-				continue
-			}
-		}
-		lastText = line
+// speedResult converts a provider's final snapshot. A measurement that
+// ended without a terminal snapshot is an error, described by err.
+func speedResult(provider string, final output.Instrumentation, ok bool, err error) SpeedResult {
+	res := SpeedResult{Provider: provider, Status: output.StatusError, Detail: "No result reported"}
+	if err != nil {
+		res.Detail = err.Error()
 	}
-	res := SpeedResult{Provider: provider, Status: "error", Detail: lastText}
-	if final == nil {
-		if res.Detail == "" {
-			res.Detail = "No result reported"
-		}
+	if !ok || final.Status == "" || final.Status == output.StatusRunning {
 		return res
 	}
-	res.Status = final.Status
-	res.StopReason = final.StopReason
-	res.DownBps, res.UpBps, res.LatencyMs = final.DownBps, final.UpBps, final.LatencyMs
-	res.DownBytes, res.UpBytes = final.DownBytes, final.UpBytes
+	if err == nil {
+		res.Detail = ""
+	}
+	res.Status, res.StopReason = final.Status, final.StopReason
+	res.DownBps, res.UpBps, res.LatencyMs = value(final.DownloadBPS), value(final.UploadBPS), value(final.LatencyMS)
+	res.DownBytes, res.UpBytes = int64(count(final.DownloadBytes)), int64(count(final.UploadBytes))
 	return res
+}
+
+func value(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func count(p *uint64) uint64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // SpeedStatus is the tester state shown on the WAN page.
@@ -184,37 +113,25 @@ type SpeedStatus struct {
 	Interval time.Duration
 }
 
-// SpeedTester runs netspeed providers sequentially on a fixed schedule.
+// SpeedTester runs the in-process providers sequentially on a fixed schedule.
 type SpeedTester struct {
-	Bin        string
-	Providers  []SpeedProvider
+	Providers  []speedtest.Provider
 	Interval   time.Duration
 	FirstDelay time.Duration
 	OnRun      func(SpeedRun)
 
-	exec    func(ctx context.Context, bin string, args []string, stderr io.Writer) error
 	mu      sync.Mutex
 	status  SpeedStatus
 	kick    chan struct{}
 	looping bool
 }
 
-// NewSpeedTester validates bin as an absolute path to an executable regular file.
-func NewSpeedTester(bin string, providers []SpeedProvider, interval time.Duration) (*SpeedTester, error) {
-	if !filepath.IsAbs(bin) {
-		return nil, fmt.Errorf("netspeed path %q must be absolute", bin)
-	}
-	fi, err := os.Stat(bin)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
-		return nil, fmt.Errorf("netspeed path %q is not an executable file", bin)
-	}
+// NewSpeedTester schedules providers, all of them when empty, every interval.
+func NewSpeedTester(providers []speedtest.Provider, interval time.Duration) *SpeedTester {
 	if len(providers) == 0 {
-		providers = append([]SpeedProvider(nil), speedProviders...)
+		providers = speedtest.All()
 	}
-	return &SpeedTester{Bin: bin, Providers: providers, Interval: interval, FirstDelay: 5 * time.Minute}, nil
+	return &SpeedTester{Providers: providers, Interval: interval, FirstDelay: 5 * time.Minute}
 }
 
 // Status returns a copy of the tester state; a nil tester is disabled.
@@ -225,7 +142,7 @@ func (t *SpeedTester) Status() SpeedStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st := t.status
-	st.Enabled = t.Bin != ""
+	st.Enabled = len(t.Providers) > 0
 	st.Interval = t.Interval
 	st.Latest.Results = append([]SpeedResult(nil), t.status.Latest.Results...)
 	return st
@@ -294,10 +211,6 @@ func (t *SpeedTester) Run(ctx context.Context) {
 // RunOnce measures each provider in turn and reports the run to OnRun.
 func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	run := SpeedRun{At: time.Now().UTC()}
-	execFn := t.exec
-	if execFn == nil {
-		execFn = vyexec.RunNetspeed
-	}
 	for _, p := range t.Providers {
 		if ctx.Err() != nil {
 			break
@@ -308,19 +221,15 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 
 		timeout := p.Timeout
 		if timeout <= 0 {
-			timeout = 3 * time.Minute
+			timeout = speedtest.DefaultTimeout
 		}
 		pctx, cancel := context.WithTimeout(ctx, timeout)
-		tail := &tailBuffer{limit: maxStderrTail}
-		err := execFn(pctx, t.Bin, p.Args, tail)
+		final, ok, err := p.Measure(pctx)
 		timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
 		cancel()
 
-		res := ParseInstrumentation(p.Name, tail.Bytes())
+		res := speedResult(p.Name, final, ok, err)
 		res.At = time.Now().UTC()
-		if res.Status == "error" && err != nil && (res.Detail == "" || res.Detail == "No result reported") {
-			res.Detail = err.Error()
-		}
 		if timedOut && !res.Usable() {
 			res.Detail = "Timed out after " + timeout.String()
 		}
@@ -337,36 +246,4 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 		t.OnRun(run)
 	}
 	return run
-}
-
-// tailBuffer keeps only the last limit bytes written.
-type tailBuffer struct {
-	mu      sync.Mutex
-	buf     []byte
-	limit   int
-	trimmed bool
-}
-
-func (b *tailBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf = append(b.buf, p...)
-	if over := len(b.buf) - b.limit; over > 0 {
-		b.buf = append(b.buf[:0], b.buf[over:]...)
-		b.trimmed = true
-	}
-	return len(p), nil
-}
-
-// Bytes returns the retained tail without its first, possibly cut, line.
-func (b *tailBuffer) Bytes() []byte {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := b.buf
-	if b.trimmed {
-		if i := bytes.IndexByte(out, '\n'); i >= 0 {
-			out = out[i+1:]
-		}
-	}
-	return append([]byte(nil), out...)
 }
