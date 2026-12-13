@@ -681,6 +681,8 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		return p.servicesPage(ctx, snap, hasSnap), nil
 	case path == demo.ContainersPath:
 		return p.containersPage(ctx)
+	case strings.HasPrefix(path, demo.ContainersPath+"/"):
+		return p.containerDetailPage(ctx, strings.TrimPrefix(path, demo.ContainersPath+"/"))
 	case path == "/firewall":
 		return p.firewallPage(ctx), nil
 	case path == "/conntrack":
@@ -2544,6 +2546,22 @@ func (p *Provider) containersPage(ctx context.Context) (demo.Page, error) {
 		cfgRoot = cfg.Root
 	}
 	page, ok := demo.ContainersPage(live, cfgRoot, time.Now())
+	if !ok {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	return page, nil
+}
+
+func (p *Provider) containerDetailPage(ctx context.Context, name string) (demo.Page, error) {
+	var live *containers.Snapshot
+	if snap, ok := p.loadContainersCached(ctx); ok {
+		live = &snap
+	}
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	page, ok := demo.ContainerDetailPage(live, cfgRoot, name, time.Now())
 	if !ok {
 		return demo.Page{}, demo.ErrNotFound
 	}

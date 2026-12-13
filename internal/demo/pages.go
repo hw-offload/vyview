@@ -593,7 +593,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			(page.Path != "/firewall" || v.TabID != "chains" || v.ZoneFilter != "" || record.Category != "zone-policy") {
 			href := link(page.Path,
 				"tab", v.TabID, "q", v.Query, "sort", v.Sort, "types", types, "zone", v.ZoneFilter, "sel", record.ID) + "#details"
-			if page.Path == "/interfaces" && record.Related != "" {
+			if (page.Path == "/interfaces" || page.Path == ContainersPath) && record.Related != "" {
 				href = link(record.Related)
 			}
 			underlayLink := ""
@@ -637,7 +637,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		m.Nodes = slices.Clone(m.Nodes)
 		for i := range m.Nodes {
 			if m.Nodes[i].Kind == "container" {
-				m.Nodes[i].Href = link(page.Path, "tab", v.TabID, "sel", m.Nodes[i].ID) + "#details"
+				m.Nodes[i].Href = link(ContainerDetailPath(m.Nodes[i].Title))
 			}
 		}
 		v.ContainerMap = &m
