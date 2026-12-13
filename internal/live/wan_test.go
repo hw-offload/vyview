@@ -337,6 +337,9 @@ func TestBandwidthFallsBackToStoredRuns(t *testing.T) {
 	if r := rows[1]; strings.Join(r.Values, "|") != "800 Mb/s|—|7.90 ms|—" {
 		t.Fatalf("fast stored result = %+v", r)
 	}
+	if r := rows[1]; r.RXLabel != "max 800 Mb/s" || r.TXLabel != "max —" {
+		t.Fatalf("a direction never measured must not chart a 0 b/s peak: %q / %q", r.RXLabel, r.TXLabel)
+	}
 	if r := rows[2]; strings.Join(r.Values, "|") != "—|—|—|—" || r.Detail != "No result yet" {
 		t.Fatalf("a provider with nothing stored shows dashes: %+v", r)
 	}

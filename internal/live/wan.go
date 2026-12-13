@@ -458,7 +458,7 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 			peakDown, peakUp = max(peakDown, down), max(peakUp, up)
 		}
 		if len(rec.Spark) > 0 {
-			rec.RXLabel, rec.TXLabel = "max "+formatRate(peakDown), "max "+formatRate(peakUp)
+			rec.RXLabel, rec.TXLabel = "max "+rateOrDash(peakDown), "max "+rateOrDash(peakUp)
 		}
 		sec.Records = append(sec.Records, rec)
 	}
