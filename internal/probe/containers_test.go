@@ -6,41 +6,29 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/containers"
 )
 
 func TestContainersThroughProbe(t *testing.T) {
 	dir := t.TempDir()
-	podSock := filepath.Join(dir, "podman.sock")
-	ln, err := net.Listen("unix", podSock)
-	if err != nil {
+	state := filepath.Join(dir, "state.json")
+	if err := containers.WriteState(state, containers.Snapshot{
+		CollectedAt: time.Now().UTC(),
+		Containers:  []containers.Container{{ID: "3f2a9c1b7d4e", Name: "adguard", Image: "adguard/adguardhome", State: "running"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	var (
-		mu      sync.Mutex
-		methods []string
-	)
-	pod := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		methods = append(methods, r.Method)
-		mu.Unlock()
-		if r.URL.RequestURI() == "/v4.0.0/libpod/containers/json?all=true" {
-			_, _ = w.Write([]byte(`[{"Id":"3f2a9c1b7d4e8f60","Names":["adguard"],"Image":"adguard/adguardhome","State":"running","Status":"Up 2 days","Networks":["services"]}]`))
-			return
-		}
-		http.NotFound(w, r)
-	})}
-	go func() { _ = pod.Serve(ln) }()
-	defer pod.Close()
 
 	sock := filepath.Join(dir, "probe.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	srv := &Server{PodmanSock: podSock}
+	srv := &Server{PodmanState: state}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe(ctx, sock) }()
 	waitForSocket(t, sock)
@@ -52,13 +40,6 @@ func TestContainersThroughProbe(t *testing.T) {
 	if len(snap.Containers) != 1 || snap.Containers[0].Name != "adguard" || snap.Containers[0].State != "running" {
 		t.Fatalf("unexpected containers: %+v", snap.Containers)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, m := range methods {
-		if m != http.MethodGet {
-			t.Fatalf("probe sent %s to Podman", m)
-		}
-	}
 
 	cancel()
 	if err := <-done; err != nil {
@@ -67,13 +48,20 @@ func TestContainersThroughProbe(t *testing.T) {
 }
 
 func TestContainersProbeUnavailableAndReadOnly(t *testing.T) {
-	h := (&Server{PodmanSock: "/nonexistent/podman.sock"}).Handler()
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/containers", nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("missing Podman socket: want 503, got %d", rec.Code)
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "stale.json")
+	if err := containers.WriteState(stale, containers.Snapshot{CollectedAt: time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
 	}
+	for name, path := range map[string]string{"missing": filepath.Join(dir, "none.json"), "stale": stale} {
+		rec := httptest.NewRecorder()
+		(&Server{PodmanState: path}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/containers", nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s snapshot: want 503, got %d", name, rec.Code)
+		}
+	}
+
+	h := (&Server{PodmanState: stale}).Handler()
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(m, "/v1/containers", strings.NewReader("{}")))
@@ -86,6 +74,19 @@ func TestContainersProbeUnavailableAndReadOnly(t *testing.T) {
 	defer cancel()
 	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock")).Containers(ctx); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("want ErrUnavailable from missing probe, got %v", err)
+	}
+}
+
+// The probe must never open the Podman API socket itself; only vyview-podman does.
+func TestProbeDoesNotDialPodman(t *testing.T) {
+	src, err := os.ReadFile("probe.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"containers.Source", "podman.sock", "PodmanSock"} {
+		if strings.Contains(string(src), banned) {
+			t.Fatalf("probe.go references %q", banned)
+		}
 	}
 }
 
