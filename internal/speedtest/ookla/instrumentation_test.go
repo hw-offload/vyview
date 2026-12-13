@@ -15,10 +15,16 @@ import (
 
 func TestTransferInstrumentationClearsUnavailableLatency(t *testing.T) {
 	previous := 12.5
-	snapshot := output.Instrumentation{LatencyMS: &previous}
-	setTransferInstrumentation(&snapshot, "download", 100, 10, 0.5, 1, nil)
-	if snapshot.LatencyMS != nil {
-		t.Fatalf("stale latency was retained: %v", *snapshot.LatencyMS)
+	previousJitter := 1.5
+	snapshot := output.Instrumentation{LatencyMS: &previous, JitterMS: &previousJitter}
+	setTransferInstrumentation(&snapshot, "download", 100, 10, 0.5, 1, nil, nil)
+	if snapshot.LatencyMS != nil || snapshot.JitterMS != nil {
+		t.Fatalf("stale latency/jitter were retained: %v/%v", snapshot.LatencyMS, snapshot.JitterMS)
+	}
+	latency, jitter := 20.0, 2.5
+	setTransferInstrumentation(&snapshot, "upload", 100, 10, 0.5, 1, &latency, &jitter)
+	if snapshot.LatencyMS == nil || *snapshot.LatencyMS != 20 || snapshot.JitterMS == nil || *snapshot.JitterMS != 2.5 {
+		t.Fatalf("latency/jitter = %v/%v, want 20/2.5", snapshot.LatencyMS, snapshot.JitterMS)
 	}
 }
 
@@ -73,6 +79,33 @@ func TestInstrumentationCompleteRestoresIdleLatency(t *testing.T) {
 		if math.Abs(*last.LatencyMS-r.result.Ping.Latency) > 1e-3 {
 			t.Fatalf("PhaseComplete LatencyMS=%v, want idle latency %v", *last.LatencyMS, r.result.Ping.Latency)
 		}
+		if last.JitterMS == nil || math.Abs(*last.JitterMS-r.result.Ping.Jitter) > 1e-9 {
+			t.Fatalf("PhaseComplete JitterMS=%v, want idle jitter %v", last.JitterMS, r.result.Ping.Jitter)
+		}
+	})
+
+	t.Run("omits idle jitter for a single ping", func(t *testing.T) {
+		server := newMockNativeServer(t)
+		options := defaultRunOptions()
+		options.format = "json"
+		options.host = server.address()
+		options.downloadDuration, options.uploadDuration = 20*time.Millisecond, 20*time.Millisecond
+		options.downloadDurationSet, options.uploadDurationSet = true, true
+		options.connections, options.maxConnections = 1, 1
+		options.downloadSize, options.uploadSize = 4096, 8192
+		options.maxDownloadBytes, options.maxUploadBytes, options.maxTotalBytes = 4096, 8192, 12288
+		options.timeout = time.Second
+		options.noPacketLoss = true
+		recorder := output.NewRecorder("ookla")
+		r, _ := directLoopbackRunner(t, server, options, recorder)
+		r.config.Engine.IdlePingCount = 1
+		if err := r.run(context.Background()); err != nil {
+			t.Fatalf("runner.run: %v", err)
+		}
+		last, _ := recorder.Final()
+		if last.Phase != output.PhaseComplete || last.LatencyMS == nil || last.JitterMS != nil {
+			t.Fatalf("PhaseComplete latency/jitter=%v/%v, want latency without jitter", last.LatencyMS, last.JitterMS)
+		}
 	})
 
 	t.Run("preserves loaded latency when recorded", func(t *testing.T) {
@@ -102,6 +135,12 @@ func TestInstrumentationCompleteRestoresIdleLatency(t *testing.T) {
 		last, _ := recorder.Final()
 		if last.Phase != output.PhaseComplete || last.LatencyMS == nil || math.Abs(*last.LatencyMS-r.result.Download.Latency.IQM) > 1e-6 {
 			t.Fatalf("PhaseComplete LatencyMS=%v, want loaded IQM=%v", last.LatencyMS, r.result.Download.Latency.IQM)
+		}
+		if r.result.Download.Latency.Count < 2 {
+			t.Fatalf("loaded latency samples = %d, want at least 2", r.result.Download.Latency.Count)
+		}
+		if last.JitterMS == nil || math.Abs(*last.JitterMS-r.result.Download.Latency.Jitter) > 1e-9 {
+			t.Fatalf("PhaseComplete JitterMS=%v, want loaded jitter %v", last.JitterMS, r.result.Download.Latency.Jitter)
 		}
 	})
 }

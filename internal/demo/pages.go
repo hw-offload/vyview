@@ -96,7 +96,8 @@ type Page struct {
 	ConfigTree                       []ConfigNode
 	SetBlock, SnapshotJSON           string
 	ResourceCharts                   []Series
-	Vitals                           *WANVitals // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
+	Vitals                           *WANVitals        // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
+	TabNotes                         map[string]string // tab ID -> status line shown above that tab's records
 	ContainerMap                     *ContainerMap
 }
 
@@ -135,7 +136,7 @@ func WANVitalsPlaceholder() *WANVitals {
 	for _, name := range WANVitalNames {
 		v.Metrics = append(v.Metrics, KPI{Name: name, Value: "—", Status: "pending"})
 	}
-	for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}, {"speed", "Bandwidth by provider"}} {
+	for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}} {
 		v.Tables = append(v.Tables, VitalsTable{ID: t[0], Title: t[1], Empty: "Loading…"})
 	}
 	return v
@@ -378,6 +379,7 @@ type PageView struct {
 	Page
 	CLI                            cliView
 	TabID, Query, Sort, SelectedID string
+	TabNote                        string
 	Tabs                           []Tab
 	Records                        []RecordView
 	Columns                        []string
@@ -487,6 +489,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.Tabs[0].Current = true
 	}
 	v.Columns = selectedTab.Columns
+	v.TabNote = page.TabNotes[v.TabID]
 	if page.Path == "/config" && v.TabID == "set" && shared.Node != "" {
 		v.AllSetURL = viewURLMode(shared.Live, page.Path, scenario, rangeID, "tab", "set", "scoutTheme", theme)
 	}

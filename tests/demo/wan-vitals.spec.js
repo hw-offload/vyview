@@ -22,7 +22,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(wan4.locator('.kpi-value')).toHaveText('203.0.113.24')
     await expect(vitals.getByRole('heading', { name: 'DNS resolvers' })).toBeVisible()
     await expect(vitals.getByRole('cell', { name: 'DoT' }).first()).toBeVisible()
-    await expect(vitals.getByRole('rowheader', { name: 'waveform' })).toBeVisible()
+    await expect(vitals.getByRole('heading', { name: 'Time sources' })).toBeVisible()
+    await expect(vitals.getByText('Bandwidth by provider')).toHaveCount(0)
     await expect(page.getByText('Bandwidth history')).toHaveCount(0)
     await expect(page.locator('vy-chart, .detail-chart')).toHaveCount(0)
 

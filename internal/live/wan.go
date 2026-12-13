@@ -9,6 +9,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/mihakralj/vyview/internal/ring"
 	"github.com/mihakralj/vyview/internal/wan"
 )
 
@@ -35,7 +36,7 @@ func (p *Provider) WANVitals(ctx context.Context, _ string) (demo.WANVitals, err
 	}}
 	down, up := speedKPIs(v.Speed)
 	out.Metrics = append(out.Metrics, down, up)
-	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil), speedTable(v.Speed)}
+	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil)}
 	if v.Speed.Running != "" {
 		out.Refresh = vitalsRefreshWhileMeasuring
 	}
@@ -355,58 +356,105 @@ func countUsable(run wan.SpeedRun, download bool) int {
 	return n
 }
 
-func speedTable(s wan.SpeedStatus) demo.VitalsTable {
-	t := demo.VitalsTable{ID: "speed", Title: "Bandwidth by provider",
-		Columns: []string{"Provider", "Download", "Upload", "Latency", "Data", "Result"}}
+// speedNote is the Bandwidth tab's status line: why there are no results yet,
+// or when the latest run finished and what happens next.
+func speedNote(s wan.SpeedStatus) string {
 	switch {
 	case !s.Enabled:
-		t.Empty = "Speed tests are turned off. The vyview log at startup gives the reason."
-		return t
+		return "Speed tests are turned off. The vyview log at startup gives the reason."
 	case !s.HasRun:
 		switch {
 		case s.Running != "":
-			t.Empty = "First run in progress: measuring " + s.Running + "."
+			return "First run in progress: measuring " + s.Running + "."
 		case s.Offline != "":
-			t.Empty = "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
+			return "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
 		default:
-			t.Empty = "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
+			return "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
 		}
-		return t
 	}
-	t.Caption = "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC"
+	note := "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC"
 	switch {
 	case s.Running != "":
-		t.Caption += speedNext(s) + " · measuring " + s.Running + " now"
+		note += speedNext(s) + " · measuring " + s.Running + " now"
 	case s.Offline != "":
-		t.Caption += " · waiting for an internet connection (" + s.Offline + ") · next check " + s.Next.UTC().Format("15:04") + " UTC"
+		note += " · waiting for an internet connection (" + s.Offline + ") · next check " + s.Next.UTC().Format("15:04") + " UTC"
 	default:
-		t.Caption += speedNext(s)
+		note += speedNext(s)
 	}
+	return note
+}
+
+// bandwidthPoints is how many runs each provider's history chart shows at most.
+const bandwidthPoints = 96
+
+// bandwidthSection lists every configured provider with its latest result and
+// charted history; download is drawn below the centerline, upload above.
+func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
+	sec := demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "History"}}
+	latest := map[string]wan.SpeedResult{}
 	for _, r := range s.Latest.Results {
-		row := demo.VitalsRow{Cells: []string{r.Provider, rateOrDash(r.DownBps), rateOrDash(r.UpBps), "—", "—"}}
-		if r.LatencyMs > 0 {
-			row.Cells[3] = wan.FormatDuration(r.LatencyMs)
-		}
-		if b := r.DownBytes + r.UpBytes; b > 0 {
-			row.Cells[4] = formatBytes(uint64(b))
-		}
-		switch {
-		case r.Status == "complete" && r.Usable():
-			row.State, row.Status = "Complete", "ok"
-		case r.Usable():
-			row.State, row.Status = "Partial", "info"
-			if r.StopReason != "" {
-				row.State += " · " + r.StopReason
-			}
-		default:
-			row.State, row.Status = "Failed", "warning"
-			if r.Detail != "" {
-				row.State += " · " + r.Detail
-			}
-		}
-		t.Rows = append(t.Rows, row)
+		latest[r.Provider] = r
 	}
-	return t
+	for _, name := range s.Providers {
+		rec := demo.Record{ID: name, Name: name, Status: "Pending", Detail: "No result yet",
+			Values: []string{"—", "—", "—", "—"}}
+		if s.Running == name {
+			rec.Status, rec.Detail = "Measuring", "Measuring now"
+		}
+		if r, ok := latest[name]; ok {
+			rec.Status, rec.Detail = speedOutcome(r)
+			rec.Values = []string{rateOrDash(r.DownBps), rateOrDash(r.UpBps), msOrDash(r.LatencyMs), msOrDash(r.JitterMs)}
+		}
+		var peakDown, peakUp float64
+		for _, h := range history[name] {
+			down, up := finiteRate(h.DownBps), finiteRate(h.UpBps)
+			rec.Spark = append(rec.Spark, int(down))
+			rec.SparkTX = append(rec.SparkTX, int(up))
+			peakDown, peakUp = max(peakDown, down), max(peakUp, up)
+		}
+		if len(rec.Spark) > 0 {
+			rec.RXLabel, rec.TXLabel = "max "+formatRate(peakDown), "max "+formatRate(peakUp)
+		}
+		sec.Records = append(sec.Records, rec)
+	}
+	return sec
+}
+
+// speedOutcome names a provider's latest result and the detail line under it.
+func speedOutcome(r wan.SpeedResult) (status, detail string) {
+	var parts []string
+	switch {
+	case r.Status == "complete" && r.Usable():
+		status = "Complete"
+	case r.Usable():
+		status = "Partial"
+		if r.StopReason != "" {
+			parts = append(parts, "stopped: "+r.StopReason)
+		}
+	default:
+		status = "Failed"
+		if r.Detail != "" {
+			parts = append(parts, r.Detail)
+		}
+	}
+	if b := r.DownBytes + r.UpBytes; b > 0 {
+		parts = append(parts, formatBytes(uint64(b))+" transferred")
+	}
+	return status, strings.Join(parts, " · ")
+}
+
+func finiteRate(bps float64) float64 {
+	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps < 0 {
+		return 0
+	}
+	return math.Round(bps)
+}
+
+func msOrDash(ms float64) string {
+	if ms <= 0 {
+		return "—"
+	}
+	return wan.FormatDuration(ms)
 }
 
 func speedNext(s wan.SpeedStatus) string {
@@ -421,4 +469,13 @@ func rateOrDash(bps float64) string {
 		return "—"
 	}
 	return formatRate(bps)
+}
+
+// bandwidthTab reads tester state and stored history only; it never touches the network.
+func (p *Provider) bandwidthTab() (demo.Section, string) {
+	var st wan.SpeedStatus
+	if p.WAN != nil {
+		st = p.WAN.Speed.Status()
+	}
+	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st)
 }

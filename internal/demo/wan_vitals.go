@@ -9,7 +9,7 @@ func (Fixtures) WANVitals(_ context.Context, scenario string) (WANVitals, error)
 		for _, name := range WANVitalNames {
 			v.Metrics = append(v.Metrics, KPI{Name: name, Value: "—", Detail: "Source unavailable", Status: "unknown"})
 		}
-		for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}, {"speed", "Bandwidth by provider"}} {
+		for _, t := range [][2]string{{"dns", "DNS resolvers"}, {"ntp", "Time sources"}} {
 			v.Tables = append(v.Tables, VitalsTable{ID: t[0], Title: t[1], Empty: "This fixture source is unavailable."})
 		}
 		return v, nil
@@ -20,13 +20,11 @@ func (Fixtures) WANVitals(_ context.Context, scenario string) (WANVitals, error)
 	clock := KPI{"Clock offset", "0.214 ms slow", "Stratum 2 · 192.0.2.123 · 3.104 ppm fast", "ok"}
 	dns := KPI{"DNS", "11.8 ms", "Forwarding · DoT · 2 of 2 forwarders answered", "ok"}
 	forwarder2 := VitalsRow{Cells: []string{"Forwarder", "198.51.100.54:853", ".", "DoT", "12.6 ms (TCP connect)"}, State: "Answered", Status: "ok"}
-	waveform := VitalsRow{Cells: []string{"waveform", "934 Mb/s", "897 Mb/s", "6.1 ms", "3.82 GiB"}, State: "Complete", Status: "ok"}
 	if warn {
 		publicV6 = KPI{"Public IPv6", "—", "No IPv6 connectivity", "info"}
 		clock = KPI{"Clock offset", "182.4 ms fast", "Stratum 3 · 192.0.2.124 · 41.870 ppm slow", "warning"}
 		dns = KPI{"DNS", "11.8 ms", "Forwarding · DoT · 1 of 2 forwarders answered", "warning"}
 		forwarder2 = VitalsRow{Cells: []string{"Forwarder", "198.51.100.54:853", ".", "DoT", "—"}, State: "timeout", Status: "warning"}
-		waveform = VitalsRow{Cells: []string{"waveform", "—", "—", "—", "1.40 GiB"}, State: "Error · uplink phase: maximum total payload bytes reached", Status: "warning"}
 	}
 
 	return WANVitals{
@@ -56,16 +54,6 @@ func (Fixtures) WANVitals(_ context.Context, scenario string) (WANVitals, error)
 					{Cells: []string{"192.0.2.124", "Server", "1", "1024 s", "8/8", "187 s ago", "+0.066 ms", "±9.78 ms"}, State: "Combined", Status: "ok"},
 					{Cells: []string{"198.51.100.123", "Server", "3", "1024 s", "8/8", "260 s ago", "-0.123 ms", "±15.9 ms"}, State: "Not combined", Status: "info"},
 					{Cells: []string{"198.51.100.124", "Server", "0", "64 s", "0/8", "never", "—", "—"}, State: "Unreachable", Status: "warning"},
-				}},
-			{ID: "speed", Title: "Bandwidth by provider", Caption: "Run at 14:00 UTC · next 15:00 UTC · hourly",
-				Columns: []string{"Provider", "Download", "Upload", "Latency", "Data", "Result"},
-				Rows: []VitalsRow{
-					{Cells: []string{"ookla", "918 Mb/s", "889 Mb/s", "4.2 ms", "1.49 GiB"}, State: "Complete", Status: "ok"},
-					{Cells: []string{"fast", "903 Mb/s", "—", "7.9 ms", "381.5 MiB"}, State: "Complete · download only", Status: "ok"},
-					{Cells: []string{"fastly", "717 Mb/s", "866 Mb/s", "2.9 ms", "322.3 MiB"}, State: "Complete", Status: "ok"},
-					{Cells: []string{"cloudflare", "912 Mb/s", "602 Mb/s", "11.0 ms", "301.4 MiB"}, State: "Partial · local byte budget", Status: "info"},
-					{Cells: []string{"mlab", "925 Mb/s", "884 Mb/s", "5.3 ms", "2.14 GiB"}, State: "Complete", Status: "ok"},
-					waveform,
 				}},
 		},
 		Updated: "Example collection · values are illustrative",

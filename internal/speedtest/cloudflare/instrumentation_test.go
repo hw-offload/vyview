@@ -85,6 +85,46 @@ func TestInstrumentationSnapshotUsesLiveObservedCounters(t *testing.T) {
 	}
 }
 
+func TestInstrumentationFinalSnapshotCarriesIdleJitter(t *testing.T) {
+	recorder := &recordingInstrumentation{}
+	runner := &Runner{
+		transport:       &transport{},
+		instrumentation: recorder,
+		result:          &Result{Status: output.StatusRunning, Samples: make([]Sample, 0)},
+	}
+	runner.appendSample(Sample{Phase: 1, Direction: Latency, PingMS: floatPointer(10)})
+	if got := recorder.snapshots[len(recorder.snapshots)-1].JitterMS; got != nil {
+		t.Fatalf("jitter with one idle ping = %v, want nil", *got)
+	}
+	for _, sample := range []Sample{
+		{Phase: 1, SampleIndex: 1, Direction: Latency, PingMS: floatPointer(14)},
+		{Phase: 1, SampleIndex: 2, Direction: Latency, PingMS: floatPointer(11)},
+		{Phase: 1, SampleIndex: 3, Direction: Latency, PingMS: floatPointer(500), DiscardReason: "request_failed"},
+		{Phase: 2, Direction: Download, Loaded: true, PingMS: floatPointer(80)},
+		{Phase: 2, Direction: Download, PingMS: floatPointer(90), PayloadBPS: floatPointer(8_000_000)},
+	} {
+		runner.appendSample(sample)
+	}
+	runner.result.Status = output.StatusComplete
+	runner.snapshotInstrumentation(output.PhaseComplete)
+	final := recorder.snapshots[len(recorder.snapshots)-1]
+	if final.Status != output.StatusComplete {
+		t.Fatalf("final status = %q", final.Status)
+	}
+	assertMetric(t, "jitter_ms", final.JitterMS, 3.5)
+
+	empty := &recordingInstrumentation{}
+	runner = &Runner{
+		transport:       &transport{},
+		instrumentation: empty,
+		result:          &Result{Status: output.StatusComplete, Samples: make([]Sample, 0)},
+	}
+	runner.snapshotInstrumentation(output.PhaseComplete)
+	if got := empty.snapshots[len(empty.snapshots)-1].JitterMS; got != nil {
+		t.Fatalf("jitter without samples = %v, want nil", *got)
+	}
+}
+
 func TestInstrumentationProgressDeduplicatesAndSkipsLoadedSamples(t *testing.T) {
 	recorder := &recordingInstrumentation{}
 	runner := &Runner{

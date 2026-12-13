@@ -39,6 +39,55 @@
       </div>
       {{else}}
       {{$vitalsTab := and .Vitals (eq .TabID `vitals`)}}{{if $vitalsTab}}<section id="wan-vitals" class="wan-vitals" aria-labelledby="wan-vitals-title" aria-live="polite" aria-busy="true" data-async-src="/fragments/wan/vitals">{{template "wan-vitals" .Vitals}}</section>{{end}}
+      {{$bandwidthTab := and (eq .Path `/internet`) (eq .TabID `bandwidth`)}}{{if $bandwidthTab}}<section class="card analytics" id="wan-bandwidth" aria-labelledby="bandwidth-title">
+        <div class="card-heading">
+          <h2 id="bandwidth-title">Bandwidth by provider</h2><span class="source">{{len .Records}} providers</span>
+        </div>
+        {{with .TabNote}}<p class="muted" role="status">{{.}}</p>{{end}}
+        {{if .Records}}<div class="table-wrap iface-table-wrap" tabindex="0" role="region" aria-label="Provider results">
+          <table class="iface-table">
+            <thead>
+              <tr>
+                <th scope="col">Provider</th>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}
+              </tr>
+            </thead>
+            <tbody>
+              {{range .Records}}
+              <tr class="iface-row depth-0">
+                <th scope="row" class="tree-cell tree-depth-0">
+                  <div class="tree-box">
+                    <div class="iface-name-line">
+                      <span class="mono bw-name">{{.Name}}</span>
+                      {{$state := `unknown`}}{{if eq .Status `Complete`}}{{$state = `ok`}}{{else if eq .Status `Partial`}}{{$state = `info`}}{{else if eq .Status `Failed`}}{{$state = `warning`}}{{end}}
+                      <span class="iface-type-label">- {{template "status-icon" $state}} {{.Status}}</span>
+                    </div>
+                    {{with .Detail}}<div class="iface-sub">{{.}}</div>{{end}}
+                  </div>
+                </th>
+                {{range .Values}}<td class="mono">{{.}}</td>{{end}}
+                <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}">
+                  {{if .TXLine}}
+                  <div class="btop-tp">
+                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} bandwidth history, {{len .Spark}} {{if eq (len .Spark) 1}}run{{else}}runs{{end}}">
+                      <line class="btop-centerline" x1="0" y1="20" x2="120" y2="20" vector-effect="non-scaling-stroke"></line>
+                      <path class="btop-tx-area" d="{{.TXArea}}"></path>
+                      <path class="btop-tx-line" d="{{.TXLine}}" vector-effect="non-scaling-stroke"></path>
+                      <path class="btop-rx-area" d="{{.RXArea}}"></path>
+                      <path class="btop-rx-line" d="{{.RXLine}}" vector-effect="non-scaling-stroke"></path>
+                    </svg>
+                    <div class="btop-rates mono">
+                      <span class="btop-rate-tx"><span class="btop-dir-tx">UL</span> {{.TXLabel}}</span>
+                      <span class="btop-rate-rx"><span class="btop-dir-rx">DL</span> {{.RXLabel}}</span>
+                    </div>
+                  </div>
+                  {{else}}<span class="muted">No history yet</span>{{end}}
+                </td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>{{else if not .TabNote}}<p class="empty">No providers are configured.</p>{{end}}
+      </section>{{end}}
       {{if .SummaryMetrics}}<section aria-label="Snapshot summary">
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
@@ -356,7 +405,7 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet $vitalsTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else}}Records{{end}}</h2>

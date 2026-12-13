@@ -53,6 +53,23 @@ func TestRecorderCopiesPointersAndSanitizesNonFinite(t *testing.T) {
 	}
 }
 
+func TestRecorderCopiesJitterAndDropsNonFinite(t *testing.T) {
+	recorder := NewRecorder("test")
+	jitter := 1.5
+	recorder.Snapshot(Instrumentation{Phase: PhaseLatency, Status: StatusRunning, JitterMS: &jitter})
+	jitter = 9
+
+	final, _ := recorder.Final()
+	if final.JitterMS == nil || *final.JitterMS != 1.5 {
+		t.Fatalf("JitterMS = %v, want a copy of 1.5", final.JitterMS)
+	}
+
+	recorder.Snapshot(Instrumentation{Phase: PhaseLatency, Status: StatusRunning, JitterMS: floatPtr(math.NaN())})
+	if final, _ = recorder.Final(); final.JitterMS != nil {
+		t.Fatalf("non-finite jitter was kept: %v", *final.JitterMS)
+	}
+}
+
 func TestRecorderConcurrentSnapshots(t *testing.T) {
 	recorder := NewRecorder("test")
 	var workers sync.WaitGroup

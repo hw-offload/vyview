@@ -288,3 +288,69 @@ func TestSpeedtestSeriesWithoutStorage(t *testing.T) {
 		t.Fatalf("24h window kept %d points", len(col.Timestamps))
 	}
 }
+
+func TestProviderSpeedHistoryKeepsNewestAvailablePoints(t *testing.T) {
+	store := NewStore(10)
+	base := time.Now().UTC().Add(-10 * time.Hour)
+	for i := 0; i < 5; i++ {
+		run := SpeedPoint{At: base.Add(time.Duration(i) * time.Hour), DownBps: math.NaN(), UpBps: math.NaN(), LatencyMs: math.NaN()}
+		run.Providers = []ProviderSpeed{{Name: "ookla", DownBps: float64(i+1) * 1e8, UpBps: 5e7}}
+		if i%2 == 0 {
+			run.Providers = append(run.Providers, ProviderSpeed{Name: "fast", DownBps: 9e8, UpBps: math.NaN()})
+		}
+		store.RecordSpeedtest(run)
+	}
+
+	hist := store.ProviderSpeedHistory([]string{"ookla", "fast", "mlab"}, 3)
+	ookla := hist["ookla"]
+	if len(ookla) != 3 || ookla[0].DownBps != 3e8 || ookla[2].DownBps != 5e8 || ookla[2].UpBps != 5e7 {
+		t.Fatalf("ookla must keep its newest 3 points, oldest first: %+v", ookla)
+	}
+	fast := hist["fast"]
+	if len(fast) != 3 || !math.IsNaN(fast[0].UpBps) || fast[0].DownBps != 9e8 {
+		t.Fatalf("fast has a download only, runs without it are skipped: %+v", fast)
+	}
+	if len(hist["mlab"]) != 0 {
+		t.Fatalf("provider without results = %+v", hist["mlab"])
+	}
+}
+
+func TestProviderSpeedHistorySurvivesRestart(t *testing.T) {
+	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
+	open := func() *storage.RingFile {
+		rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rf
+	}
+	rf := open()
+	store := NewStore(60)
+	store.AttachStorage(rf, "")
+	now := time.Now().UTC().Truncate(time.Minute)
+	record := func(s *Store, at time.Time, down, up float64) {
+		s.RecordSpeedtest(SpeedPoint{At: at, DownBps: down, UpBps: up, LatencyMs: 4,
+			Providers: []ProviderSpeed{{Name: "cloudflare", DownBps: down, UpBps: up}}})
+	}
+	record(store, now.Add(-2*time.Hour), 9e8, math.NaN())
+	if err := store.FlushStorage(); err != nil {
+		t.Fatal(err)
+	}
+	record(store, now.Add(-time.Hour), 8e8, 3e8)
+	if err := store.FlushStorage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rf2 := open()
+	defer rf2.Close()
+	store2 := NewStore(60)
+	store2.AttachStorage(rf2, "")
+	record(store2, now, 7e8, 2e8)
+	got := store2.ProviderSpeedHistory([]string{"cloudflare"}, 10)["cloudflare"]
+	if len(got) != 3 || got[0].DownBps != 9e8 || !math.IsNaN(got[0].UpBps) || got[1].UpBps != 3e8 || got[2].DownBps != 7e8 {
+		t.Fatalf("persisted + RAM history = %+v", got)
+	}
+}

@@ -34,8 +34,8 @@ func waveformFailed(_ context.Context, sink output.Sink) error {
 }
 
 func TestSpeedResultFromFinalSnapshot(t *testing.T) {
-	ok := speedResult("fastly", output.Instrumentation{Status: "complete", DownloadBPS: f64(717691200.04), UploadBytes: u64(168800000), LatencyMS: f64(2.898374)}, true, nil)
-	if ok.Status != "complete" || !ok.Usable() || math.Abs(ok.DownBps-717691200.04) > 1 || ok.UpBytes != 168800000 || ok.LatencyMs != 2.898374 || ok.Detail != "" {
+	ok := speedResult("fastly", output.Instrumentation{Status: "complete", DownloadBPS: f64(717691200.04), UploadBytes: u64(168800000), LatencyMS: f64(2.898374), JitterMS: f64(0.42)}, true, nil)
+	if ok.Status != "complete" || !ok.Usable() || math.Abs(ok.DownBps-717691200.04) > 1 || ok.UpBytes != 168800000 || ok.LatencyMs != 2.898374 || ok.JitterMs != 0.42 || ok.Detail != "" {
 		t.Fatalf("fastly = %+v", ok)
 	}
 	bad := speedResult("waveform", output.Instrumentation{Status: "error", StopReason: "measurement_error", DownloadBPS: f64(5)}, true, errors.New("uplink phase: maximum total payload bytes reached"))
@@ -84,7 +84,7 @@ func TestSpeedTesterRunsProvidersInProcess(t *testing.T) {
 		{Name: "fastly", Timeout: time.Minute, Run: record("fastly", fastlyComplete)},
 		{Name: "waveform", Timeout: time.Minute, Run: record("waveform", waveformFailed)},
 	}, time.Hour)
-	if st := tester.Status(); !st.Enabled || st.HasRun {
+	if st := tester.Status(); !st.Enabled || st.HasRun || strings.Join(st.Providers, ",") != "fastly,waveform" {
 		t.Fatalf("configured tester before its first run = %+v", st)
 	}
 	var recorded []SpeedRun

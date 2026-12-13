@@ -110,6 +110,9 @@ func TestRunInstrumentationSnapshots(t *testing.T) {
 	if last.LatencyMS == nil || *last.LatencyMS != 4.5 || last.Workers != nil {
 		t.Fatalf("final latency/workers = %v/%v", last.LatencyMS, last.Workers)
 	}
+	if last.JitterMS == nil || *last.JitterMS != 1 {
+		t.Fatalf("final jitter = %v, want 1", last.JitterMS)
+	}
 
 	dashboard.fail("metadata")
 	snapshots, _, _, _ = recorder.state()
@@ -146,5 +149,48 @@ func TestRunInstrumentationPreservesLastValidMetricsOnFailure(t *testing.T) {
 	}
 	if last.DownloadBytes == nil || *last.DownloadBytes != 100_010 || last.UploadBytes == nil || *last.UploadBytes != 50_020 {
 		t.Fatalf("actual bytes not accumulated: down=%v up=%v", last.DownloadBytes, last.UploadBytes)
+	}
+}
+
+func TestRunInstrumentationJitterFollowsLatencySource(t *testing.T) {
+	recorder := &recordingFastlyInstrumenter{}
+	dashboard := newRunInstrumentation(defaultConfig(), recorder)
+	last := func() shared.Instrumentation {
+		snapshots, _, _, _ := recorder.state()
+		return snapshots[len(snapshots)-1]
+	}
+
+	dashboard.setPhase(shared.PhaseLatency)
+	if last().JitterMS != nil {
+		t.Fatalf("jitter without latency samples = %v, want nil", *last().JitterMS)
+	}
+	dashboard.ping(LatencySample{LatencyMS: floatPointer(10)}, true)
+	if last().JitterMS != nil {
+		t.Fatalf("jitter with one sample = %v, want nil", *last().JitterMS)
+	}
+	dashboard.ping(LatencySample{LatencyMS: floatPointer(12)}, true)
+	dashboard.ping(LatencySample{LatencyMS: floatPointer(11)}, true)
+	if got := last().JitterMS; got == nil || *got != 1.5 {
+		t.Fatalf("idle jitter = %v, want 1.5", got)
+	}
+
+	nan := math.NaN()
+	dashboard.ping(LatencySample{LatencyMS: nil}, false)
+	dashboard.ping(LatencySample{LatencyMS: &nan}, false)
+	if got := last().JitterMS; got == nil || *got != 1.5 {
+		t.Fatalf("jitter after failed pings = %v, want 1.5", got)
+	}
+
+	// Loaded pings replace LatencyMS, so jitter restarts from the loaded samples only.
+	dashboard.ping(LatencySample{Kind: "loaded", Direction: "download", LatencyMS: floatPointer(40)}, false)
+	if last().JitterMS != nil {
+		t.Fatalf("jitter after first loaded ping = %v, want nil", *last().JitterMS)
+	}
+	dashboard.ping(LatencySample{Kind: "loaded", Direction: "download", LatencyMS: floatPointer(46)}, false)
+	dashboard.ping(LatencySample{Kind: "loaded", Direction: "download", LatencyMS: floatPointer(44)}, false)
+	dashboard.finish(shared.StatusComplete, "")
+	final := last()
+	if final.LatencyMS == nil || *final.LatencyMS != 44 || final.JitterMS == nil || *final.JitterMS != 4 {
+		t.Fatalf("final latency/jitter = %v/%v, want 44/4", final.LatencyMS, final.JitterMS)
 	}
 }

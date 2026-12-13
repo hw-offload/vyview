@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -282,10 +283,7 @@ func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, inter
 		debug.SetMemoryLimit(speedTestMemoryLimit)
 	}
 	tester := wan.NewSpeedTester(providers, interval)
-	tester.OnRun = func(run wan.SpeedRun) {
-		down, up, latency := run.Medians()
-		store.RecordSpeedtest(ring.SpeedPoint{At: run.Done, DownBps: down, UpBps: up, LatencyMs: latency})
-	}
+	tester.OnRun = func(run wan.SpeedRun) { store.RecordSpeedtest(speedPoint(run)) }
 	go tester.Run(ctx)
 	names := make([]string, len(providers))
 	for i, p := range providers {
@@ -293,4 +291,23 @@ func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, inter
 	}
 	log.Printf("WAN speed tests: %s every %s, first run in %s; each run waits for an internet connection", strings.Join(names, ","), interval, tester.FirstDelay)
 	return tester
+}
+
+// speedPoint converts a run to history: provider medians plus each usable
+// provider's rates, with directions it did not measure left as NaN.
+func speedPoint(run wan.SpeedRun) ring.SpeedPoint {
+	down, up, latency := run.Medians()
+	point := ring.SpeedPoint{At: run.Done, DownBps: down, UpBps: up, LatencyMs: latency}
+	rate := func(bps float64) float64 {
+		if bps > 0 {
+			return bps
+		}
+		return math.NaN()
+	}
+	for _, r := range run.Results {
+		if r.Usable() {
+			point.Providers = append(point.Providers, ring.ProviderSpeed{Name: r.Provider, DownBps: rate(r.DownBps), UpBps: rate(r.UpBps)})
+		}
+	}
+	return point
 }

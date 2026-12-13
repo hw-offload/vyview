@@ -66,10 +66,20 @@ func instrumentationWorkers(workers int) *int {
 	return &workers
 }
 
-func setTransferInstrumentation(snapshot *output.Instrumentation, direction string, bytes, bandwidth int64, progress float64, workers int, latencyMS *float64) {
+// instrumentationJitter reports jitter only when the source had at least two
+// samples; a single sample cannot measure it.
+func instrumentationJitter(jitter float64, samples int) *float64 {
+	if samples < 2 {
+		return nil
+	}
+	return &jitter
+}
+
+func setTransferInstrumentation(snapshot *output.Instrumentation, direction string, bytes, bandwidth int64, progress float64, workers int, latencyMS, jitterMS *float64) {
 	snapshot.Progress = instrumentationProgress(progress)
 	snapshot.Workers = instrumentationWorkers(workers)
 	snapshot.LatencyMS = latencyMS
+	snapshot.JitterMS = jitterMS
 	if direction == "upload" {
 		snapshot.UploadBPS = instrumentationRate(bandwidth)
 		snapshot.UploadBytes = instrumentationBytes(bytes)

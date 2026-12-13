@@ -28,8 +28,14 @@ type dashboardInstrumentation struct {
 	status        string
 	stopReason    string
 	latencyMS     *float64
+	jitterMS      *float64
 	downloadBPS   *float64
 	uploadBPS     *float64
+
+	// Jitter is computed over the latency samples of the phase that produced
+	// latencyMS, so the pair always comes from the same stream.
+	latencyPhase  string
+	latencyValues []float64
 }
 
 func newDashboardInstrumentation(sink instrumentationSink, budget *byteBudget, engine *transferEngine) *dashboardInstrumentation {
@@ -65,7 +71,7 @@ func (d *dashboardInstrumentation) emitLocked(now time.Time, phase, status, stop
 	requests := d.engine.requests.Load()
 	d.sink.Snapshot(shared.Instrumentation{
 		Phase: phase, Progress: d.progressLocked(now),
-		DownloadBPS: d.downloadBPS, UploadBPS: d.uploadBPS, LatencyMS: d.latencyMS,
+		DownloadBPS: d.downloadBPS, UploadBPS: d.uploadBPS, LatencyMS: d.latencyMS, JitterMS: d.jitterMS,
 		DownloadBytes: dashboardBytes(d.budget.download.Load()),
 		UploadBytes:   dashboardBytes(d.budget.upload.Load()),
 		Workers:       &workers, Requests: &requests,
@@ -159,6 +165,16 @@ func (d *dashboardInstrumentation) observeLatency(value float64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.latencyMS = &value
+	if d.phase != d.latencyPhase {
+		d.latencyPhase = d.phase
+		d.latencyValues = nil
+	}
+	d.latencyValues = append(d.latencyValues, value)
+	d.jitterMS = nil
+	if stats := calculateStatistics(d.latencyValues); stats != nil && stats.Count > 1 {
+		jitter := stats.Jitter
+		d.jitterMS = &jitter
+	}
 	d.emitLocked(d.now(), d.phase, d.status, d.stopReason)
 }
 
