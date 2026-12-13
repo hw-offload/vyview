@@ -8,7 +8,7 @@ Help choose the dashboard's icon style: [compare 260 semantic slots and share yo
 
 ## Installing on VyOS (Mono Gateway ARM64 & x86_64)
 
-On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), the installer downloads the release binary for `arm64` or `amd64`. It checks the binary against the release's `SHA256SUMS`, sets up the hardened `vyview-probe` and `vyview` systemd units, and publishes the dashboard through VyOS's Nginx. It also registers a boot hook in `/config/scripts/vyos-postconfig-bootup.script` that reinstalls vyview after VyOS image upgrades. To pin a release, append `-s -- --version v0.1.5` to `sudo bash`. Then open `https://<router-address>/` and sign in with your VyOS account.
+On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), the installer downloads the release binary for `arm64` or `amd64`. It checks the binary against the release's `SHA256SUMS`, sets up the hardened `vyview-podman`, `vyview-probe` and `vyview` systemd units, and publishes the dashboard through VyOS's Nginx. It also registers a boot hook in `/config/scripts/vyos-postconfig-bootup.script` that reinstalls vyview after VyOS image upgrades. To pin a release, append `-s -- --version v0.1.5` to `sudo bash`. Then open `https://<router-address>/` and sign in with your VyOS account.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash

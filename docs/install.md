@@ -8,13 +8,15 @@
 
 ## 1. Overview
 
-The installer places one static binary on the router and runs it as two systemd services. VyOS's own `service https` (Nginx) terminates TLS and forwards dashboard traffic to the web service over a local UNIX socket. vyview opens no TCP listener of its own.
+The installer places one static binary on the router and runs it as three systemd services. VyOS's own `service https` (Nginx) terminates TLS and forwards dashboard traffic to the web service over a local UNIX socket. vyview opens no TCP listener of its own.
 
 ```mermaid
 flowchart LR
     B[Browser] -->|HTTPS| N[VyOS service https<br/>Nginx]
     N -->|/run/vyview-web/web.sock| W[vyview.service<br/>-mode live]
     W -->|/run/vyview/probe.sock| P[vyview-probe.service<br/>-mode probe]
+    D[vyview-podman.service<br/>-mode podman-export] -->|/run/vyview-podman/state.json| P
+    D -->|GET only| S["/run/podman/podman.sock"]
     W --> R[(vyview.ring)]
 ```
 
@@ -59,7 +61,7 @@ exit
    curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.5
    ```
 
-3. Wait for `[vyview] Installation complete! Both vyview-probe.service and vyview.service are active.`
+3. Wait for `[vyview] Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active.`
 4. Open the dashboard ([§6](#6-open-the-dashboard-and-sign-in)).
 
 If a step fails, the installer prints an `[vyview] ERROR:` or `[vyview] WARN:` line; see [§11](#11-troubleshooting).
@@ -121,7 +123,7 @@ Notes:
 | Path | Change |
 | --- | --- |
 | `/usr/local/bin/vyview` | Binary, mode `0755`. |
-| `/etc/systemd/system/vyview-probe.service`, `/etc/systemd/system/vyview.service` | Units, enabled and started ([§5.3](#53-systemd-units)). |
+| `/etc/systemd/system/vyview-podman.service`, `/etc/systemd/system/vyview-probe.service`, `/etc/systemd/system/vyview.service` | Units, enabled and started ([§5.3](#53-systemd-units)). |
 | Data directory | `--data-dir` if given. Otherwise the first match is used: `/usr/lib/live/mount/persistence/vyview`, then `/lib/live/mount/persistence/vyview`, then `/var/lib/vyview`. It is owned by the service account and group with mode `0750`, and holds `vyview.ring`. |
 | `/etc/sysctl.d/90-vyview.conf` | Sets `net.netfilter.nf_conntrack_acct = 1` and `net.ipv4.ping_group_range = 0 2147483647`. Both values are also applied immediately. |
 | `/etc/nginx/snippets/vyview.conf` | Reverse-proxy locations ([§5.4](#54-nginx-integration)). |
@@ -132,16 +134,16 @@ Notes:
 
 ### 5.3 systemd Units
 
-| Setting | `vyview-probe.service` | `vyview.service` |
-| --- | --- | --- |
-| User / group | `root` / service group | `vyos` (or `root`) / `vyattacfg` (or the account's primary group) |
-| Supplementary groups | none | `adm`, `frrvty` and `systemd-journal`, where each exists |
-| Command | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-netspeed /usr/local/lib/vyview/netspeed` and any `-speedtest-providers` or `-speedtest-interval` with `--netspeed` |
-| Runtime directory | `/run/vyview` (`0750`) | `/run/vyview-web` (`0755`) |
-| Capabilities | Bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH` | None (`CapabilityBoundingSet=` and `AmbientCapabilities=` are empty) |
-| Network | `IPAddressDeny=any`; address families `AF_UNIX AF_NETLINK` | Address families `AF_UNIX AF_INET AF_INET6 AF_NETLINK` |
-| Filesystem | `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes` | Same, plus `ReadWritePaths=<data dir>` |
-| Other | `NoNewPrivileges=yes`, `MemoryMax=32M`, `Restart=on-failure`; starts before `vyview.service` | `NoNewPrivileges=yes`, `MemoryMax=64M` (`96M` with `--netspeed`, `192M` when `waveform` is among the providers), `OOMPolicy=continue`, `Restart=on-failure`; starts after `network-online.target` and `vyview-probe.service` |
+| Setting | `vyview-podman.service` | `vyview-probe.service` | `vyview.service` |
+| --- | --- | --- | --- |
+| User / group | `root` / `root` | `root` / service group | `vyos` (or `root`) / `vyattacfg` (or the account's primary group) |
+| Supplementary groups | none | none | `adm`, `frrvty` and `systemd-journal`, where each exists |
+| Command | `/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json` | `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval <interval> -auth <mode> -data-path <data dir>/vyview.ring`, plus `-netspeed /usr/local/lib/vyview/netspeed` and any `-speedtest-providers` or `-speedtest-interval` with `--netspeed` |
+| Runtime directory | `/run/vyview-podman` (`0750`) | `/run/vyview` (`0750`) | `/run/vyview-web` (`0755`) |
+| Capabilities | None | Bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH` | None (`CapabilityBoundingSet=` and `AmbientCapabilities=` are empty) |
+| Network | `IPAddressDeny=any`; address family `AF_UNIX` | `IPAddressDeny=any`; address families `AF_UNIX AF_NETLINK` | Address families `AF_UNIX AF_INET AF_INET6 AF_NETLINK` |
+| Filesystem | `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes` | Same, plus `InaccessiblePaths=-/run/podman` | `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, plus `ReadWritePaths=<data dir>` |
+| Other | `NoNewPrivileges=yes`, `MemoryMax=32M`, `Restart=on-failure`; starts after `podman.socket`, before `vyview-probe.service` | `NoNewPrivileges=yes`, `MemoryMax=32M`, `Restart=on-failure`; starts after `podman.socket` and `vyview-podman.service`, before `vyview.service` | `NoNewPrivileges=yes`, `MemoryMax=64M` (`96M` with `--netspeed`, `192M` when `waveform` is among the providers), `OOMPolicy=continue`, `Restart=on-failure`; starts after `network-online.target` and `vyview-probe.service` |
 
 The generated unit files are described in [Deployment & Packaging](architecture/deployment-and-packaging.md#4-hardened-systemd-units).
 
@@ -186,20 +188,21 @@ Behind the proxy, password sign-in works only over HTTPS. After five failed atte
 
 ## 7. Verify the Installation
 
-1. Check both services:
+1. Check the services:
 
    ```sh
-   sudo systemctl status vyview vyview-probe
+   sudo systemctl status vyview vyview-probe vyview-podman
    ```
 
 2. Read the recent logs:
 
    ```sh
-   sudo journalctl -u vyview -u vyview-probe -n 30
+   sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30
    ```
 
    Expect these lines:
 
+   - `vyview-podman read-only Podman snapshot: /run/vyview-podman/state.json every 10s`
    - `vyview-probe read-only UNIX socket: /run/vyview/probe.sock`
    - `Persistent datastore: <path> (...)`
    - `Authentication enabled: mode=vyos trustProxy=true`
@@ -262,7 +265,7 @@ curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/insta
 
 Uninstall removes:
 
-- Both services, their unit files, `/usr/local/bin/vyview` and `/usr/local/lib/vyview/netspeed`.
+- All three services, their unit files, `/usr/local/bin/vyview` and `/usr/local/lib/vyview/netspeed`.
 - `/etc/nginx/snippets/vyview.conf` and the `include` lines. Nginx is then reloaded if `nginx -t` passes. With `--skip-nginx`, the Nginx files are left untouched.
 - The boot hook block.
 - `/config/user-data/vyview`.
@@ -328,7 +331,7 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 | `WARN: nginx not found; skipping VyOS service https integration.` | The services run, but the dashboard is not published. Enable `service https` ([§2](#2-prerequisites)) and re-run the installer. |
 | `WARN: Nginx configured, but nginx.service is not active. Enable in VyOS with: configure; set service https; commit; save` | Enable `service https` as shown. |
 | `WARN: nginx config test failed; rolling back Nginx changes.` followed by `Aborted Nginx integration to keep existing HTTPS service intact.` | The existing HTTPS configuration is restored. The services are installed, but the dashboard is not published and the boot hook is not installed. Run `sudo nginx -t` to see the error, fix it and re-run. Alternatively, use `--skip-nginx` and publish the socket yourself. |
-| `WARN: One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -n 30` | Read the logs. `Exec format error` means the binary is for the wrong architecture. |
+| `WARN: One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30` | Read the logs. `Exec format error` means the binary is for the wrong architecture. |
 | Log line `vyview.ring fallback to live-only (<path>): <error>` | History is disabled; the dashboard runs live only. Check the data directory's ownership, free space and mount. |
 | Sign-in page shows `Open the dashboard over HTTPS to sign in.` | Use `https://`, not `http://`. |
 | `Invalid username or password.` with correct credentials | Check that the account belongs to `vyattacfg`, `vyattaop`, `sudo` or `adm`, and that `vyview-probe.service` is running. |

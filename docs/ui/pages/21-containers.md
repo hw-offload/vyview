@@ -27,7 +27,7 @@ flowchart LR
 
 ## Data Sources & Cadence
 
-- **Podman (`10 s` cache):** The live page requests `GET /v1/containers` from `vyview-probe`, which reads allowlisted Libpod `GET` endpoints on `/run/podman/podman.sock` (see [Services](08-services.md#data-sources--cadence)). The Services page reuses the same cached snapshot.
+- **Podman (`10 s` cache):** The live page requests `GET /v1/containers` from `vyview-probe`, which serves the snapshot `vyview-podman` writes every `10 s` from allowlisted Libpod `GET` endpoints on `/run/podman/podman.sock`; the probe itself cannot reach the socket (see [Services](08-services.md#data-sources--cadence)). The Services page reuses the same cached snapshot.
 - **Saved configuration:** When the probe or Podman does not answer, the page lists `container name` and `container network` entries from the saved configuration with *Configured* status. It does not infer a running state.
 
 ---

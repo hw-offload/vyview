@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/mihakralj/vyview/internal/containers"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/diag"
 	"github.com/mihakralj/vyview/internal/live"
@@ -28,7 +29,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "TCP listen address for the HTTP server (ignored when -unix is set)")
 	unixSock := flag.String("unix", "", "UNIX domain socket path for reverse-proxy HTTP serving (e.g. /run/vyview-web/web.sock)")
 	allowLAN := flag.Bool("allow-lan", false, "allow binding to non-loopback LAN/router addresses")
-	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), or probe (CAP_NET_ADMIN UNIX socket helper)")
+	mode := flag.String("mode", "demo", "run mode: demo (fixtures), live (web dashboard), probe (CAP_NET_ADMIN UNIX socket helper), or podman-export (Podman snapshot writer for the probe)")
 	authMode := flag.String("auth", "vyos", "authentication mode in live mode: vyos (VyOS OS login + trusted-proxy mTLS), mtls, or off")
 	interval := flag.Duration("interval", time.Second, "telemetry sampling interval in live mode")
 	dataPath := flag.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
@@ -37,6 +38,7 @@ func main() {
 	netspeedBin := flag.String("netspeed", "", "absolute path to the netspeed binary for scheduled WAN speed tests in live mode (empty disables)")
 	speedInterval := flag.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
 	speedProviders := flag.String("speedtest-providers", "", "comma-separated netspeed providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
+	podmanState := flag.String("podman-state", containers.DefaultStatePath, "Podman snapshot file written by podman-export mode and read by probe mode")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -44,9 +46,18 @@ func main() {
 
 	if *mode == "probe" {
 		log.Printf("vyview-probe read-only UNIX socket: %s", *probeSock)
-		srv := &probe.Server{}
+		srv := &probe.Server{PodmanState: *podmanState}
 		if err := srv.ListenAndServe(ctx, *probeSock); err != nil {
 			log.Fatalf("vyview-probe failed: %v", err)
+		}
+		return
+	}
+
+	if *mode == "podman-export" {
+		log.Printf("vyview-podman read-only Podman snapshot: %s every %s", *podmanState, containers.DefaultExportInterval)
+		src := &containers.Source{}
+		if err := containers.Export(ctx, src, *podmanState, containers.DefaultExportInterval, log.Printf); err != nil {
+			log.Fatalf("vyview-podman failed: %v", err)
 		}
 		return
 	}

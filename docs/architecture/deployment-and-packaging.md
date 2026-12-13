@@ -76,9 +76,9 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 
 1. **Conntrack accounting:** `sysctl net.netfilter.nf_conntrack_acct=1` (needed for per-client byte/packet rollups).
 2. **Unprivileged ICMP probes:** `sysctl net.ipv4.ping_group_range` covering the `vyview` GID (enables latency probes without `CAP_NET_RAW`).
-3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH`. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
+3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
 4. **Persistent storage target:** Store `vyview.ring` directly on VyOS's underlying physical persistence mount at `/usr/lib/live/mount/persistence/vyview/vyview.ring` (auto-detecting `/lib/live/mount/persistence/vyview/` on older VyOS layouts) — outside both the per-image OverlayFS and `/config` — so history survives every `add system image` upgrade with zero extra partitioning and without bloating `/config` backups. External USB drives are supported via `--data-path /mnt/usb/vyview.ring`. If `/config/user-data/vyview` is chosen instead, restrict to the `compact` profile because VyOS copies `/config` on every upgrade and includes it in backups.
-5. **Boot ordering:** The current installer orders `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
+5. **Boot ordering:** The current installer orders `vyview-podman.service` after `podman.socket`, `vyview-probe.service` after `podman.socket` and `vyview-podman.service`, and `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
 
 ---
 
@@ -114,6 +114,8 @@ MemoryMax=64M
 # /etc/systemd/system/vyview-probe.service
 [Unit]
 Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+After=podman.socket vyview-podman.service
+Wants=vyview-podman.service
 Before=vyview.service
 
 [Service]
@@ -127,6 +129,31 @@ RestartSec=2s
 IPAddressDeny=any
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/run/podman
+MemoryMax=32M
+
+# /etc/systemd/system/vyview-podman.service
+[Unit]
+Description=vyview read-only Podman snapshot writer for vyview-probe
+After=podman.socket
+Before=vyview-probe.service
+
+[Service]
+User=root
+Group=root
+RuntimeDirectory=vyview-podman
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json
+Restart=on-failure
+RestartSec=2s
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+AmbientCapabilities=
+CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
