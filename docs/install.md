@@ -295,6 +295,8 @@ Uninstall keeps:
    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/vyview-linux-amd64 ./cmd/vyview
    ```
 
+   `make release-binaries` stamps the tag that points at the checked-out commit into the binary, and the dashboard footer shows it (for example `vyview v0.1.7 · Read-only live telemetry on vyos`). Builds from any other commit, and builds with the line above, show `dev`.
+
    To reproduce a published release, check out its tag and run `GOFLAGS=-buildvcs=false make -o css release-binaries`. The binaries match the release's `SHA256SUMS`; without `-buildvcs=false`, Go stamps the Git revision into the binary and the digest differs. Each release binary also has a build-provenance attestation: `gh attestation verify vyview-linux-arm64 --repo mihakralj/vyview`.
 
 2. Copy the binary for the router's architecture and the installer to the router:

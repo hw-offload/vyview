@@ -25,6 +25,7 @@ import (
 	"github.com/mihakralj/vyview/internal/services"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/system"
+	"github.com/mihakralj/vyview/internal/version"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 	"github.com/mihakralj/vyview/internal/wan"
 )
@@ -223,7 +224,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		},
 		Live:        true,
 		Hostname:    host,
-		Footer:      fmt.Sprintf("vyview · Read-only live telemetry on %s", host),
+		Footer:      fmt.Sprintf("vyview %s · Read-only live telemetry on %s", version.Version, host),
 		HiddenPaths: hidden,
 	}
 }
