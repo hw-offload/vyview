@@ -54,15 +54,16 @@ func newHTTPTransport(cfg options) (*httpTransport, error) {
 		proxyFunc = http.ProxyFromEnvironment
 	}
 	transport := &http.Transport{
-		Proxy:                 proxyFunc,
-		DisableCompression:    true,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          cfg.MaxConnections*2 + 8,
-		MaxIdleConnsPerHost:   cfg.MaxConnections + 2,
-		MaxConnsPerHost:       cfg.MaxConnections*2 + 8,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   minDuration(cfg.Timeout, 10*time.Second),
-		ExpectContinueTimeout: time.Second,
+		Proxy:                  proxyFunc,
+		DisableCompression:     true,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           cfg.MaxConnections*2 + 8,
+		MaxIdleConnsPerHost:    cfg.MaxConnections + 2,
+		MaxConnsPerHost:        cfg.MaxConnections*2 + 8,
+		IdleConnTimeout:        90 * time.Second,
+		TLSHandshakeTimeout:    minDuration(cfg.Timeout, 10*time.Second),
+		ExpectContinueTimeout:  time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
 		TLSClientConfig: &tls.Config{
 			RootCAs:    roots,
 			MinVersion: tls.VersionTLS12,

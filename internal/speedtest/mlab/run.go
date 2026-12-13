@@ -73,7 +73,11 @@ func executePrepared(ctx context.Context, prepared preparedRun, deps dependencie
 		return exitError(1, "write result: %s", Redact(err.Error()))
 	}
 	if code != 0 {
-		return &ExitError{code: code, err: fmt.Errorf("mlab operation ended with status %s", result.Status)}
+		err := fmt.Errorf("mlab operation ended with status %s", result.Status)
+		if len(result.Errors) > 0 {
+			err = fmt.Errorf("%w: %s", err, result.Errors[0].Message)
+		}
+		return &ExitError{code: code, err: err}
 	}
 	return nil
 }

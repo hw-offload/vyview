@@ -856,3 +856,15 @@ func TestUploadStatsErrorRetainsClientMeasurementWithoutIdle(t *testing.T) {
 		t.Fatal("UPLOAD_STATS was not attempted")
 	}
 }
+
+// A server can send hundreds of thousands of invalid upload-stats records per
+// run; each becomes a diagnostic, so their storage must stay bounded.
+func TestDiagnosticsStayBounded(t *testing.T) {
+	r := &runner{stderr: io.Discard}
+	for i := 0; i < 100_000; i++ {
+		r.diagnostic("ignoring invalid server upload sample %d", i)
+	}
+	if len(r.diagnostics) > maxDiagnostics {
+		t.Fatalf("kept %d diagnostics, want at most %d", len(r.diagnostics), maxDiagnostics)
+	}
+}

@@ -649,12 +649,13 @@ func newHTTPClient(cfg Config) (*http.Client, error) {
 		protocols.SetHTTP2(true)
 	}
 	transport := &http.Transport{
-		DisableCompression:  true,
-		Protocols:           protocols,
-		TLSClientConfig:     tlsConfig,
-		MaxIdleConns:        max(4, cfg.Parallel+1),
-		MaxIdleConnsPerHost: max(2, cfg.Parallel+1),
-		MaxConnsPerHost:     max(2, cfg.Parallel+1),
+		DisableCompression:     true,
+		Protocols:              protocols,
+		TLSClientConfig:        tlsConfig,
+		MaxIdleConns:           max(4, cfg.Parallel+1),
+		MaxIdleConnsPerHost:    max(2, cfg.Parallel+1),
+		MaxConnsPerHost:        max(2, cfg.Parallel+1),
+		MaxResponseHeaderBytes: 64 << 10,
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			network := "tcp"
 			if cfg.IPVersion == "4" {

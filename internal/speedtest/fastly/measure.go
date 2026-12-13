@@ -37,6 +37,7 @@ func Measure(ctx context.Context, opts Options, sink shared.Sink) error {
 	if err != nil {
 		return err
 	}
+	defer client.client.CloseIdleConnections()
 	writer, err := shared.New(string(shared.JSON), io.Discard, io.Discard)
 	if err != nil {
 		return err
