@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,6 +105,76 @@ func TestSpeedTesterRunsProvidersInProcess(t *testing.T) {
 	st := tester.Status()
 	if !st.HasRun || st.Running != "" || len(st.Latest.Results) != 2 {
 		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestSpeedTesterWaitsForInternetConnection(t *testing.T) {
+	var calls, checks atomic.Int32
+	var online atomic.Bool
+	ran := make(chan SpeedRun, 1)
+	tester := NewSpeedTester([]speedtest.Provider{{Name: "fastly", Timeout: time.Minute,
+		Run: func(ctx context.Context, sink output.Sink) error {
+			calls.Add(1)
+			return fastlyComplete(ctx, sink)
+		}}}, time.Hour)
+	tester.FirstDelay, tester.Retry = time.Hour, 5*time.Millisecond
+	tester.Online = func(context.Context) error {
+		checks.Add(1)
+		if online.Load() {
+			return nil
+		}
+		return &net.DNSError{Err: "no such host", Name: "cli.speedtest.net", IsNotFound: true}
+	}
+	tester.OnRun = func(r SpeedRun) { ran <- r }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go tester.Run(ctx)
+	waitUntil(t, "scheduler start", func() bool { return !tester.Status().Next.IsZero() })
+
+	if !tester.KickFirstRun() {
+		t.Fatal("opening vitals before any connectivity check must start the first run")
+	}
+	waitUntil(t, "repeated offline checks", func() bool { return checks.Load() >= 3 })
+	st := tester.Status()
+	if st.Offline != "DNS lookup failed" || st.Running != "" || st.HasRun || calls.Load() != 0 {
+		t.Fatalf("offline tester = %+v after %d provider runs, want no run and the waiting reason", st, calls.Load())
+	}
+	if tester.KickFirstRun() || tester.Status().Running != "" {
+		t.Fatal("opening vitals while offline must not start a run")
+	}
+
+	online.Store(true)
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no run once the connection returned")
+	}
+	if st := tester.Status(); st.Offline != "" || !st.HasRun || calls.Load() != 1 {
+		t.Fatalf("after the connection returned = %+v, provider runs = %d", st, calls.Load())
+	}
+}
+
+func TestSpeedTesterChecksProviderEndpoints(t *testing.T) {
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	down, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := down.Addr().String()
+	down.Close()
+
+	ctx := context.Background()
+	tester := NewSpeedTester([]speedtest.Provider{{Name: "a", Endpoint: refused}, {Name: "b", Endpoint: up.Addr().String()}}, time.Hour)
+	if err := tester.Online(ctx); err != nil {
+		t.Fatalf("one reachable provider endpoint must count as online: %v", err)
+	}
+	tester = NewSpeedTester([]speedtest.Provider{{Name: "a", Endpoint: refused}}, time.Hour)
+	if err := tester.Online(ctx); err == nil {
+		t.Fatal("a refused provider endpoint counted as online")
 	}
 }
 
