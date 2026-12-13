@@ -395,3 +395,18 @@ func TestConfigurationEnforcesMaxLoadedBurstCeiling(t *testing.T) {
 		t.Fatalf("at-limit maxBurstCount=%+v err=%v", config.Engine.Loaded, err)
 	}
 }
+
+func TestConfigurationNeverSendsAHashOfTheWANMAC(t *testing.T) {
+	got := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.URL.Query().Get("deviceId")
+		_, _ = w.Write([]byte(`{"servers":[{"id":7,"host":"127.0.0.1","port":8080}]}`))
+	}))
+	defer server.Close()
+	if _, err := fetchConfiguration(context.Background(), discoveryOptions{Endpoint: server.URL, Timeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if id, want := <-got, deviceIDFromMAC(nil); id != want {
+		t.Fatalf("deviceId = %q, want the fixed %q", id, want)
+	}
+}

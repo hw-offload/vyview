@@ -1355,3 +1355,26 @@ func TestTransferWorkerFailureSendUnblocksOnContextCancel(t *testing.T) {
 		}
 	})
 }
+
+// A refresh aborted because its caller's attempt ended must not poison the
+// selector: the next attempt refreshes again instead of failing the phase.
+func TestCancelledTargetRefreshIsRetried(t *testing.T) {
+	calls := 0
+	selector := newTargetSelector(nil, func(ctx context.Context) ([]Target, error) {
+		calls++
+		if calls == 1 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return []Target{{ID: 0, URL: "https://a.1.oca.example/x", Host: "a.1.oca.example"}}, nil
+	})
+	attempt, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := selector.acquire(attempt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled acquire = %v, want context.Canceled", err)
+	}
+	target, err := selector.acquire(context.Background())
+	if err != nil || target.Host != "a.1.oca.example" {
+		t.Fatalf("next acquire = %+v, %v; want the refreshed target", target, err)
+	}
+}

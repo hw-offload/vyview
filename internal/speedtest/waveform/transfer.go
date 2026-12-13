@@ -165,6 +165,15 @@ type zeroReader struct {
 	onProgress func()
 }
 
+// uploadFill is the upload payload pattern; copying it is far cheaper than a
+// byte-at-a-time fill at multi-gigabit rates.
+var uploadFill = func() (b [32 << 10]byte) {
+	for i := range b {
+		b[i] = '0'
+	}
+	return b
+}()
+
 func (r *zeroReader) Read(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -182,8 +191,8 @@ func (r *zeroReader) Read(p []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for i := range p {
-		p[i] = '0'
+	for n := 0; n < len(p); {
+		n += copy(p[n:], uploadFill[:])
 	}
 	r.remaining.Add(-int64(len(p)))
 	if len(p) > 0 && r.onProgress != nil {

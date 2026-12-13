@@ -74,10 +74,16 @@ func (r *runner) progress(format string, args ...any) error {
 	return nil
 }
 
+// maxDiagnostics bounds the retained diagnostics: their count follows
+// server-sent records, and nothing in vyview reads past the first few.
+const maxDiagnostics = 64
+
 func (r *runner) diagnostic(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	r.diagMu.Lock()
-	r.diagnostics = append(r.diagnostics, message)
+	if len(r.diagnostics) < maxDiagnostics {
+		r.diagnostics = append(r.diagnostics, message)
+	}
 	r.diagMu.Unlock()
 	if r.options.verbose > 0 {
 		// Diagnostics and human progress share stderr and must not interleave.

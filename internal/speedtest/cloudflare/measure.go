@@ -35,6 +35,7 @@ func Measure(ctx context.Context, opts Options, sink output.Sink) error {
 	if err != nil {
 		return err
 	}
+	defer runner.transport.client.CloseIdleConnections()
 	runner.instrumentation = sink
 	result := runner.Run(ctx)
 	if err := runner.writerError(); err != nil {

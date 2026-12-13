@@ -465,45 +465,6 @@ func readBounded(reader io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func localDeviceID(ctx context.Context, sourceIP net.IP) string {
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	if sourceIP != nil {
-		dialer.LocalAddr = &net.UDPAddr{IP: sourceIP}
-	}
-	conn, err := dialer.DialContext(ctx, "udp", "www.speedtest.net:9")
-	if err != nil {
-		return deviceIDFromMAC(nil)
-	}
-	defer conn.Close()
-	local, ok := conn.LocalAddr().(*net.UDPAddr)
-	if !ok {
-		return deviceIDFromMAC(nil)
-	}
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return deviceIDFromMAC(nil)
-	}
-	for _, iface := range interfaces {
-		addresses, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, address := range addresses {
-			var ip net.IP
-			switch value := address.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			}
-			if ip != nil && ip.Equal(local.IP) {
-				return deviceIDFromMAC(iface.HardwareAddr)
-			}
-		}
-	}
-	return deviceIDFromMAC(nil)
-}
-
 type discoveryRequestError struct {
 	op      string
 	message string
@@ -573,11 +534,12 @@ func fetchConfiguration(ctx context.Context, options discoveryOptions) (configur
 	query.Set("uname", runtime.GOOS+"/"+runtime.GOARCH)
 	query.Set("hid", "")
 	query.Set("sid", "")
-	deviceID := options.DeviceID
-	if deviceID == nil {
-		deviceID = func(ctx context.Context) string { return localDeviceID(ctx, options.SourceIP) }
+	// Without an injected ID, send the fixed hash Ookla's client uses when no
+	// MAC is found: a SHA-256 of the WAN MAC is reversible from its vendor prefix.
+	deviceIDValue := deviceIDFromMAC(nil)
+	if options.DeviceID != nil {
+		deviceIDValue = options.DeviceID(ctx)
 	}
-	deviceIDValue := deviceID(ctx)
 	query.Set("deviceId", deviceIDValue)
 	if options.ServerID != 0 {
 		query.Set("serverid", strconv.FormatInt(options.ServerID, 10))

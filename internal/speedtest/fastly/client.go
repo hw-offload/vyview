@@ -107,15 +107,16 @@ func newTransport(cfg Config) (http.RoundTripper, error) {
 		protocols.SetHTTP2(true)
 	}
 	transport := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           safeDialContext(cfg, dialer),
-		DisableCompression:    true,
-		MaxIdleConns:          16,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		TLSClientConfig:       tlsConfig,
-		Protocols:             protocols,
+		Proxy:                  nil,
+		DialContext:            safeDialContext(cfg, dialer),
+		DisableCompression:     true,
+		MaxIdleConns:           16,
+		IdleConnTimeout:        90 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ExpectContinueTimeout:  time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+		TLSClientConfig:        tlsConfig,
+		Protocols:              protocols,
 	}
 	return transport, nil
 }

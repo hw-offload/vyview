@@ -66,6 +66,14 @@ func (s *targetSelector) acquire(ctx context.Context) (Target, error) {
 			s.mu.Unlock()
 			targets, err := s.refresh(ctx)
 			s.mu.Lock()
+			if err != nil && ctx.Err() != nil {
+				// This attempt ended mid-refresh; the next one refreshes again.
+				s.refreshNeeded = true
+				s.refreshing = nil
+				close(done)
+				s.mu.Unlock()
+				return Target{}, ctx.Err()
+			}
 			if err != nil {
 				// Do not continue with old signed targets after refresh failure:
 				// their validity cannot be established safely.

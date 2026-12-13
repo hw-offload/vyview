@@ -413,3 +413,16 @@ func TestMeasureFailsOverToNextLocatedTarget(t *testing.T) {
 		t.Fatalf("final snapshot = %+v", final)
 	}
 }
+
+// The WAN page shows only the returned error, so it must carry the first
+// recorded issue rather than just the final status.
+func TestMeasureErrorNamesTheRecordedIssue(t *testing.T) {
+	deps := defaultDependencies()
+	deps.newLocator = func(locatorOptions) (ndt7.Locator, error) {
+		return &staticLocator{err: errors.New("locate refused: quota exhausted")}, nil
+	}
+	err := measure(context.Background(), Options{}, output.NewRecorder("mlab"), deps)
+	if err == nil || !strings.Contains(err.Error(), "quota exhausted") {
+		t.Fatalf("measure error = %v, want the locate failure", err)
+	}
+}
