@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,14 +176,13 @@ func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table demo.VitalsTable
 	for _, tb := range v.Tables {
 		if tb.ID == "speed" {
-			table = tb
+			t.Fatalf("provider results belong to the Bandwidth tab, not vitals: %+v", tb)
 		}
 	}
-	if table.Empty != "First run in progress: measuring fastly." {
-		t.Fatalf("opening vitals before the first run: speed table = %q", table.Empty)
+	if note := speedNote(tester.Status()); note != "First run in progress: measuring fastly." {
+		t.Fatalf("opening vitals before the first run: note = %q", note)
 	}
 	if v.Refresh <= 0 {
 		t.Fatal("vitals measuring a speed test must ask the browser to refresh")
@@ -194,8 +194,8 @@ func TestSpeedCardsWaitForInternetConnection(t *testing.T) {
 	if down, up := speedKPIs(st); down.Detail != "Waiting for an internet connection" || up.Detail != down.Detail || down.Value != "—" {
 		t.Fatalf("offline before the first run: download %+v, upload %+v", down, up)
 	}
-	if table := speedTable(st); table.Empty != "No run yet: waiting for an internet connection (DNS lookup failed). Next check 09:41 UTC." {
-		t.Fatalf("offline before the first run: speed table = %q", table.Empty)
+	if note := speedNote(st); note != "No run yet: waiting for an internet connection (DNS lookup failed). Next check 09:41 UTC." {
+		t.Fatalf("offline before the first run: note = %q", note)
 	}
 	st.HasRun = true
 	st.Latest = wan.SpeedRun{Done: time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC),
@@ -203,7 +203,96 @@ func TestSpeedCardsWaitForInternetConnection(t *testing.T) {
 	if down, _ := speedKPIs(st); down.Value != "900 Mb/s" {
 		t.Fatalf("offline after a run must keep the last medians: %+v", down)
 	}
-	if c := speedTable(st).Caption; c != "Run at 08:00 UTC · waiting for an internet connection (DNS lookup failed) · next check 09:41 UTC" {
-		t.Fatalf("offline after a run: caption = %q", c)
+	if c := speedNote(st); c != "Run at 08:00 UTC · waiting for an internet connection (DNS lookup failed) · next check 09:41 UTC" {
+		t.Fatalf("offline after a run: note = %q", c)
+	}
+}
+
+func TestInternetBandwidthTabListsEveryProvider(t *testing.T) {
+	complete := func(down, up, latency, jitter float64) func(context.Context, output.Sink) error {
+		return func(_ context.Context, sink output.Sink) error {
+			sink.Snapshot(output.Instrumentation{Phase: output.PhaseComplete, Status: output.StatusComplete,
+				DownloadBPS: &down, UploadBPS: &up, LatencyMS: &latency, JitterMS: &jitter,
+				DownloadBytes: new(uint64), UploadBytes: new(uint64)})
+			return nil
+		}
+	}
+	failed := func(context.Context, output.Sink) error {
+		return errors.New("uplink phase: maximum total payload bytes reached")
+	}
+	tester := wan.NewSpeedTester([]speedtest.Provider{
+		{Name: "ookla", Timeout: time.Minute, Run: complete(9.18e8, 8.89e8, 4.2, 0.35)},
+		{Name: "waveform", Timeout: time.Minute, Run: failed},
+		{Name: "mlab", Timeout: time.Minute, Run: complete(9.25e8, 8.84e8, 5.3, 0)},
+	}, time.Hour)
+	store := ring.NewStore(10)
+	p := NewProvider(store)
+	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
+
+	page, err := p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Sections) < 2 || page.Sections[0].ID != "vitals" || page.Sections[1].ID != "bandwidth" {
+		t.Fatalf("Bandwidth must be the second tab: %+v", page.Sections)
+	}
+	pending := page.Sections[1].Records
+	if len(pending) != 3 || pending[0].Name != "ookla" || pending[0].Status != "Pending" || pending[0].Values[0] != "—" || len(pending[0].Spark) != 0 {
+		t.Fatalf("before a run every provider is listed as pending: %+v", pending)
+	}
+	if page.TabNotes["bandwidth"] == "" {
+		t.Fatal("the tab must say when the first run happens")
+	}
+
+	var run wan.SpeedRun
+	tester.OnRun = func(r wan.SpeedRun) { run = r }
+	tester.RunOnce(context.Background())
+	base := time.Now().UTC().Add(-2 * time.Hour)
+	for i := 0; i < 3; i++ {
+		store.RecordSpeedtest(ring.SpeedPoint{At: base.Add(time.Duration(i) * time.Hour), DownBps: 9e8, UpBps: 8e8, LatencyMs: 5,
+			Providers: []ring.ProviderSpeed{{Name: "ookla", DownBps: float64(i+1) * 3e8, UpBps: 2e8}}})
+	}
+	if len(run.Results) != 3 {
+		t.Fatalf("run = %+v", run)
+	}
+
+	page, err = p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := page.Sections[1].Records
+	if len(rows) != 3 {
+		t.Fatalf("records = %+v", rows)
+	}
+	ookla, waveform, mlab := rows[0], rows[1], rows[2]
+	if ookla.Status != "Complete" || strings.Join(ookla.Values, "|") != "918 Mb/s|889 Mb/s|4.20 ms|0.350 ms" {
+		t.Fatalf("ookla = %+v", ookla)
+	}
+	if len(ookla.Spark) != 3 || len(ookla.SparkTX) != 3 || ookla.Spark[2] != 9e8 || ookla.SparkTX[0] != 2e8 {
+		t.Fatalf("ookla history must chart download (below) and upload (above): %v / %v", ookla.Spark, ookla.SparkTX)
+	}
+	if ookla.RXLabel != "max 900 Mb/s" || ookla.TXLabel != "max 200 Mb/s" {
+		t.Fatalf("labels = %q / %q", ookla.RXLabel, ookla.TXLabel)
+	}
+	if waveform.Status != "Failed" || !strings.Contains(waveform.Detail, "maximum total payload bytes reached") || waveform.Values[0] != "—" {
+		t.Fatalf("waveform = %+v", waveform)
+	}
+	if mlab.Values[3] != "—" {
+		t.Fatalf("a provider that reports no jitter shows a dash: %+v", mlab.Values)
+	}
+	if !strings.HasPrefix(page.TabNotes["bandwidth"], "Run at ") {
+		t.Fatalf("note = %q", page.TabNotes["bandwidth"])
+	}
+}
+
+func TestInternetBandwidthTabWhenSpeedTestsAreOff(t *testing.T) {
+	p := NewProvider(ring.NewStore(10))
+	page, err := p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Sections) < 2 || page.Sections[1].ID != "bandwidth" || len(page.Sections[1].Records) != 0 ||
+		!strings.HasPrefix(page.TabNotes["bandwidth"], "Speed tests are turned off") {
+		t.Fatalf("bandwidth tab without a tester: %+v", page.Sections)
 	}
 }

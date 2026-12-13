@@ -2674,6 +2674,11 @@ footer {
   text-decoration: underline;
 }
 
+.bw-name {
+  font-size: var(--type-node);
+  font-weight: 700;
+}
+
 .iface-type-label {
   font-size: 11px;
   font-weight: 500;

@@ -43,16 +43,58 @@ func TestWANVitalsLoadAfterPageRender(t *testing.T) {
 	if strings.Contains(frag, "<html") || strings.Contains(frag, `aria-busy`) {
 		t.Fatal("fragment must be the bare vitals region, not a page or placeholder")
 	}
-	for _, want := range []string{"WAN IPv4", "WAN IPv6", "Public IPv4", "Public IPv6", "DNS resolvers", "DoT", "Time sources", "Clock offset", "Bandwidth by provider", "ookla", "waveform"} {
+	for _, want := range []string{"WAN IPv4", "WAN IPv6", "Public IPv4", "Public IPv6", "DNS resolvers", "DoT", "Time sources", "Clock offset"} {
 		if !strings.Contains(frag, want) {
 			t.Errorf("fragment missing %q", want)
 		}
+	}
+	if strings.Contains(frag, "Bandwidth by provider") {
+		t.Error("provider results belong to the Bandwidth tab")
 	}
 
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/fragments/wan/vitals?scenario=bogus", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown scenario: %d", rec.Code)
+	}
+}
+
+func TestWANBandwidthTabShowsEveryProvider(t *testing.T) {
+	handler, err := Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(url string) string {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", url, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", url, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if body := get("/internet"); !strings.Contains(body, "tab=bandwidth") {
+		t.Error("WAN page has no Bandwidth tab")
+	}
+
+	body := get("/internet?tab=bandwidth&scenario=normal")
+	for _, want := range []string{"ookla", "fast", "fastly", "cloudflare", "mlab", "waveform", "Download", "Upload", "Ping", "Jitter", "918 Mb/s", "0.350 ms", "Run at 14:00 UTC"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("bandwidth tab missing %q", want)
+		}
+	}
+	if n := strings.Count(body, `class="btop-spark"`); n != 6 {
+		t.Errorf("sparklines = %d, want one per provider", n)
+	}
+	if strings.Contains(body, `id="wan-vitals"`) || strings.Contains(body, "Bandwidth history") {
+		t.Error("bandwidth tab must not carry the vitals region or the old history chart")
+	}
+
+	if body := get("/internet?tab=bandwidth&scenario=warning"); !strings.Contains(body, "Failed") || !strings.Contains(body, "maximum total payload bytes reached") {
+		t.Error("warning scenario must show the failed provider and its cause")
+	}
+	body = get("/internet?tab=bandwidth&scenario=unavailable")
+	if !strings.Contains(body, "This fixture source is unavailable.") || strings.Contains(body, `class="btop-spark"`) {
+		t.Error("unavailable scenario must show the empty state without charts")
 	}
 }
 

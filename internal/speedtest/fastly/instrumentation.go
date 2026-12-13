@@ -26,6 +26,12 @@ type runInstrumentation struct {
 	latencyMS     *float64
 	downloadBytes uint64
 	uploadBytes   uint64
+
+	// Jitter accumulates over the consecutive pings that feed latencyMS: it
+	// restarts when the ping source changes between idle and a loaded direction.
+	latencySource string
+	latencyCount  int
+	jitterSum     float64
 }
 
 func newRunInstrumentation(cfg Config, sink instrumentationSink) *runInstrumentation {
@@ -66,6 +72,14 @@ func (r *runInstrumentation) ping(sample LatencySample, planned bool) {
 		r.samples++
 	}
 	if latency := copyFloat(sample.LatencyMS); latency != nil {
+		if r.latencyCount == 0 || sample.Direction != r.latencySource {
+			r.latencySource = sample.Direction
+			r.latencyCount = 0
+			r.jitterSum = 0
+		} else {
+			r.jitterSum += math.Abs(*latency - *r.latencyMS)
+		}
+		r.latencyCount++
 		r.latencyMS = latency
 	}
 	r.snapshotLocked()
@@ -167,6 +181,9 @@ func (r *runInstrumentation) snapshotLocked() {
 		DownloadBytes: uint64Pointer(r.downloadBytes),
 		UploadBytes:   uint64Pointer(r.uploadBytes),
 		Requests:      uint64Pointer(r.requests),
+	}
+	if r.latencyCount > 1 {
+		snapshot.JitterMS = floatPointer(r.jitterSum / float64(r.latencyCount-1))
 	}
 	if r.planned > 0 {
 		progress := float64(r.samples) / float64(r.planned)

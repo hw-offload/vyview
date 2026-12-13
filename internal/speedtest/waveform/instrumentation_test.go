@@ -3,6 +3,7 @@ package waveform
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -155,6 +156,45 @@ func TestRunnerInstrumentationCompleteLifecycle(t *testing.T) {
 	}
 	if last.DownloadBPS == nil || last.UploadBPS == nil || last.LatencyMS == nil {
 		t.Fatalf("terminal measurements=%+v", last)
+	}
+	if last.JitterMS == nil || *last.JitterMS != 0 {
+		t.Fatalf("terminal jitter=%v, want 0 for constant latency", last.JitterMS)
+	}
+}
+
+func TestDashboardJitterFollowsLatencyPhase(t *testing.T) {
+	budget := newByteBudget(0)
+	engine := &transferEngine{budget: budget}
+	recorder := &instrumentationRecorder{}
+	dashboard := newDashboardInstrumentation(recorder, budget, engine)
+	last := func() shared.Instrumentation {
+		events := recorder.snapshot()
+		return events[len(events)-1]
+	}
+
+	dashboard.begin(shared.PhaseLatency, time.Second)
+	if last().JitterMS != nil {
+		t.Fatalf("jitter without samples=%v, want nil", *last().JitterMS)
+	}
+	dashboard.observeLatency(10)
+	if last().JitterMS != nil {
+		t.Fatalf("jitter with one sample=%v, want nil", *last().JitterMS)
+	}
+	dashboard.observeLatency(12)
+	dashboard.observeLatency(14)
+	dashboard.observeLatency(math.NaN())
+	if got := last().JitterMS; got == nil || math.Abs(*got-4.0/3) > 1e-12 {
+		t.Fatalf("unloaded jitter=%v, want mean absolute deviation 4/3", got)
+	}
+
+	// A loaded phase starts its own series; the final snapshot pairs jitter with the latest latency.
+	dashboard.begin(shared.PhaseDownload, time.Second)
+	dashboard.observeLatency(50)
+	dashboard.observeLatency(60)
+	dashboard.complete(shared.StatusComplete)
+	final := last()
+	if final.Phase != shared.PhaseComplete || final.LatencyMS == nil || *final.LatencyMS != 60 || final.JitterMS == nil || *final.JitterMS != 5 {
+		t.Fatalf("final latency/jitter=%v/%v, want 60/5", final.LatencyMS, final.JitterMS)
 	}
 }
 

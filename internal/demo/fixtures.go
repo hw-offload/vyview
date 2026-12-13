@@ -31,7 +31,9 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			page.Sections = append(page.Sections, Section{"link", "WAN link", []string{"RX", "TX"}, []Record{
 				row("uplink", o.WANName, o.WANState, "Default-route interface in the example topology.", "/interfaces/"+o.WANName, o.WANRX, o.WANTX),
 			}})
-			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
+			bandwidth, note := demoBandwidth(scenario)
+			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals"}, bandwidth}, page.Sections...)
+			page.TabNotes = map[string]string{"bandwidth": note}
 			page.Vitals = WANVitalsPlaceholder()
 		} else if name, ok := strings.CutPrefix(path, ContainersPath+"/"); ok {
 			snap := fixtureContainers(scenario)

@@ -60,6 +60,17 @@ func (r *Runner) snapshotInstrumentationState(phase, status, stopReason string) 
 
 	// Current rates use the latest usable payload measurement in each direction;
 	// latency uses the latest usable ping, including loaded-latency side probes.
+	// Jitter comes from the idle pings only, matching the summary.
+	var idlePings []float64
+	for index := range r.result.Samples {
+		sample := &r.result.Samples[index]
+		if sample.Direction == Latency && !sample.Loaded && sample.DiscardReason == "" && finiteMetric(sample.PingMS) {
+			idlePings = append(idlePings, *sample.PingMS)
+		}
+	}
+	if value, ok := jitter(idlePings); ok {
+		snapshot.JitterMS = floatPointer(value)
+	}
 	for index := len(r.result.Samples) - 1; index >= 0; index-- {
 		sample := &r.result.Samples[index]
 		if sample.DiscardReason != "" {

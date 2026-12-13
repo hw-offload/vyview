@@ -110,12 +110,15 @@ func (r *runner) run(ctx context.Context) (runErr error) {
 				case r.result.Upload.Latency != nil:
 					latency := r.result.Upload.Latency.IQM
 					snapshot.LatencyMS = &latency
+					snapshot.JitterMS = instrumentationJitter(r.result.Upload.Latency.Jitter, r.result.Upload.Latency.Count)
 				case r.result.Download.Latency != nil:
 					latency := r.result.Download.Latency.IQM
 					snapshot.LatencyMS = &latency
+					snapshot.JitterMS = instrumentationJitter(r.result.Download.Latency.Jitter, r.result.Download.Latency.Count)
 				case idleMeasured:
 					latency := idle.Latency
 					snapshot.LatencyMS = &latency
+					snapshot.JitterMS = instrumentationJitter(idle.Jitter, r.config.Engine.IdlePingCount)
 				}
 			}
 		})
@@ -143,6 +146,7 @@ func (r *runner) run(ctx context.Context) (runErr error) {
 	r.instrument(output.PhaseLatency, output.StatusComplete, func(snapshot *output.Instrumentation) {
 		snapshot.Progress = instrumentationProgress(1)
 		snapshot.LatencyMS = &idle.Latency
+		snapshot.JitterMS = instrumentationJitter(idle.Jitter, r.config.Engine.IdlePingCount)
 	})
 	var loss *packetLossSession
 	if r.config.Engine.Loaded.UDP {
@@ -175,7 +179,7 @@ func (r *runner) run(ctx context.Context) (runErr error) {
 			settings = r.config.Engine.Upload
 		}
 		r.instrument(stage, output.StatusRunning, func(snapshot *output.Instrumentation) {
-			setTransferInstrumentation(snapshot, stage, 0, 0, 0, settings.ThreadCount, nil)
+			setTransferInstrumentation(snapshot, stage, 0, 0, 0, settings.ThreadCount, nil, nil)
 		})
 		transfer, err := r.runTransfer(ctx, stage, settings, idle.Latency)
 		if err != nil {
@@ -193,11 +197,12 @@ func (r *runner) run(ctx context.Context) (runErr error) {
 			r.result.Upload = transfer
 		}
 		r.instrument(stage, output.StatusComplete, func(snapshot *output.Instrumentation) {
-			var latencyMS *float64
+			var latencyMS, jitterMS *float64
 			if transfer.Latency != nil {
 				latencyMS = &transfer.Latency.IQM
+				jitterMS = instrumentationJitter(transfer.Latency.Jitter, transfer.Latency.Count)
 			}
-			setTransferInstrumentation(snapshot, stage, transfer.Bytes, transfer.Bandwidth, 1, transfer.Connections, latencyMS)
+			setTransferInstrumentation(snapshot, stage, transfer.Bytes, transfer.Bandwidth, 1, transfer.Connections, latencyMS, jitterMS)
 		})
 	}
 	if loss != nil {
@@ -804,14 +809,15 @@ func randomInclusive(minimum, maximum int) int {
 
 func (r *runner) emitTransfer(direction string, bytes, bandwidth, elapsedUs int64, progress float64, workers int, loaded *loadedAggregator) error {
 	var latency *loadedProgress
-	var latencyMS *float64
+	var latencyMS, jitterMS *float64
 	if stats := loaded.currentStats(); stats.Count > 0 {
 		latency = &loadedProgress{IQM: stats.IQM}
 		latencyMS = &latency.IQM
+		jitterMS = instrumentationJitter(stats.Jitter, stats.Count)
 	}
 	model := transferProgressModel{Bandwidth: bandwidth, Bytes: bytes, Elapsed: elapsedUs / 1000, Latency: latency, Progress: progress}
 	r.instrument(direction, output.StatusRunning, func(snapshot *output.Instrumentation) {
-		setTransferInstrumentation(snapshot, direction, bytes, bandwidth, progress, workers, latencyMS)
+		setTransferInstrumentation(snapshot, direction, bytes, bandwidth, progress, workers, latencyMS, jitterMS)
 	})
 	if err := r.event(direction, direction, model); err != nil {
 		return err

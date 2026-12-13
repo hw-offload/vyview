@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/wan"
 )
 
 func TestMain(m *testing.M) {
@@ -82,4 +85,23 @@ func liveStartupLog(t *testing.T, flags ...string) string {
 		}
 	}
 	return log.String()
+}
+
+func TestSpeedPointKeepsUsableProviderRates(t *testing.T) {
+	done := time.Now()
+	run := wan.SpeedRun{Done: done, Results: []wan.SpeedResult{
+		{Provider: "ookla", Status: "complete", DownBps: 9e8, UpBps: 4e8, LatencyMs: 5},
+		{Provider: "fast", Status: "complete", DownBps: 8e8},
+		{Provider: "mlab", Status: "error", DownBps: 5},
+	}}
+	got := speedPoint(run)
+	if !got.At.Equal(done) || got.DownBps != 8.5e8 || len(got.Providers) != 2 {
+		t.Fatalf("speedPoint = %+v", got)
+	}
+	if p := got.Providers[0]; p.Name != "ookla" || p.DownBps != 9e8 || p.UpBps != 4e8 {
+		t.Fatalf("ookla = %+v", p)
+	}
+	if p := got.Providers[1]; p.Name != "fast" || p.DownBps != 8e8 || !math.IsNaN(p.UpBps) {
+		t.Fatalf("a direction the provider did not measure must be NaN: %+v", p)
+	}
 }

@@ -25,6 +25,7 @@ type SpeedResult struct {
 	DownBps    float64
 	UpBps      float64
 	LatencyMs  float64
+	JitterMs   float64 // 0 when the provider reports none
 	DownBytes  int64
 	UpBytes    int64
 	At         time.Time
@@ -89,6 +90,7 @@ func speedResult(provider string, final output.Instrumentation, ok bool, err err
 	}
 	res.Status, res.StopReason = final.Status, final.StopReason
 	res.DownBps, res.UpBps, res.LatencyMs = value(final.DownloadBPS), value(final.UploadBPS), value(final.LatencyMS)
+	res.JitterMs = value(final.JitterMS)
 	res.DownBytes, res.UpBytes = int64(count(final.DownloadBytes)), int64(count(final.UploadBytes))
 	return res
 }
@@ -109,13 +111,14 @@ func count(p *uint64) uint64 {
 
 // SpeedStatus is the tester state shown on the WAN page.
 type SpeedStatus struct {
-	Enabled  bool
-	HasRun   bool
-	Running  string // provider currently measuring
-	Offline  string // why the last internet check failed; empty once one succeeds
-	Latest   SpeedRun
-	Next     time.Time // next run, or the next internet check while Offline
-	Interval time.Duration
+	Enabled   bool
+	Providers []string // configured, in run order
+	HasRun    bool
+	Running   string // provider currently measuring
+	Offline   string // why the last internet check failed; empty once one succeeds
+	Latest    SpeedRun
+	Next      time.Time // next run, or the next internet check while Offline
+	Interval  time.Duration
 }
 
 // Internet checks before a run: the whole check, and each connection attempt.
@@ -207,6 +210,9 @@ func (t *SpeedTester) Status() SpeedStatus {
 	defer t.mu.Unlock()
 	st := t.status
 	st.Enabled = len(t.Providers) > 0
+	for _, p := range t.Providers {
+		st.Providers = append(st.Providers, p.Name)
+	}
 	st.Interval = t.Interval
 	st.Latest.Results = append([]SpeedResult(nil), t.status.Latest.Results...)
 	return st
