@@ -10,7 +10,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
-#   sudo bash scripts/install.sh --speedtest             # optional hourly bandwidth tests
+#   sudo bash scripts/install.sh --no-speedtest          # without the hourly bandwidth tests
 #   sudo bash scripts/install.sh --uninstall
 
 set -euo pipefail
@@ -26,9 +26,14 @@ PERSIST_UPGRADE=1
 SKIP_NGINX=0
 UPDATE_CHECK=1
 UNINSTALL=0
-SPEEDTEST="${VYVIEW_SPEEDTEST:-0}"
+SPEEDTEST="${VYVIEW_SPEEDTEST:-1}"
 SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
 SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
+# Bandwidth tests asked for by option rather than by default: a binary without them is then an error.
+SPEEDTEST_EXPLICIT=0
+if [ "${VYVIEW_SPEEDTEST:-}" = 1 ]; then SPEEDTEST_EXPLICIT=1; fi
+# Set by check_speedtest_support when the binary has built-in bandwidth tests (-speedtest).
+SPEEDTEST_BUILTIN=0
 
 BIN_PATH="/usr/local/bin/vyview"
 # Releases v0.1.5 to v0.1.7 ran an external netspeed binary from here; the providers are now built in.
@@ -53,7 +58,11 @@ Options:
   --auth <mode>       Auth mode: vyos (default), mtls, or off
   --interval <dur>    Telemetry sample interval (default: 500ms)
   --data-dir <path>   Override persistent vyview.ring directory
-  --speedtest         Enable scheduled bandwidth tests (built in; each full run moves several GB)
+  --no-speedtest      Turn off the scheduled bandwidth tests, which are on by default
+                      and run once an internet connection is detected (each full
+                      run moves several GB)
+  --speedtest         Run the bandwidth tests (the default); fails if the selected
+                      vyview release has none
   --speedtest-providers <list>
                       Comma-separated providers: ookla, fast, fastly, cloudflare,
                       mlab, waveform (default: all six)
@@ -80,10 +89,11 @@ while [ $# -gt 0 ]; do
     --auth)       AUTH_MODE="${2:-}"; shift 2 ;;
     --interval)   INTERVAL="${2:-}"; shift 2 ;;
     --data-dir)   DATA_DIR="${2:-}"; shift 2 ;;
-    --speedtest)  SPEEDTEST=1; shift ;;
+    --speedtest)  SPEEDTEST=1; SPEEDTEST_EXPLICIT=1; shift ;;
+    --no-speedtest) SPEEDTEST=0; SPEEDTEST_EXPLICIT=0; shift ;;
     --netspeed)
-      warn "--netspeed is deprecated and its path is ignored: the bandwidth providers are built into vyview. Use --speedtest."
-      SPEEDTEST=1
+      warn "--netspeed is deprecated and its path is ignored: the bandwidth providers are built into vyview and run by default."
+      SPEEDTEST=1; SPEEDTEST_EXPLICIT=1
       if [ $# -ge 2 ] && [[ "$2" != -* ]]; then shift 2; else shift; fi ;;
     --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
     --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
@@ -98,12 +108,12 @@ done
 
 if [ "$UNINSTALL" -eq 0 ]; then
   if [ -n "${VYVIEW_NETSPEED:-}" ]; then
-    warn "VYVIEW_NETSPEED is deprecated and ignored beyond enabling bandwidth tests; set VYVIEW_SPEEDTEST=1."
-    SPEEDTEST=1
+    warn "VYVIEW_NETSPEED is deprecated and ignored: the bandwidth tests are built into vyview and run by default."
   fi
   [[ "$SPEEDTEST" =~ ^[01]$ ]] || die "Invalid VYVIEW_SPEEDTEST: $SPEEDTEST (expected 0 or 1)"
-  if [ "$SPEEDTEST" -eq 0 ] && { [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; }; then
-    die "--speedtest-providers and --speedtest-interval require --speedtest"
+  if [ -n "$SPEEDTEST_PROVIDERS" ] || [ -n "$SPEEDTEST_INTERVAL" ]; then
+    [ "$SPEEDTEST" -eq 1 ] || die "--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)"
+    SPEEDTEST_EXPLICIT=1
   fi
   if [ -n "$SPEEDTEST_PROVIDERS" ]; then
     IFS=, read -ra _providers <<<"${SPEEDTEST_PROVIDERS},"
@@ -319,20 +329,25 @@ install_binary() {
   log "Installed binary at $BIN_PATH"
 }
 
-# check_speedtest_support fails early when the binary predates built-in bandwidth tests,
-# which would otherwise leave vyview.service failing on an unknown -speedtest flag.
+# check_speedtest_support sets SPEEDTEST_BUILTIN when the binary has built-in bandwidth tests.
+# Releases up to v0.1.7 have none and would reject the -speedtest options: they are installed
+# without bandwidth tests, unless the tests were asked for by option, which fails before any change.
 check_speedtest_support() {
-  [ "$SPEEDTEST" -eq 1 ] || return 0
   local flags
   flags="$("$1" -h 2>&1 || true)"
-  grep -qE '^[[:space:]]+-speedtest$' <<<"$flags" ||
+  if grep -qE '^[[:space:]]+-speedtest$' <<<"$flags"; then
+    SPEEDTEST_BUILTIN=1
+    return 0
+  fi
+  [ "$SPEEDTEST" -eq 1 ] || return 0
+  [ "$SPEEDTEST_EXPLICIT" -eq 0 ] ||
     die "$1 has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected."
+  warn "$1 has no built-in bandwidth tests (releases up to v0.1.7); installing it without them."
 }
 
-# speedtest_flags <prefix> prints the speed-test options for vyview ("-") or this installer ("--").
+# speedtest_flags <prefix> prints the provider and interval options for vyview ("-") or this installer ("--").
 speedtest_flags() {
-  local p="$1" out
-  out=" ${p}speedtest"
+  local p="$1" out=""
   if [ -n "$SPEEDTEST_PROVIDERS" ]; then
     out="${out} ${p}speedtest-providers ${SPEEDTEST_PROVIDERS}"
   fi
@@ -408,16 +423,20 @@ MemoryMax=32M
 WantedBy=multi-user.target
 EOF
 
-  # Bandwidth tests run inside the vyview process. With -speedtest, vyview sets a 96 MiB Go soft
-  # memory limit (unless GOMEMLIMIT is set), so the GC holds the providers' transfer buffers near it.
-  # Full six-provider runs peaked at about 110 MB (arm64, 1 Gb/s) and 130 MB (amd64, about 5 Gb/s);
-  # MemoryMax leaves headroom above that for non-heap memory. OOMPolicy=continue keeps the dashboard
-  # up if a short-lived read-only helper (journalctl, vtysh, nft) is OOM-killed.
+  # Bandwidth tests run inside the vyview process unless -speedtest=false. vyview then sets a 96 MiB
+  # Go soft memory limit (unless GOMEMLIMIT is set), so the GC holds the providers' transfer buffers
+  # near it. Full six-provider runs peaked at about 110 MiB (arm64, 1 Gb/s) and 169-180 MiB (amd64,
+  # about 5 Gb/s) of cgroup memory; MemoryMax=256M leaves headroom above that. OOMPolicy=continue
+  # keeps the dashboard up if a short-lived read-only helper (journalctl, vtysh, nft) is OOM-killed.
   local speed_flags="" memory_max="64M" update_flags=""
   [ "$UPDATE_CHECK" -eq 1 ] || update_flags=" -update-url none"
-  if [ "$SPEEDTEST" -eq 1 ]; then
-    speed_flags="$(speedtest_flags -)"
-    memory_max="192M"
+  if [ "$SPEEDTEST_BUILTIN" -eq 1 ]; then
+    if [ "$SPEEDTEST" -eq 1 ]; then
+      speed_flags="$(speedtest_flags -)"
+      memory_max="256M"
+    else
+      speed_flags=" -speedtest=false"
+    fi
   fi
 
   cat > "$WEB_UNIT" <<EOF
@@ -574,9 +593,9 @@ EOF
 installer_accepts_hook_options() {
   local help
   help="$(bash "$1" --help 2>/dev/null)" || return 1
-  if [ "$SPEEDTEST" -eq 1 ]; then
-    grep -qE '^[[:space:]]+--speedtest([[:space:]]|$)' <<<"$help" || return 1
-  fi
+  # The hook passes --no-speedtest or relies on bandwidth tests being on by default. An installer
+  # without --no-speedtest predates that default and would give vyview too little memory for them.
+  grep -qE '^[[:space:]]+--no-speedtest([[:space:]]|$)' <<<"$help" || return 1
   if [ "$UPDATE_CHECK" -eq 0 ]; then
     grep -qE '^[[:space:]]+--no-update-check([[:space:]]|$)' <<<"$help" || return 1
   fi
@@ -608,7 +627,7 @@ install_upgrade_persistence() {
     fi
   fi
 
-  local speed_args="" update_args=""
+  local speed_args=" --no-speedtest" update_args=""
   [ "$UPDATE_CHECK" -eq 1 ] || update_args=" --no-update-check"
   if [ "$SPEEDTEST" -eq 1 ]; then
     speed_args="$(speedtest_flags --)"
@@ -683,6 +702,9 @@ main() {
   if systemctl is-active --quiet vyview.service && systemctl is-active --quiet vyview-probe.service; then
     log "Installation complete! Both vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
+    if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
+      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,cloudflare,mlab,waveform} every ${SPEEDTEST_INTERVAL:-1h} once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
+    fi
   else
     warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -n 30"
     exit 1

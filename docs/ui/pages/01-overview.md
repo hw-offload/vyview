@@ -116,7 +116,7 @@ Sources are native: netlink, `/proc`, `/sys`, and approved local sockets, per th
 | Interface rates and link | `RTM_GETLINK` `IFLA_STATS64` / `/sys/class/net/*/statistics` | `1 s`; chart fast loop is separately budgeted |
 | Outage history | Persisted probe-state transitions | On change |
 | Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when WAN Vitals opens, cached `1 min` |
-| Speed test | Scheduled built-in providers, medians only ([WAN](20-internet.md)) | Off by default; hourly when enabled |
+| Speed test | Scheduled built-in providers, medians only ([WAN](20-internet.md)) | On by default: hourly once an internet connection is detected |
 | Hosts | `RTM_GETNEIGH` plus Kea control socket for leases/reservations | `5–10 s` |
 | New devices | First-seen MAC store | Event-driven |
 | Top talkers | Bounded ctnetlink accounting or per-host nftables counters | `1–2 s`, subject to profiling |

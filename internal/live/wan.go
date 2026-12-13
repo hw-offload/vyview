@@ -315,11 +315,13 @@ func speedKPIs(s wan.SpeedStatus) (down, up demo.KPI) {
 	up = demo.KPI{Name: "Upload", Value: "—", Status: "info"}
 	switch {
 	case !s.Enabled:
-		down.Detail, up.Detail = "Speed tests are not configured", "Speed tests are not configured"
+		down.Detail, up.Detail = "Speed tests are turned off", "Speed tests are turned off"
 		down.Status, up.Status = "unknown", "unknown"
 	case !s.HasRun && s.Running != "":
 		down.Detail = "First run in progress · " + s.Running
 		up.Detail = down.Detail
+	case !s.HasRun && s.Offline != "":
+		down.Detail, up.Detail = "Waiting for an internet connection", "Waiting for an internet connection"
 	case !s.HasRun:
 		down.Detail = "First run at " + s.Next.UTC().Format("15:04") + " UTC"
 		up.Detail = down.Detail
@@ -358,18 +360,27 @@ func speedTable(s wan.SpeedStatus) demo.VitalsTable {
 		Columns: []string{"Provider", "Download", "Upload", "Latency", "Data", "Result"}}
 	switch {
 	case !s.Enabled:
-		t.Empty = "Speed tests are off. Start vyview with -speedtest; see the install guide."
+		t.Empty = "Speed tests are turned off. The vyview log at startup gives the reason."
 		return t
 	case !s.HasRun:
-		t.Empty = "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
-		if s.Running != "" {
+		switch {
+		case s.Running != "":
 			t.Empty = "First run in progress: measuring " + s.Running + "."
+		case s.Offline != "":
+			t.Empty = "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
+		default:
+			t.Empty = "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
 		}
 		return t
 	}
-	t.Caption = "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC" + speedNext(s)
-	if s.Running != "" {
-		t.Caption += " · measuring " + s.Running + " now"
+	t.Caption = "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC"
+	switch {
+	case s.Running != "":
+		t.Caption += speedNext(s) + " · measuring " + s.Running + " now"
+	case s.Offline != "":
+		t.Caption += " · waiting for an internet connection (" + s.Offline + ") · next check " + s.Next.UTC().Format("15:04") + " UTC"
+	default:
+		t.Caption += speedNext(s)
 	}
 	for _, r := range s.Latest.Results {
 		row := demo.VitalsRow{Cells: []string{r.Provider, rateOrDash(r.DownBps), rateOrDash(r.UpBps), "—", "—"}}

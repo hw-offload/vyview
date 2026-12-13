@@ -42,8 +42,8 @@ func main() {
 	dataPath := flags.String("data-path", "auto", "persistent vyview.ring path (auto, none, or file path)")
 	profile := flags.String("profile", "lean", "storage profile for vyview.ring: lean, compact, or full")
 	probeSock := flags.String("probe-sock", probe.DefaultSocketPath, "UNIX socket path for vyview-probe (set to 'none' to disable)")
-	speedTests := flags.Bool("speedtest", false, "run scheduled WAN bandwidth tests in live mode; each full run moves several GB")
-	netspeedBin := flags.String("netspeed", "", "deprecated: any value enables -speedtest; the providers are built in")
+	speedTests := flags.Bool("speedtest", true, "run scheduled WAN bandwidth tests in live mode once an internet connection is detected; each full run moves several GB (-speedtest=false turns them off)")
+	netspeedBin := flags.String("netspeed", "", "deprecated and ignored: the speed-test providers are built in and on by default")
 	speedInterval := flags.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
 	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
 	updateURL := flags.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
@@ -140,8 +140,7 @@ func main() {
 			prov.Probe = pc
 		}
 		if *netspeedBin != "" {
-			log.Printf("-netspeed is deprecated and its path is ignored: the speed-test providers are built in; use -speedtest")
-			*speedTests = true
+			log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
 		}
 		prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
 		uiHandler, err := demo.HandlerWithOptions(prov, uiOpts)
@@ -255,7 +254,12 @@ const speedTestMemoryLimit = 96 << 20
 // startSpeedTests schedules the built-in bandwidth providers. An invalid
 // provider list only disables speed tests so the dashboard still starts.
 func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, interval time.Duration, providerList string) *wan.SpeedTester {
-	if !enabled || interval <= 0 {
+	switch {
+	case !enabled:
+		log.Print("WAN speed tests: off (-speedtest=false)")
+		return nil
+	case interval <= 0:
+		log.Print("WAN speed tests: off (-speedtest-interval 0)")
 		return nil
 	}
 	providers, err := speedtest.Select(providerList)
@@ -276,6 +280,6 @@ func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, inter
 	for i, p := range providers {
 		names[i] = p.Name
 	}
-	log.Printf("WAN speed tests: %s every %s, first run in %s", strings.Join(names, ","), interval, tester.FirstDelay)
+	log.Printf("WAN speed tests: %s every %s, first run in %s; each run waits for an internet connection", strings.Join(names, ","), interval, tester.FirstDelay)
 	return tester
 }

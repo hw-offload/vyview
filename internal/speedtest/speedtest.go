@@ -32,6 +32,9 @@ const DefaultTimeout = 3 * time.Minute
 type Provider struct {
 	Name    string
 	Timeout time.Duration
+	// Endpoint is the host:port the provider contacts first. A TCP connection
+	// to it shows that the internet is reachable before a run starts.
+	Endpoint string
 	// Run measures and reports snapshots to sink until it returns.
 	Run func(ctx context.Context, sink output.Sink) error
 }
@@ -40,20 +43,20 @@ type Provider struct {
 func All() []Provider {
 	version := release.Version
 	return []Provider{
-		{Name: "ookla", Timeout: DefaultTimeout, Run: ookla.Measure},
-		{Name: "fast", Timeout: DefaultTimeout, Run: func(ctx context.Context, sink output.Sink) error {
+		{Name: "ookla", Timeout: DefaultTimeout, Endpoint: "cli.speedtest.net:443", Run: ookla.Measure},
+		{Name: "fast", Timeout: DefaultTimeout, Endpoint: "api.fast.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fast.Measure(ctx, fast.Options{MaxTotalBytes: 400_000_000, ClientVersion: version}, sink)
 		}},
-		{Name: "fastly", Timeout: DefaultTimeout, Run: func(ctx context.Context, sink output.Sink) error {
+		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fastly.Measure(ctx, fastly.Options{MaxPayloadSize: 25_000_000, ClientVersion: version}, sink)
 		}},
-		{Name: "cloudflare", Timeout: DefaultTimeout, Run: func(ctx context.Context, sink output.Sink) error {
+		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_000_000_000, MaxDuration: 90 * time.Second}, sink)
 		}},
-		{Name: "mlab", Timeout: DefaultTimeout, Run: func(ctx context.Context, sink output.Sink) error {
+		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)
 		}},
-		{Name: "waveform", Timeout: DefaultTimeout, Run: func(ctx context.Context, sink output.Sink) error {
+		{Name: "waveform", Timeout: DefaultTimeout, Endpoint: "latency-c0.waveform.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return waveform.Measure(ctx, waveform.Options{MaxDuration: 2 * time.Minute}, sink)
 		}},
 	}

@@ -113,7 +113,7 @@ func TestInternetVitalsLoadOutsidePageRender(t *testing.T) {
 	if k := kpis["DNS"]; k.Value != "9 ms" {
 		t.Fatalf("dns = %+v", k)
 	}
-	if k := kpis["Download"]; k.Value != "—" || k.Detail != "Speed tests are not configured" {
+	if k := kpis["Download"]; k.Value != "—" || k.Detail != "Speed tests are turned off" {
 		t.Fatalf("download without speed tests = %+v", k)
 	}
 	if v.Refresh != 0 {
@@ -186,5 +186,24 @@ func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) 
 	}
 	if v.Refresh <= 0 {
 		t.Fatal("vitals measuring a speed test must ask the browser to refresh")
+	}
+}
+
+func TestSpeedCardsWaitForInternetConnection(t *testing.T) {
+	st := wan.SpeedStatus{Enabled: true, Offline: "DNS lookup failed", Next: time.Date(2026, 12, 13, 9, 41, 0, 0, time.UTC)}
+	if down, up := speedKPIs(st); down.Detail != "Waiting for an internet connection" || up.Detail != down.Detail || down.Value != "—" {
+		t.Fatalf("offline before the first run: download %+v, upload %+v", down, up)
+	}
+	if table := speedTable(st); table.Empty != "No run yet: waiting for an internet connection (DNS lookup failed). Next check 09:41 UTC." {
+		t.Fatalf("offline before the first run: speed table = %q", table.Empty)
+	}
+	st.HasRun = true
+	st.Latest = wan.SpeedRun{Done: time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC),
+		Results: []wan.SpeedResult{{Provider: "fastly", Status: "complete", DownBps: 9e8, UpBps: 4e8}}}
+	if down, _ := speedKPIs(st); down.Value != "900 Mb/s" {
+		t.Fatalf("offline after a run must keep the last medians: %+v", down)
+	}
+	if c := speedTable(st).Caption; c != "Run at 08:00 UTC · waiting for an internet connection (DNS lookup failed) · next check 09:41 UTC" {
+		t.Fatalf("offline after a run: caption = %q", c)
 	}
 }

@@ -84,7 +84,7 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 
 ## 4. Hardened systemd Units
 
-The installer-generated units are authoritative. This abbreviated example matches their service names, commands, and privilege split; the live account/group and data directory vary by host.
+The installer-generated units are authoritative. This abbreviated example matches their service names, commands, and privilege split; the live account/group and data directory vary by host. It shows the default install, whose bandwidth tests need `MemoryMax=256M`; with `--no-speedtest` the installer adds `-speedtest=false` and sets `MemoryMax=64M` ([Installation Guide §5.3](../install.md#53-systemd-units)).
 
 ```ini
 # /etc/systemd/system/vyview.service
@@ -109,7 +109,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/usr/lib/live/mount/persistence/vyview
-MemoryMax=64M
+MemoryMax=256M
+OOMPolicy=continue
 
 # /etc/systemd/system/vyview-probe.service
 [Unit]
