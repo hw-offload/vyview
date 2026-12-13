@@ -375,6 +375,52 @@ func TestBandwidthFallsBackToStoredRuns(t *testing.T) {
 	}
 }
 
+func TestBandwidthShowsEachProviderAsItFinishes(t *testing.T) {
+	store := ring.NewStore(10)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	store.RecordSpeedtest(ring.SpeedPoint{At: at, DownBps: 9e8, UpBps: 3e8, Providers: []ring.ProviderSpeed{
+		{Name: "ookla", DownBps: 9e8, UpBps: 3e8, LatencyMs: 4.2, JitterMs: 0.35},
+	}})
+	complete := func(_ context.Context, sink output.Sink) error {
+		down, up, latency := 9.5e8, 4e8, 3.0
+		sink.Snapshot(output.Instrumentation{Phase: output.PhaseComplete, Status: output.StatusComplete,
+			DownloadBPS: &down, UploadBPS: &up, LatencyMS: &latency})
+		return nil
+	}
+	measuring, release := make(chan struct{}), make(chan struct{})
+	slow := func(ctx context.Context, _ output.Sink) error {
+		close(measuring)
+		<-release
+		return errors.New("stopped")
+	}
+	tester := wan.NewSpeedTester([]speedtest.Provider{
+		{Name: "ookla", Timeout: time.Minute, Run: complete},
+		{Name: "fast", Timeout: time.Minute, Run: slow},
+	}, time.Hour)
+	p := NewProvider(store)
+	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
+
+	done := make(chan struct{})
+	go func() { defer close(done); tester.RunOnce(context.Background()) }()
+	<-measuring
+	page, err := p.Page(context.Background(), "/internet", "live", "")
+	close(release)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := page.Sections[1].Records
+	if r := rows[0]; r.Status != "Complete" || strings.Join(r.Values, "|") != "950 Mb/s|400 Mb/s|3.00 ms|—" {
+		t.Fatalf("a provider finished in the running run shows its result at once: %+v", r)
+	}
+	if r := rows[0]; len(r.Spark) != 2 || r.Spark[1] != 950000000 || r.RXLabel != "max 950 Mb/s" {
+		t.Fatalf("the running run's result joins the history chart: %+v", r)
+	}
+	if r := rows[1]; r.Status != "Measuring" {
+		t.Fatalf("the provider measuring now = %+v", r)
+	}
+}
+
 func TestRunAtDatesEarlierDays(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 30, 0, 0, time.UTC)
 	if got := runAt(now.Add(-40*time.Minute), now); got != "12 Dec 23:50 UTC" {

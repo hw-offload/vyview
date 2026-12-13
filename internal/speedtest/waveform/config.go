@@ -18,7 +18,6 @@ const (
 	defaultMaxDuration    = 5 * time.Minute
 	defaultRequestTimeout = 30 * time.Second
 	defaultNoProgress     = 30 * time.Second
-	defaultMaxTotalBytes  = int64(8 << 30) // actual payload; zero disables the cap
 )
 
 type config struct {
@@ -26,7 +25,7 @@ type config struct {
 	uploadOnly      bool
 	latencySource   latencySource
 	maxDuration     time.Duration
-	maxTotalBytes   int64
+	maxTotalBytes   int64 // actual payload cap; zero, the default, disables it
 	requestTimeout  time.Duration
 	noProgress      time.Duration
 	format          string
@@ -62,7 +61,6 @@ func defaultConfig() config {
 	return config{
 		latencySource:   sourceAuto,
 		maxDuration:     defaultMaxDuration,
-		maxTotalBytes:   defaultMaxTotalBytes,
 		requestTimeout:  defaultRequestTimeout,
 		noProgress:      defaultNoProgress,
 		format:          "human",

@@ -45,12 +45,17 @@ func (s *phaseStats) startedRequest() {
 	s.mu.Unlock()
 }
 
+// errRequestStopped marks a request cut short because its phase stopped; it
+// counts as neither completed nor failed.
+var errRequestStopped = errors.New("request stopped with its phase")
+
 func (s *phaseStats) completeRequest(observation transferObservation, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err == nil {
+	switch {
+	case err == nil:
 		s.completed++
-	} else {
+	case err != errRequestStopped:
 		s.failed++
 	}
 	s.acknowledged += observation.acknowledged
@@ -689,7 +694,13 @@ func (r *runner) transferWorker(ctx context.Context, attemptStart time.Time, dir
 			observation, err = requester.upload(ctx, target, plan, progress)
 		}
 		r.budget.settle(direction, reserved, observation.bytes, observation.control)
+		if err != nil && ctx.Err() != nil {
+			err = errRequestStopped
+		}
 		stats.completeRequest(observation, err)
+		if err == errRequestStopped {
+			return
+		}
 		if err == nil {
 			sizerMu.Lock()
 			sizer.complete(target)

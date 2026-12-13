@@ -79,6 +79,10 @@ func (r *runner) finishPhase(phase *PhaseResult, start time.Time) {
 
 func (r *runner) doTransfer(ctx context.Context, phase *PhaseResult, d direction, stream int, block float64, operation string) (TransferRecord, error) {
 	record, err := r.engine.Transfer(ctx, d, stream, block, phase.Name, operation)
+	if err == nil && (record.Status < 200 || record.Status >= 300) {
+		err = transferStatusError(record.Status)
+		record.Error = classifyError(err)
+	}
 	r.dashboard.observeTransfer(record)
 	r.transferMu.Lock()
 	phase.Transfers = append(phase.Transfers, record)
@@ -88,9 +92,7 @@ func (r *runner) doTransfer(ctx context.Context, phase *PhaseResult, d direction
 		// Reaching the actual-payload safety cap is represented by the phase
 		// stop reason, not as a transport failure.
 	} else if err != nil {
-		r.errors.Add(ErrorRecord{Phase: phase.Name, Operation: operation, Stream: &streamCopy, Host: record.Host, Class: classifyError(err), Message: "transfer failed"})
-	} else if record.Status < 200 || record.Status >= 300 {
-		r.errors.Add(ErrorRecord{Phase: phase.Name, Operation: operation, Stream: &streamCopy, Host: record.Host, Class: "http_status", Message: fmt.Sprintf("non-success HTTP status %d retained for parity", record.Status), Severity: "warning"})
+		r.errors.Add(ErrorRecord{Phase: phase.Name, Operation: operation, Stream: &streamCopy, Host: record.Host, Class: classifyError(err), Message: "transfer failed: " + err.Error()})
 	}
 	return record, err
 }
@@ -261,6 +263,7 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 	defer cancelWorkers()
 	var workers sync.WaitGroup
 	var activeWorkers atomic.Int64
+	var refusal atomic.Pointer[string] // first rate_limited or http_status that stopped a worker
 
 	_ = r.sink.Event("phase_start", phase.Name, map[string]any{"operation": "active_transfers", "streams": estimation.Streams})
 	r.dashboard.active(r.config.timings.loaded)
@@ -275,6 +278,9 @@ func (r *runner) runLoadedPhase(ctx context.Context, d direction) *PhaseResult {
 			}
 			record, err := r.doTransfer(workerCtx, phase, d, stream, state.Block(), "active")
 			if err != nil {
+				if reason := classifyError(err); reason == "rate_limited" || reason == "http_status" {
+					refusal.CompareAndSwap(nil, &reason)
+				}
 				return // one worker stops; all others remain independent
 			}
 			collector.Add(record)
@@ -375,6 +381,9 @@ monitor:
 					cancelPhase(errMaxTotalBytes)
 				default:
 					stopReason = "all_workers_failed"
+					if reason := refusal.Load(); reason != nil {
+						stopReason = *reason
+					}
 					cancelPhase(nil)
 				}
 			}

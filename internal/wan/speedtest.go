@@ -117,7 +117,8 @@ type SpeedStatus struct {
 	Running   string // provider currently measuring
 	Offline   string // why the last internet check failed; empty once one succeeds
 	Latest    SpeedRun
-	Next      time.Time // next run, or the next internet check while Offline
+	Current   []SpeedResult // results of the run in progress, in run order
+	Next      time.Time     // next run, or the next internet check while Offline
 	Interval  time.Duration
 }
 
@@ -215,6 +216,7 @@ func (t *SpeedTester) Status() SpeedStatus {
 	}
 	st.Interval = t.Interval
 	st.Latest.Results = append([]SpeedResult(nil), t.status.Latest.Results...)
+	st.Current = append([]SpeedResult(nil), t.status.Current...)
 	return st
 }
 
@@ -324,9 +326,13 @@ func (t *SpeedTester) retry() time.Duration {
 	return time.Minute
 }
 
-// RunOnce measures each provider in turn and reports the run to OnRun.
+// RunOnce measures each provider in turn, publishing each result in Current
+// as it finishes, and reports the run to OnRun.
 func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	run := SpeedRun{At: time.Now().UTC()}
+	t.mu.Lock()
+	t.status.Current = nil
+	t.mu.Unlock()
 	for _, p := range t.Providers {
 		if ctx.Err() != nil {
 			break
@@ -350,6 +356,9 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 			res.Detail = "Timed out after " + timeout.String()
 		}
 		run.Results = append(run.Results, res)
+		t.mu.Lock()
+		t.status.Current = append(t.status.Current, res)
+		t.mu.Unlock()
 	}
 	run.Done = time.Now().UTC()
 
@@ -357,6 +366,7 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	t.status.Running = ""
 	t.status.HasRun = true
 	t.status.Latest = run
+	t.status.Current = nil
 	t.mu.Unlock()
 	if t.OnRun != nil {
 		t.OnRun(run)

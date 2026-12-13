@@ -532,3 +532,69 @@ func TestRunnerUplinkPayloadLimitAfterValidMeasurements(t *testing.T) {
 		t.Fatalf("run published its result: %+v", result.Share)
 	}
 }
+
+func TestRefusedTransfersStopThePhaseWithTheirReason(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		refuseAfter  time.Duration // healthy loaded time before every transfer is refused; <0 refuses at once
+		reason       string
+		wantEmission bool
+	}{
+		{"rate limited during estimation", http.StatusTooManyRequests, -1, "rate_limited", false},
+		{"challenged during estimation", http.StatusForbidden, -1, "http_status", false},
+		{"rate limited while loaded", http.StatusTooManyRequests, 200 * time.Millisecond, "rate_limited", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var estimationCalls, refused atomic.Int64
+			var activeStart atomic.Pointer[time.Time]
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				n, _ := strconv.ParseInt(req.URL.Query().Get("bytes"), 10, 64)
+				switch {
+				case n == 0:
+					return
+				case tc.refuseAfter >= 0 && n == 18000 && estimationCalls.Add(1) <= 6:
+					time.Sleep(30 * time.Millisecond)
+					_, _ = w.Write(make([]byte, n))
+				case tc.refuseAfter >= 0 && healthy(&activeStart, tc.refuseAfter):
+					time.Sleep(10 * time.Millisecond)
+					_, _ = w.Write(make([]byte, n))
+				default:
+					refused.Add(1)
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte("refused"))
+				}
+			}))
+			defer server.Close()
+			config := localMeasurementConfig(server.URL)
+			config.timings.loaded = 5 * time.Second // refusals, not the window, must end the phase
+			runner, err := newRunner(config, newEventSink(mustTestWriter(t, "json"), false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.configuredSource = sourceFastly
+			runner.prober = newScriptedProber(func(latencySource, int, int) probeResult {
+				return probeResult{Valid: true, ValueMS: 10}
+			})
+			phase := runner.runLoadedPhase(context.Background(), download)
+			if phase.StopReason != tc.reason || phase.Status != "partial" || phase.Valid {
+				t.Fatalf("phase status=%s reason=%s, want partial %s", phase.Status, phase.StopReason, tc.reason)
+			}
+			if got := phase.LastEmittedBitsPerSecond != nil; got != tc.wantEmission {
+				t.Fatalf("throughput emitted=%v, want %v", got, tc.wantEmission)
+			}
+			if phase.ElapsedMS >= 4000 {
+				t.Fatalf("refusals waited for the loaded window: %.0fms", phase.ElapsedMS)
+			}
+			if n := refused.Load(); n > adaptiveStreams {
+				t.Fatalf("%d refused requests; each stream must stop at its first refusal", n)
+			}
+		})
+	}
+}
+
+func healthy(start *atomic.Pointer[time.Time], window time.Duration) bool {
+	now := time.Now()
+	start.CompareAndSwap(nil, &now)
+	return time.Since(*start.Load()) < window
+}

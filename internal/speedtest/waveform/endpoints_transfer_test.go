@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-func TestAllTwelveEndpointMappings(t *testing.T) {
+func TestTransferRoutesUseOnlyTheCloudflareEndpoint(t *testing.T) {
 	endpoints := DefaultEndpoints()
-	for stream := 0; stream < 12; stream++ {
+	for stream := 0; stream < adaptiveStreams; stream++ {
 		downloadURL, n, err := endpoints.TransferURL(download, stream, 10000.6, uint64(stream+1))
 		if err != nil {
 			t.Fatal(err)
@@ -26,13 +26,7 @@ func TestAllTwelveEndpointMappings(t *testing.T) {
 		if n != 10001 {
 			t.Fatalf("stream %d N=%d, want rounded 10001", stream, n)
 		}
-		host := "speed.cloudflare.com"
-		path := "/__down"
-		if stream >= 6 {
-			host = fmt.Sprintf("ping-cf-%d.waveform.com", stream-6)
-			path = "/down"
-		}
-		want := fmt.Sprintf("https://%s%s?bytes=10001&uuid=%d", host, path, stream+1)
+		want := fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=10001&uuid=%d", stream+1)
 		if downloadURL != want {
 			t.Errorf("stream %d download=%q, want %q", stream, downloadURL, want)
 		}
@@ -40,14 +34,12 @@ func TestAllTwelveEndpointMappings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		upPath := "/__up"
-		if stream >= 6 {
-			upPath = "/up"
+		if uploadURL != "https://speed.cloudflare.com/__up" {
+			t.Errorf("stream %d upload=%q", stream, uploadURL)
 		}
-		want = fmt.Sprintf("https://%s%s", host, upPath)
-		if uploadURL != want {
-			t.Errorf("stream %d upload=%q, want %q", stream, uploadURL, want)
-		}
+	}
+	if _, _, err := endpoints.TransferURL(download, adaptiveStreams, 1, 1); err == nil {
+		t.Fatal("the waveform.com transfer hosts challenge non-browser clients and must not be routed")
 	}
 	for host := 0; host < 6; host++ {
 		cf, _ := endpoints.LatencyURL(sourceCloudflare, host)
@@ -86,7 +78,6 @@ func localEndpoints(raw string) EndpointMap {
 	endpoints.WebBase = raw + "/tools/bufferbloat"
 	endpoints.CloudflareTransfer = raw
 	for i := 0; i < 6; i++ {
-		endpoints.WaveformTransfer[i] = raw
 		endpoints.CloudflareLatency[i] = raw
 		endpoints.FastlyLatency[i] = raw
 	}
@@ -134,13 +125,13 @@ func TestTransfersDrainAndSeparateActualBytes(t *testing.T) {
 	uploadBodies := make(map[string]int)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
-		case "/__down", "/down":
+		case "/__down":
 			n, _ := strconv.Atoi(req.URL.Query().Get("bytes"))
 			if req.Method != http.MethodGet || req.ContentLength != 0 {
 				t.Errorf("download method/body mismatch: %s length=%d", req.Method, req.ContentLength)
 			}
 			_, _ = w.Write(make([]byte, n))
-		case "/__up", "/up":
+		case "/__up":
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
 				t.Error(err)
@@ -164,7 +155,7 @@ func TestTransfersDrainAndSeparateActualBytes(t *testing.T) {
 	defer server.Close()
 	budget := newByteBudget(1 << 20)
 	engine := &transferEngine{client: server.Client(), endpoints: localEndpoints(server.URL), budget: budget, requestTimeout: time.Second}
-	for stream := 0; stream < 12; stream++ {
+	for stream := 0; stream < adaptiveStreams; stream++ {
 		record, err := engine.Transfer(context.Background(), download, stream, 128, "downlink", "active")
 		if err != nil || record.ActualDownloadBytes != 128 || record.RequestedBytes != 128 {
 			t.Fatalf("download stream %d record=%+v err=%v", stream, record, err)
@@ -177,10 +168,10 @@ func TestTransfersDrainAndSeparateActualBytes(t *testing.T) {
 			t.Fatalf("upload stream %d record=%+v err=%v", stream, record, err)
 		}
 	}
-	if budget.download.Load() != 12*128+12*2 || budget.upload.Load() != 12*96 || budget.total.Load() != 12*(128+96+2) {
+	if budget.download.Load() != 6*128+6*2 || budget.upload.Load() != 6*96 || budget.total.Load() != 6*(128+96+2) {
 		t.Fatalf("dual ledger mismatch: %+v", budget.snapshot())
 	}
-	if uploadBodies["/__up"] != 6*96 || uploadBodies["/up"] != 6*96 {
+	if uploadBodies["/__up"] != 6*96 {
 		t.Fatalf("upload bodies=%v", uploadBodies)
 	}
 }
@@ -256,7 +247,7 @@ func TestConcurrentTransferReadsNeverOvershootActualCap(t *testing.T) {
 			budget := newByteBudget(cap)
 			engine := &transferEngine{client: server.Client(), endpoints: localEndpoints(server.URL), budget: budget, requestTimeout: time.Second}
 			start := make(chan struct{})
-			records := make([]TransferRecord, 12)
+			records := make([]TransferRecord, adaptiveStreams)
 			var wg sync.WaitGroup
 			for stream := range records {
 				wg.Add(1)

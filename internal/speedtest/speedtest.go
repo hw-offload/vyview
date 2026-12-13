@@ -28,7 +28,8 @@ import (
 // DefaultTimeout bounds one provider run, including discovery and drains.
 const DefaultTimeout = 3 * time.Minute
 
-// Provider is one bandwidth measurement with bounded data volume and runtime.
+// Provider is one bandwidth measurement. Runtime is bounded; data volume
+// follows from the runtime and the link rate unless the provider caps it.
 type Provider struct {
 	Name    string
 	Timeout time.Duration
@@ -45,13 +46,13 @@ func All() []Provider {
 	return []Provider{
 		{Name: "ookla", Timeout: DefaultTimeout, Endpoint: "cli.speedtest.net:443", Run: ookla.Measure},
 		{Name: "fast", Timeout: DefaultTimeout, Endpoint: "api.fast.com:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return fast.Measure(ctx, fast.Options{MaxTotalBytes: 400_000_000, ClientVersion: version}, sink)
+			return fast.Measure(ctx, fast.Options{ClientVersion: version}, sink)
 		}},
 		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fastly.Measure(ctx, fastly.Options{MaxPayloadSize: 25_000_000, ClientVersion: version}, sink)
 		}},
 		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_000_000_000, MaxDuration: 90 * time.Second}, sink)
+			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_500_000_000, MaxDuration: 90 * time.Second}, sink)
 		}},
 		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)

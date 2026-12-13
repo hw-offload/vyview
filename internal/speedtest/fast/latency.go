@@ -51,6 +51,8 @@ func (r *runner) loadedPinger(ctx context.Context, direction budgetDirection, ph
 			if delay < 0 {
 				delay = 0
 			}
+		} else if ctx.Err() != nil {
+			return
 		} else {
 			stats.addError(phase+"_latency", &target, err)
 			if isRefusal(err) {

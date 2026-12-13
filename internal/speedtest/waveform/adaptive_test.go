@@ -81,26 +81,23 @@ func TestEstimationNonpositiveSubtractionFallsBackToWall(t *testing.T) {
 	}
 }
 
-func TestEstimationTransitionKeepsObservedAggregate(t *testing.T) {
+func TestEstimationCapsTheBlockAtSixStreams(t *testing.T) {
 	var probes []int64
 	diagnostics, err := runEstimation(context.Background(), 300*time.Millisecond, staticBaseline(100), func(_ context.Context, streams int, n int64) (float64, error) {
+		if streams != 6 {
+			t.Fatalf("streams=%d, want 6", streams)
+		}
 		probes = append(probes, n)
-		if len(probes) == 1 {
-			return 100.1, nil // very small adjusted duration grows the next block
-		}
-		if streams != 12 || n != 162000000 {
-			t.Fatalf("transition probe streams=%d N=%d, want 12 and 162000000", streams, n)
-		}
-		return 100.1, nil
+		return 100.1, nil // very small adjusted duration grows the next block past the cap
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diagnostics.Streams != 12 || diagnostics.FinalBlock != adaptiveBlockCap {
-		t.Fatalf("transition/cap mismatch: %+v", diagnostics)
+	if diagnostics.Streams != 6 || diagnostics.FinalBlock != adaptiveBlockCap || diagnostics.FinalBranch != "block_cap" {
+		t.Fatalf("cap mismatch: %+v", diagnostics)
 	}
-	if len(probes) != 2 {
-		t.Fatalf("probes=%v", probes)
+	if len(probes) != 1 {
+		t.Fatalf("a block past the cap must not be probed: %v", probes)
 	}
 }
 

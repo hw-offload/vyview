@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 func compactServer(t *testing.T, metadataStatus int) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
@@ -49,6 +51,43 @@ func compactServer(t *testing.T, metadataStatus int) (*httptest.Server, *atomic.
 		}
 	}))
 	return server, &downloads, &uploads
+}
+
+func TestRateLimitBeyondRunDeadlineStopsAtOnce(t *testing.T) {
+	inner, _, _ := compactServer(t, http.StatusOK)
+	defer inner.Close()
+	var limited atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__down" && r.URL.Query().Get("bytes") == "1000000" {
+			limited.Add(1)
+			w.Header().Set("Retry-After", "600")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	cfg := testConfig(server)
+	cfg.Schedule = "compact"
+	cfg.MaxDuration = 30 * time.Second
+	recorder := output.NewRecorder("cloudflare")
+	runner, err := NewRunner(cfg, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.instrumentation = recorder
+	started := time.Now()
+	result := runner.Run(context.Background())
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("a Retry-After past the run deadline must stop the run, waited %v", elapsed)
+	}
+	if limited.Load() != 1 || result.Status != "partial" || result.Stop.Reason != "rate_limited" {
+		t.Fatalf("limited requests=%d status=%s stop=%+v", limited.Load(), result.Status, result.Stop)
+	}
+	final, ok := recorder.Final()
+	if !ok || final.Status != output.StatusPartial || final.StopReason != "rate_limited" || final.DownloadBPS == nil {
+		t.Fatalf("dashboard keeps the measured part: %+v", final)
+	}
 }
 
 func TestCompactRunnerLocal(t *testing.T) {
