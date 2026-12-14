@@ -274,6 +274,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	}
 	mux.Handle("GET /api/ai/", aiHandler)
 	mux.Handle("POST /api/ai/", aiHandler)
+	mux.HandleFunc("POST "+SpeedTestRunPath, handleSpeedTestRun(provider))
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")

@@ -88,8 +88,11 @@ func TestRateLimitBeyondRunDeadlineStopsAtOnce(t *testing.T) {
 		t.Fatalf("limited requests=%d status=%s stop=%+v", limited.Load(), result.Status, result.Stop)
 	}
 	final, ok := recorder.Final()
-	if !ok || final.Status != output.StatusPartial || final.StopReason != "rate_limited" || final.DownloadBPS == nil {
-		t.Fatalf("dashboard keeps the measured part: %+v", final)
+	if !ok || final.Status != output.StatusError || final.StopReason != "rate_limited" || final.DownloadBPS != nil || final.UploadBPS != nil {
+		t.Fatalf("dashboard must not publish the refused warmup as throughput: %+v", final)
+	}
+	if result.Summary.Download == nil || result.Summary.Download.PayloadP90BPS == nil {
+		t.Fatal("raw diagnostics must retain the successful warmup samples")
 	}
 }
 

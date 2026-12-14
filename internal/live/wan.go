@@ -2,8 +2,10 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -469,9 +471,7 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 				rec.Detail = "Last result " + runAt(last.At, now)
 			}
 		}
-		if s.Due[name].After(now) && !measured && s.Running != name {
-			rec.Status = "Scheduled"
-		}
+		rec.RunState, rec.RunNote = runNowState(s, name)
 		var peakDown, peakUp float64
 		for _, h := range hist {
 			down, up := finiteRate(h.DownBps), finiteRate(h.UpBps)
@@ -485,6 +485,56 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 		sec.Records = append(sec.Records, rec)
 	}
 	return sec
+}
+
+// runNowState is the Run now button's state for provider name: "" without an
+// on-demand scheduler, "ready", "measuring", "busy" while another test runs,
+// or "blocked" with a short reason.
+func runNowState(s wan.SpeedStatus, name string) (state, note string) {
+	if s.RunNow == nil {
+		return "", ""
+	}
+	err := s.RunNow[name]
+	var wait *wan.WaitError
+	switch {
+	case s.Running == name:
+		return "measuring", ""
+	case err == nil:
+		return "ready", ""
+	case errors.Is(err, wan.ErrSpeedTestBusy):
+		return "busy", ""
+	case errors.Is(err, wan.ErrSpeedTestOffline):
+		return "blocked", "Waiting for internet"
+	case errors.As(err, &wait):
+		return "blocked", "Available " + wait.Until.UTC().Format("15:04") + " UTC"
+	default:
+		return "blocked", "Unavailable"
+	}
+}
+
+// RunSpeedTest starts provider's bandwidth test now, outside the rotation.
+func (p *Provider) RunSpeedTest(provider string) error {
+	var tester *wan.SpeedTester
+	if p.WAN != nil {
+		tester = p.WAN.Speed
+	}
+	err := tester.RunNow(provider)
+	var wait *wan.WaitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, wan.ErrUnknownProvider):
+		return &demo.ActionError{Status: http.StatusNotFound, Message: "That provider is not configured."}
+	case errors.Is(err, wan.ErrSpeedTestsOff):
+		return &demo.ActionError{Status: http.StatusServiceUnavailable, Message: "Speed tests are turned off."}
+	case errors.Is(err, wan.ErrSpeedTestBusy):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "Another speed test is running. Try again when it ends."}
+	case errors.Is(err, wan.ErrSpeedTestOffline):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "Waiting for an internet connection."}
+	case errors.As(err, &wait):
+		return &demo.ActionError{Status: http.StatusTooManyRequests, Message: "Not yet: " + wait.Error() + "."}
+	}
+	return err
 }
 
 // speedOutcome names a provider's latest result and the detail line under it.

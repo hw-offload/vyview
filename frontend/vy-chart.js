@@ -76,63 +76,15 @@ const formatAxisTick = (v, unit) => {
   return String(v)
 }
 
-// drawMarker paints one provider dot. Shapes, not only colours, tell
-// providers apart; hollow marks the upload and jitter readings.
-const drawMarker = (ctx, shape, x, y, r, fill, stroke, hollow, dpr) => {
+// drawMarker paints one provider dot: a filled circle.
+const drawMarker = (ctx, x, y, r, fill, stroke, dpr) => {
   ctx.beginPath()
-  switch (shape) {
-    case 'square':
-      ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7)
-      break
-    case 'diamond':
-      ctx.moveTo(x, y - r * 1.2)
-      ctx.lineTo(x + r * 1.2, y)
-      ctx.lineTo(x, y + r * 1.2)
-      ctx.lineTo(x - r * 1.2, y)
-      ctx.closePath()
-      break
-    case 'triangle':
-      ctx.moveTo(x, y - r * 1.2)
-      ctx.lineTo(x + r * 1.1, y + r * 0.8)
-      ctx.lineTo(x - r * 1.1, y + r * 0.8)
-      ctx.closePath()
-      break
-    case 'triangle-down':
-      ctx.moveTo(x, y + r * 1.2)
-      ctx.lineTo(x + r * 1.1, y - r * 0.8)
-      ctx.lineTo(x - r * 1.1, y - r * 0.8)
-      ctx.closePath()
-      break
-    case 'plus':
-    case 'cross': {
-      const a = shape === 'cross' ? Math.PI / 4 : 0
-      const t = r * 0.42
-      const pts = [[-t, -r], [t, -r], [t, -t], [r, -t], [r, t], [t, t], [t, r], [-t, r], [-t, t], [-r, t], [-r, -t], [-t, -t]]
-      pts.forEach(([px, py], i) => {
-        const rx = x + px * Math.cos(a) - py * Math.sin(a) * 1.15
-        const ry = y + px * Math.sin(a) + py * Math.cos(a) * 1.15
-        if (i === 0) ctx.moveTo(rx, ry)
-        else ctx.lineTo(rx, ry)
-      })
-      ctx.closePath()
-      break
-    }
-    default:
-      ctx.arc(x, y, r, 0, Math.PI * 2)
-  }
-  if (hollow) {
-    ctx.fillStyle = stroke
-    ctx.fill()
-    ctx.strokeStyle = fill
-    ctx.lineWidth = 1.75 * dpr
-    ctx.stroke()
-  } else {
-    ctx.fillStyle = fill
-    ctx.fill()
-    ctx.strokeStyle = stroke
-    ctx.lineWidth = 1.5 * dpr
-    ctx.stroke()
-  }
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fillStyle = fill
+  ctx.fill()
+  ctx.strokeStyle = stroke
+  ctx.lineWidth = 1.5 * dpr
+  ctx.stroke()
 }
 
 class VyChart extends HTMLElement {
@@ -454,7 +406,7 @@ class VyChart extends HTMLElement {
     return swatch
   }
 
-  // _markerSwatch draws the provider's dot shape on a tiny canvas.
+  // _markerSwatch draws the provider's dot on a tiny canvas.
   _markerSwatch(i) {
     const m = this._smeta[i]
     const c = document.createElement('canvas')
@@ -465,7 +417,7 @@ class VyChart extends HTMLElement {
     c.setAttribute('aria-hidden', 'true')
     const ctx = c.getContext('2d')
     if (ctx) {
-      drawMarker(ctx, m.shape, 7 * dpr, 7 * dpr, 4.5 * dpr, this._colors[i], cssVar('--surface', '#111a2e'), m.hollow, dpr)
+      drawMarker(ctx, 7 * dpr, 7 * dpr, 4.5 * dpr, this._colors[i], cssVar('--surface', '#111a2e'), dpr)
     }
     return c
   }
@@ -489,7 +441,7 @@ class VyChart extends HTMLElement {
         if (col[k] == null) continue
         const x = u.valToPos(ts[k], 'x', true)
         if (x < left || x > left + width) continue
-        drawMarker(ctx, m.shape, x, u.valToPos(col[k], m.scale || 'y', true), 4 * dpr, this._colors[i], surface, m.hollow, dpr)
+        drawMarker(ctx, x, u.valToPos(col[k], m.scale || 'y', true), 4 * dpr, this._colors[i], surface, dpr)
       }
     }
     ctx.restore()
@@ -588,7 +540,7 @@ class VyChart extends HTMLElement {
         if (v != null && (best == null || (lower ? v < best.v : v > best.v))) best = { v, i, k }
       }
     }
-    if (!best) return 'mean of the last 24 h'
+    if (!best) return 'JMA(10) average of provider readings'
     return `best ${formatUnit(best.v, unit)} · ${this._smeta[best.i].legend}`
   }
 

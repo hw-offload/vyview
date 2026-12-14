@@ -54,6 +54,7 @@ live | connection-signal, radio-tower, broadcast, rss, dot-filled, dot, dot-fill
 pause | pause, debug-pause, player-pause
 resume | play, play-arrow, debug-start, player-play, triangle-right
 refresh | renew, refresh, sync, reload, refresh-cw
+play | play-outline, play-circle, circle-play, play-circle-outline, play
 history | recently-viewed, history, clock, counter-clockwise-clock
 compare | compare, compare-arrows, diff, git-compare, columns, copy
 copy | copy, content-copy, copy-1, file-copy, files

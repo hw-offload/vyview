@@ -237,6 +237,7 @@ type Record struct {
 	RXLabel, TXLabel                  string
 	LastTest, LastISO                 string // when the row was last measured, shown as a timestamp
 	NextIn, NextISO                   string // when it is measured next, shown as a live countdown
+	RunState, RunNote                 string // Run now button: "", "ready", "measuring", "busy" or "blocked" with a reason
 	ErrorNote                         string
 	AltName                           string
 	Color                             int
@@ -252,6 +253,27 @@ type Record struct {
 	Underlay                          string
 	UnderlayHref                      string
 	Addresses                         []InterfaceAddress
+}
+
+type bandwidthProvider struct {
+	Name, URL string
+}
+
+var bandwidthProviders = map[string]bandwidthProvider{
+	"ookla":      {Name: "Speedtest by Ookla", URL: "https://www.speedtest.net/"},
+	"fast":       {Name: "FAST.com (Netflix)", URL: "https://fast.com/"},
+	"mlab":       {Name: "M-Lab Speed Test (NDT)", URL: "https://speed.measurementlab.net/"},
+	"cloudflare": {Name: "Cloudflare Speed Test", URL: "https://speed.cloudflare.com/"},
+	"fastly":     {Name: "HowFastly (Fastly Compute)", URL: "https://speed.edgecompute.app/"},
+	"apple":      {Name: "Apple Network Quality", URL: "https://developer.apple.com/videos/play/wwdc2021/10239/?time=178"},
+	"waveform":   {Name: "Waveform Bufferbloat Test", URL: "https://www.waveform.com/tools/bufferbloat"},
+}
+
+func (r Record) BandwidthProvider() bandwidthProvider {
+	if p, ok := bandwidthProviders[r.ID]; ok {
+		return p
+	}
+	return bandwidthProvider{Name: r.Name}
 }
 
 func row(id, name, status, detail, related string, values ...string) Record {
