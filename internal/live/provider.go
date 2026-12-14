@@ -736,7 +736,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		page.Sections[1] = bandwidth
 		page.TabNotes = map[string]string{"bandwidth": note}
 		if p.speedStatus().Enabled {
-			page.Series = map[string]*demo.Series{"bandwidth": {Title: "Speed tests · JMA(10) average and every test", Unit: "bps",
+			page.Series = map[string]*demo.Series{"bandwidth": {Title: "Speed tests", Unit: "bps",
 				Metric: "wan:speedtest", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"}}}
 		}
 		page.Vitals = demo.WANVitalsPlaceholder(p.vitalsFromMemory(snap.Interfaces, hasSnap)...)
