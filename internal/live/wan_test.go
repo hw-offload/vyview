@@ -248,7 +248,7 @@ func TestInternetBandwidthTabListsEveryProvider(t *testing.T) {
 	if page.TabNotes["bandwidth"] == "" {
 		t.Fatal("the tab must say when the first run happens")
 	}
-	if c := page.Series["bandwidth"]; c == nil || c.Metric != "wan:speedtest" || c.Mode != "speed" || len(c.Ranges) == 0 || c.Ranges[0] != "24h" {
+	if c := page.Series["bandwidth"]; c == nil || c.Metric != "wan:speedtest" || c.Mode != "speed" || len(c.Ranges) == 0 || c.Ranges[0] != "24h" || c.Title != "Speed tests" {
 		t.Fatalf("the Bandwidth tab carries the joint speed-test chart, 24 h and longer: %+v", c)
 	}
 
