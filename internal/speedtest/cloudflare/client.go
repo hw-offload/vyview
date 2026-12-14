@@ -518,7 +518,7 @@ func (r *Runner) Run(ctx context.Context) Result {
 }
 
 func terminalResultError(result Result) error {
-	if result.Status != "error" && result.Stop.Reason != "local_byte_budget" && result.Stop.Reason != "max_duration" && result.Stop.Reason != "interrupted" {
+	if result.Status != "error" && result.Stop.Reason != "local_byte_budget" && result.Stop.Reason != "max_duration" && result.Stop.Reason != "interrupted" && result.Stop.Reason != "rate_limited" {
 		return nil
 	}
 	if result.terminalErr != nil {

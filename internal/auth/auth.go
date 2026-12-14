@@ -123,9 +123,11 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		analysis := r.Method == http.MethodPost && (r.URL.Path == "/api/ai/models" || r.URL.Path == "/api/ai/review")
-		// Analysis POSTs carry transient secrets, never router mutations.
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !analysis {
+		// Analysis POSTs carry transient secrets, never router mutations. The
+		// speed-test POST starts one bandwidth run and changes no configuration.
+		action := r.Method == http.MethodPost &&
+			(r.URL.Path == "/api/ai/models" || r.URL.Path == "/api/ai/review" || r.URL.Path == "/api/speedtest/run")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !action {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -141,7 +143,7 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 		// Validate session cookie in "vyos" mode.
 		if m.cfg.Mode != "mtls" {
 			if sess, ok := m.validateSession(r); ok {
-				if analysis && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
+				if action && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
 					http.Error(w, "invalid CSRF token", http.StatusForbidden)
 					return
 				}

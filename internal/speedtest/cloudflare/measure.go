@@ -2,8 +2,6 @@ package cloudflare
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/speedtest/output"
@@ -17,30 +15,27 @@ type Options struct {
 	MaxDuration time.Duration
 }
 
-// Measure runs the pinned full public schedule against the default target and
-// reports scalar dashboard snapshots to sink. Metadata, AIM scores and packet
-// loss stay off.
+// Measure reports idle latency, then sustained download and upload goodput
+// over separate HTTP/1.1 connections to the default target, as scalar
+// dashboard snapshots to sink. Metadata, AIM scores and packet loss stay off.
 func Measure(ctx context.Context, opts Options, sink output.Sink) error {
 	cfg := DefaultConfig()
 	cfg.MaxTotalBytes = opts.MaxTotalBytes
 	cfg.MaxDuration = opts.MaxDuration
+	cfg.HTTPVersion = "1"
+	cfg.Parallel = capacityConnections
 	if err := validateConfig(cfg); err != nil {
 		return err
 	}
-	writer, err := output.New(string(output.JSON), io.Discard, io.Discard)
+	t, err := newTransport(cfg)
 	if err != nil {
 		return err
 	}
-	runner, err := NewRunner(cfg, writer, false)
-	if err != nil {
-		return err
+	defer t.client.CloseIdleConnections()
+	if cfg.MaxDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.MaxDuration)
+		defer cancel()
 	}
-	defer runner.transport.client.CloseIdleConnections()
-	runner.instrumentation = sink
-	result := runner.Run(ctx)
-	if err := runner.writerError(); err != nil {
-		runner.snapshotInstrumentationTerminal(output.StopReasonOutputError)
-		return fmt.Errorf("write output event: %w", err)
-	}
-	return terminalResultError(result)
+	return measureCapacity(ctx, t, sink, capacityWindow)
 }

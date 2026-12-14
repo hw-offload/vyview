@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/smooth"
 	"github.com/mihakralj/vyview/internal/storage"
 )
 
@@ -130,33 +131,31 @@ func (s *Store) RecordSpeedtest(p SpeedPoint) {
 	}
 }
 
-// speedField is one measured quantity of a speed test: its 24 h mean is a
-// curve, each provider's value a dot. Download and ping dots are filled,
-// upload and jitter dots hollow.
+// speedField is one measured quantity of a speed test: its JMA average is a
+// curve, each provider's value a dot.
 type speedField struct {
 	name, label, unit, scale, color string
 	dash                            []float64
-	hollow                          bool
 	get                             func(ProviderSpeed) float64
 }
 
 var speedFields = []speedField{
-	{"download", "Download", "bps", "", "--chart-rx", nil, false, func(p ProviderSpeed) float64 { return p.DownBps }},
-	{"upload", "Upload", "bps", "", "--chart-tx", nil, true, func(p ProviderSpeed) float64 { return p.UpBps }},
-	{"ping", "Ping", "ms", "ms", "--chart-10", nil, false, func(p ProviderSpeed) float64 { return p.LatencyMs }},
-	{"jitter", "Jitter", "ms", "ms", "--chart-11", nil, true, func(p ProviderSpeed) float64 { return p.JitterMs }},
+	{"download", "Download", "bps", "", "--chart-rx", nil, func(p ProviderSpeed) float64 { return p.DownBps }},
+	{"upload", "Upload", "bps", "", "--chart-tx", nil, func(p ProviderSpeed) float64 { return p.UpBps }},
+	{"ping", "Ping", "ms", "ms", "--chart-10", nil, func(p ProviderSpeed) float64 { return p.LatencyMs }},
+	{"jitter", "Jitter", "ms", "ms", "--chart-11", nil, func(p ProviderSpeed) float64 { return p.JitterMs }},
 }
 
-// speedMarks gives each known provider a fixed color and shape, so a dot
-// keeps its identity across ranges and is never told apart by color alone.
-var speedMarks = []struct{ name, color, shape string }{
-	{"ookla", "--chart-1", "circle"},
-	{"fast", "--chart-2", "square"},
-	{"apple", "--chart-4", "diamond"},
-	{"fastly", "--chart-3", "triangle"},
-	{"cloudflare", "--chart-5", "triangle-down"},
-	{"mlab", "--chart-12", "plus"},
-	{"waveform", "--chart-16", "cross"},
+// speedMarks gives each known provider a fixed color, so a dot keeps its
+// identity across ranges; the legend and tooltip name the provider.
+var speedMarks = []struct{ name, color string }{
+	{"ookla", "--chart-1"},
+	{"fast", "--chart-2"},
+	{"apple", "--chart-4"},
+	{"fastly", "--chart-3"},
+	{"cloudflare", "--chart-5"},
+	{"mlab", "--chart-12"},
+	{"waveform", "--chart-16"},
 }
 
 // speedValue reports whether v is a measured value: rates must be positive,
@@ -165,9 +164,14 @@ func speedValue(v float64, unit string) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && (v > 0 || (unit == "ms" && v == 0))
 }
 
+// speedAveragePeriod is the JMA period, in provider readings, of every
+// speed-test average curve.
+const speedAveragePeriod = 10
+
 // SpeedtestSeries is the joint speed-test chart for at least the last 24 h:
-// one row per test, the trailing 24 h mean of download, upload, ping and
-// jitter across all providers, and each provider's own values as dots.
+// one row per test, the JMA average of download, upload, ping and jitter
+// across all providers, and each provider's own values as dots. The averages
+// run over every held test, so a range starts with its history settled.
 func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
 	dur := max(rangeDuration(rangeID), minSpeedWindow)
 	now := time.Now().UTC()
@@ -176,7 +180,7 @@ func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
 	s.mu.RLock()
 	var pts []SpeedPoint
 	for _, p := range s.speed {
-		if p.At.After(since.Add(-minSpeedWindow)) && !p.At.After(now) {
+		if !p.At.After(now) {
 			pts = append(pts, p)
 		}
 	}
@@ -201,30 +205,23 @@ func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
 	}
 
 	for _, f := range speedFields {
-		out.Series = append(out.Series, ColumnarMeta{Label: f.label + " mean", Color: f.color, Unit: f.unit, Scale: f.scale, Headline: true, Dash: f.dash})
+		out.Series = append(out.Series, ColumnarMeta{Label: f.label + " average", Color: f.color, Unit: f.unit, Scale: f.scale, Headline: true, Dash: f.dash})
 		col := make([]*float64, len(rows))
-		// Trailing window (t-24h, t] over pts, advanced with two cursors.
-		var sum float64
-		var n, lo, next int
-		for i := range rows {
-			hi := first + i
-			for ; next <= hi; next++ {
-				for _, ps := range pts[next].Providers {
-					if v := f.get(ps); speedValue(v, f.unit) {
-						sum, n = sum+v, n+1
+		jma, _ := smooth.NewJMA(speedAveragePeriod, 0)
+		var avg float64
+		seeded := false
+		for i, p := range pts {
+			for _, ps := range p.Providers {
+				if v := f.get(ps); speedValue(v, f.unit) {
+					if got, err := jma.Update(v); err == nil {
+						avg, seeded = got, true
 					}
 				}
 			}
-			for ; !pts[lo].At.After(pts[hi].At.Add(-minSpeedWindow)); lo++ {
-				for _, ps := range pts[lo].Providers {
-					if v := f.get(ps); speedValue(v, f.unit) {
-						sum, n = sum-v, n-1
-					}
-				}
-			}
-			if n > 0 {
-				mean := sum / float64(n)
-				col[i] = &mean
+			if i >= first && seeded {
+				// JMA can overshoot; every charted quantity is non-negative.
+				shown := math.Max(avg, 0)
+				col[i-first] = &shown
 			}
 		}
 		out.Values = append(out.Values, col)
@@ -239,7 +236,7 @@ func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
 		}
 	}
 	rank := func(name string) int {
-		if i := slices.IndexFunc(speedMarks, func(m struct{ name, color, shape string }) bool { return m.name == name }); i >= 0 {
+		if i := slices.IndexFunc(speedMarks, func(m struct{ name, color string }) bool { return m.name == name }); i >= 0 {
 			return i
 		}
 		return len(speedMarks)
@@ -267,7 +264,7 @@ func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
 			}
 			if any {
 				out.Series = append(out.Series, ColumnarMeta{Label: name + " " + f.name, Color: mark.color, Unit: f.unit, Scale: f.scale,
-					Style: "markers", Shape: mark.shape, Hollow: f.hollow, Legend: name})
+					Style: "markers", Legend: name})
 				out.Values = append(out.Values, col)
 			}
 		}

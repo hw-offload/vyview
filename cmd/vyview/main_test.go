@@ -121,12 +121,12 @@ func TestStartSpeedTestsUsesStoredBandwidthForInitialSchedule(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		rates []float64
-		delay time.Duration
+		sweep bool
 	}{
-		{"empty ring", nil, 0},
-		{"latency only", []float64{math.NaN()}, 0},
-		{"stored bandwidth", []float64{9e8}, 5 * time.Minute},
-		{"older bandwidth behind latency", []float64{9e8, math.NaN()}, 5 * time.Minute},
+		{"empty ring", nil, true},
+		{"latency only", []float64{math.NaN()}, true},
+		{"stored bandwidth", []float64{9e8}, false},
+		{"older bandwidth behind latency", []float64{9e8, math.NaN()}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rf, err := storage.Open(storage.Options{Path: filepath.Join(t.TempDir(), "vyview.ring"),
@@ -148,12 +148,24 @@ func TestStartSpeedTestsUsesStoredBandwidthForInitialSchedule(t *testing.T) {
 			restored.AttachStorage(rf, "")
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Configure startup without contacting public providers.
+			before := time.Now()
 			tester := startSpeedTests(ctx, restored, true, time.Hour, "")
 			if tester == nil {
 				t.Fatal("enabled speed tests did not start")
 			}
-			if tester.FirstDelay != tc.delay || tester.InitialSweep != (tc.delay == 0) {
-				t.Fatalf("startup delay = %s, initial sweep = %t; want delay %s", tester.FirstDelay, tester.InitialSweep, tc.delay)
+			if tester.InitialSweep != tc.sweep {
+				t.Fatalf("initial sweep = %t, want %t", tester.InitialSweep, tc.sweep)
+			}
+			if tc.sweep {
+				if tester.FirstDelay != 0 {
+					t.Fatalf("initial sweep delay = %s, want 0", tester.FirstDelay)
+				}
+				return
+			}
+			// Retained history resumes the rotation at the next full hour.
+			first := before.Add(tester.FirstDelay).Round(time.Second)
+			if want := before.Truncate(time.Hour).Add(time.Hour); !first.Equal(want) && !first.Equal(want.Add(time.Hour)) {
+				t.Fatalf("first run at %s, want the next full hour %s", first, want)
 			}
 		})
 	}

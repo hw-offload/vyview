@@ -36,6 +36,14 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("measurement endpoint returned HTTP %d", e.Status)
 }
 
+// RetryAfterUntil returns the server's valid Retry-After deadline.
+func (e *HTTPError) RetryAfterUntil(now time.Time) (time.Time, bool) {
+	if e == nil || e.Status != http.StatusTooManyRequests {
+		return time.Time{}, false
+	}
+	return parseRetryAfterUntil(e.RetryAfter, now)
+}
+
 type BodyError struct {
 	Kind     string
 	Expected uint64
@@ -596,6 +604,24 @@ func retryDelay(header string, now time.Time) time.Duration {
 		return at.Sub(now)
 	}
 	return fallback
+}
+
+func parseRetryAfterUntil(header string, now time.Time) (time.Time, bool) {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return time.Time{}, false
+	}
+	if seconds, err := strconv.ParseFloat(header, 64); err == nil && seconds >= 0 && !math.IsInf(seconds, 0) && !math.IsNaN(seconds) {
+		nanoseconds := seconds * float64(time.Second)
+		if math.IsInf(nanoseconds, 0) || nanoseconds >= float64(math.MaxInt64) {
+			return time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC), true
+		}
+		return now.Add(time.Duration(nanoseconds)), true
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return at, true
+	}
+	return time.Time{}, false
 }
 
 func newHTTPClient(cfg Config) (*http.Client, error) {

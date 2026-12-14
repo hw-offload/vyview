@@ -232,8 +232,8 @@ test('all shared chart modes use solid lines and subtle zero-baseline fills', as
         mode, unit: 'bps', timestamps: [1700000000, 1700000001, 1700000002],
         values: [[1000, null, 3000], [2000, null, 4000], [500, null, 800]],
         series: [
-          { label: 'Download mean', unit: 'bps', color: '--chart-15', dash: [6, 4] },
-          { label: 'Upload mean', unit: 'bps', color: '--chart-6', dash: [2, 3] },
+          { label: 'Download average', unit: 'bps', color: '--chart-15', dash: [6, 4] },
+          { label: 'Upload average', unit: 'bps', color: '--chart-6', dash: [2, 3] },
           { label: 'Other', unit: 'bps', dash: [8, 3] },
         ],
       })
@@ -377,18 +377,18 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
         [null, 4.5e9, null], [null, null, null], [null, 6, null], [null, null, null],
       ],
       series: [
-        { label: 'Download mean', color: '--chart-15', unit: 'bps', headline: true },
-        { label: 'Upload mean', color: '--chart-6', unit: 'bps', headline: true, dash: [6, 4] },
-        { label: 'Ping mean', color: '--chart-10', unit: 'ms', scale: 'ms', headline: true },
-        { label: 'Jitter mean', color: '--chart-11', unit: 'ms', scale: 'ms', headline: true, dash: [2, 3] },
-        { label: 'ookla download', color: '--chart-1', unit: 'bps', style: 'markers', shape: 'circle', legend: 'ookla' },
-        { label: 'ookla upload', color: '--chart-1', unit: 'bps', style: 'markers', shape: 'circle', hollow: true, legend: 'ookla' },
-        { label: 'ookla ping', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', shape: 'circle', legend: 'ookla' },
-        { label: 'ookla jitter', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', shape: 'circle', hollow: true, legend: 'ookla' },
-        { label: 'fast download', color: '--chart-2', unit: 'bps', style: 'markers', shape: 'square', legend: 'fast' },
-        { label: 'fast upload', color: '--chart-2', unit: 'bps', style: 'markers', shape: 'square', hollow: true, legend: 'fast' },
-        { label: 'fast ping', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', shape: 'square', legend: 'fast' },
-        { label: 'fast jitter', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', shape: 'square', hollow: true, legend: 'fast' },
+        { label: 'Download average', color: '--chart-15', unit: 'bps', headline: true },
+        { label: 'Upload average', color: '--chart-6', unit: 'bps', headline: true, dash: [6, 4] },
+        { label: 'Ping average', color: '--chart-10', unit: 'ms', scale: 'ms', headline: true },
+        { label: 'Jitter average', color: '--chart-11', unit: 'ms', scale: 'ms', headline: true, dash: [2, 3] },
+        { label: 'ookla download', color: '--chart-1', unit: 'bps', style: 'markers', legend: 'ookla' },
+        { label: 'ookla upload', color: '--chart-1', unit: 'bps', style: 'markers', legend: 'ookla' },
+        { label: 'ookla ping', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', legend: 'ookla' },
+        { label: 'ookla jitter', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', legend: 'ookla' },
+        { label: 'fast download', color: '--chart-2', unit: 'bps', style: 'markers', legend: 'fast' },
+        { label: 'fast upload', color: '--chart-2', unit: 'bps', style: 'markers', legend: 'fast' },
+        { label: 'fast ping', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', legend: 'fast' },
+        { label: 'fast jitter', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', legend: 'fast' },
       ],
     },
   }))
@@ -397,8 +397,9 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
   const chart = page.locator('#bandwidth-chart')
   const latency = page.locator('#latency-chart')
   await expect(page.locator('vy-chart')).toHaveCount(2)
-  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download mean', 'Upload mean', 'ookla', 'fast'])
-  await expect(latency.locator('.vy-ro-item')).toHaveText(['Ping mean', 'Jitter mean', 'ookla', 'fast'])
+  await expect(page.getByText('Download above zero · Upload below zero')).toBeVisible()
+  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download average', 'Upload average', 'ookla', 'fast'])
+  await expect(latency.locator('.vy-ro-item')).toHaveText(['Ping average', 'Jitter average', 'ookla', 'fast'])
   await expect(chart.locator('.vy-chart-readout canvas.vy-ro-mark')).toHaveCount(2)
   await expect(chart.locator('.vy-stat-value')).toHaveText(['4.40Gb/s', '3.20Gb/s'])
   await expect(latency.locator('.vy-stat-value')).toHaveText(['6.00ms', '0.70ms'])

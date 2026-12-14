@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -156,7 +157,7 @@ func TestInternetVitalsStartFirstSpeedRunAndRefreshWhileMeasuring(t *testing.T) 
 			<-ctx.Done()
 			return ctx.Err()
 		}}}, time.Hour)
-	tester.FirstDelay = time.Hour
+	tester.FirstDelay, tester.InitialSweep = time.Hour, true
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() { tester.Run(ctx); close(stopped) }()
@@ -458,9 +459,9 @@ func TestBandwidthShowsWhenASpacedProviderRunsNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := page.Sections[1].Records[0]
-	if r.Status != "Scheduled" || r.LastTest != runAt(at, time.Now()) ||
+	if r.LastTest != runAt(at, time.Now()) ||
 		strings.Join(r.Values, "|") != "5.00 Gb/s|4.00 Gb/s|3.00 ms|—" {
-		t.Fatalf("a provider waiting out its MinInterval shows when it runs next: %+v", r)
+		t.Fatalf("a provider waiting out its MinInterval keeps its last result: %+v", r)
 	}
 }
 
@@ -493,5 +494,58 @@ func TestCountdown(t *testing.T) {
 		if got := countdown(d); got != want {
 			t.Errorf("countdown(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestBandwidthOffersRunNowForEachProvider(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	hold := func(ctx context.Context, sink output.Sink) error {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return ctx.Err()
+	}
+	tester := wan.NewSpeedTester([]speedtest.Provider{{Name: "ookla", Run: hold}, {Name: "fast", Run: hold}}, time.Hour)
+	tester.FirstDelay, tester.Online = time.Hour, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go tester.Run(ctx)
+	waitFor := func(what string, ok func() bool) {
+		deadline := time.Now().Add(2 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitFor("scheduler start", func() bool { return tester.Status().RunNow != nil })
+	p := NewProvider(ring.NewStore(10))
+	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
+	rows := func() []demo.Record {
+		page, err := p.Page(context.Background(), "/internet", "live", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Sections[1].Records
+	}
+	if r := rows(); r[0].RunState != "ready" || r[1].RunState != "ready" {
+		t.Fatalf("idle scheduler must offer Run now on every row: %+v", r)
+	}
+	var refusal *demo.ActionError
+	if err := p.RunSpeedTest("nope"); !errors.As(err, &refusal) || refusal.Status != http.StatusNotFound {
+		t.Fatalf("RunSpeedTest(unknown) = %v", err)
+	}
+	if err := p.RunSpeedTest("fast"); err != nil {
+		t.Fatalf("RunSpeedTest(fast) = %v", err)
+	}
+	r := rows()
+	if r[1].RunState != "measuring" || r[0].RunState != "busy" || r[0].RunNote != "" {
+		t.Fatalf("while fast measures: %+v / %+v", r[0], r[1])
+	}
+	if err := p.RunSpeedTest("ookla"); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict {
+		t.Fatalf("RunSpeedTest during a run = %v", err)
 	}
 }

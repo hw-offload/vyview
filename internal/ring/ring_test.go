@@ -1,12 +1,15 @@
 package ring
 
 import (
+	"encoding/json"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/collect"
+	"github.com/mihakralj/vyview/internal/smooth"
 	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/system"
 )
@@ -219,12 +222,12 @@ func TestTotalInterfacesSumNoDoubleCount(t *testing.T) {
 	}
 }
 
-func TestSpeedtestSeriesJoinsProviderTestsAndTrailingDayMeans(t *testing.T) {
+func TestSpeedtestSeriesJoinsProviderTestsAndJMAAverages(t *testing.T) {
 	store := NewStore(10)
 	nan := math.NaN()
 	now := time.Now().UTC().Truncate(time.Minute)
 	at := func(h int) time.Time { return now.Add(time.Duration(h) * time.Hour) }
-	// Before the 24 h window: feeds the first means, but is not drawn as a dot.
+	// Before the 24 h window: feeds the averages, but is not drawn as a dot.
 	store.RecordSpeedtest(SpeedPoint{At: at(-30), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 2e9, UpBps: 1e9, LatencyMs: 6, JitterMs: 1}}})
 	store.RecordSpeedtest(SpeedPoint{At: at(-20), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 4e9, UpBps: 3e9, LatencyMs: 4, JitterMs: 0.5}}})
 	store.RecordSpeedtest(SpeedPoint{At: at(-2), Providers: []ProviderSpeed{{Name: "fast", DownBps: 5e9, UpBps: nan, LatencyMs: 8, JitterMs: nan}}})
@@ -247,17 +250,39 @@ func TestSpeedtestSeriesJoinsProviderTestsAndTrailingDayMeans(t *testing.T) {
 		}
 		return col.Values[i][row]
 	}
+	// Each average is JMA(10) over every usable reading up to its test, oldest
+	// first, so the -30 h test still feeds it after leaving the 24 h window.
+	jma := func(values ...float64) [2]float64 {
+		j, err := smooth.NewJMA(10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out [2]float64
+		for i, v := range values {
+			got, err := j.Update(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i >= len(values)-2 {
+				out[i-(len(values)-2)] = got
+			}
+		}
+		return out
+	}
 	for label, want := range map[string][2]float64{
-		"Download mean": {3e9, 4.5e9}, // (2+4)/2, then (4+5)/2: the -30 h test has aged out
-		"Upload mean":   {2e9, 3e9},   // fast reported no upload
-		"Ping mean":     {5, 6},
-		"Jitter mean":   {0.75, 0.5},
+		"Download average": jma(2e9, 4e9, 5e9),
+		"Upload average":   {jma(1e9, 3e9)[1], jma(1e9, 3e9)[1]}, // fast reported no upload
+		"Ping average":     jma(6, 4, 8),
+		"Jitter average":   {jma(1, 0.5)[1], jma(1, 0.5)[1]},
 	} {
 		for row := range 2 {
-			if v := val(label, row); v == nil || math.Abs(*v-want[row]) > 1e-6 {
+			if v := val(label, row); v == nil || math.Abs(*v-want[row]) > 1e-6*math.Max(1, math.Abs(want[row])) {
 				t.Fatalf("%s row %d = %v, want %v", label, row, v, want[row])
 			}
 		}
+	}
+	if v := val("Download average", 1); math.Abs(*v-4.5e9) < 1 {
+		t.Fatal("download average is still the arithmetic mean of the trailing 24 h")
 	}
 	if v := val("ookla download", 0); v == nil || *v != 4e9 || val("ookla download", 1) != nil {
 		t.Fatalf("a provider's dot sits only on its own test row")
@@ -268,15 +293,16 @@ func TestSpeedtestSeriesJoinsProviderTestsAndTrailingDayMeans(t *testing.T) {
 	if _, ok := idx["fast upload"]; ok {
 		t.Fatal("a provider series with no value in the window is omitted")
 	}
-	ookla, ping := col.Series[idx["ookla upload"]], col.Series[idx["Ping mean"]]
-	if ookla.Style != "markers" || ookla.Legend != "ookla" || ookla.Shape == "" || !ookla.Hollow || ookla.Unit != "bps" {
+	ookla, ping := col.Series[idx["ookla upload"]], col.Series[idx["Ping average"]]
+	if ookla.Style != "markers" || ookla.Legend != "ookla" || ookla.Unit != "bps" {
 		t.Fatalf("upload dot meta = %+v", ookla)
 	}
 	if ping.Scale != "ms" || ping.Unit != "ms" || !ping.Headline || ping.Style != "" {
-		t.Fatalf("ping mean meta = %+v", ping)
+		t.Fatalf("ping average meta = %+v", ping)
 	}
-	if col.Series[idx["ookla download"]].Shape == col.Series[idx["fast download"]].Shape {
-		t.Fatal("providers must differ by shape, not color alone")
+	// Every provider reading is drawn as the same filled circle.
+	if meta, _ := json.Marshal(col.Series); strings.Contains(string(meta), `"shape"`) || strings.Contains(string(meta), `"hollow"`) {
+		t.Fatalf("provider dots must not vary by shape or fill: %s", meta)
 	}
 }
 

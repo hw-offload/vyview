@@ -674,8 +674,6 @@ type ColumnarMeta struct {
 	Unit     string    `json:"unit,omitempty"`     // overrides the series' chart unit
 	Scale    string    `json:"scale,omitempty"`    // "ms" plots on the lower latency lane
 	Style    string    `json:"style,omitempty"`    // "markers": one dot per value, no line
-	Shape    string    `json:"shape,omitempty"`    // marker shape
-	Hollow   bool      `json:"hollow,omitempty"`   // outlined marker
 	Legend   string    `json:"legend,omitempty"`   // legend entry shared by several series
 	Headline bool      `json:"headline,omitempty"` // shown in the stat panel
 	Dash     []float64 `json:"dash,omitempty"`

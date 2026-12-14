@@ -15,7 +15,7 @@ func TestSelect(t *testing.T) {
 	for _, p := range defaults {
 		names = append(names, p.Name)
 	}
-	if err != nil || strings.Join(names, ",") != "ookla,fast,mlab,cloudflare,fastly,apple" {
+	if err != nil || strings.Join(names, ",") != "ookla,fast,fastly,apple,mlab,cloudflare" {
 		t.Fatalf("default providers = %+v (%v)", defaults, err)
 	}
 	for _, p := range All() {
