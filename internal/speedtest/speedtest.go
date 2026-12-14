@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/release"
+	"github.com/mihakralj/vyview/internal/speedtest/apple"
 	"github.com/mihakralj/vyview/internal/speedtest/cloudflare"
 	"github.com/mihakralj/vyview/internal/speedtest/fast"
 	"github.com/mihakralj/vyview/internal/speedtest/fastly"
@@ -51,16 +52,19 @@ func All() []Provider {
 		{Name: "fast", Timeout: DefaultTimeout, Endpoint: "api.fast.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fast.Measure(ctx, fast.Options{Extended: true, ClientVersion: version}, sink)
 		}},
-		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return fastly.Measure(ctx, fastly.Options{ClientVersion: version}, sink)
-		}},
-		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_500_000_000, MaxDuration: 90 * time.Second}, sink)
-		}},
 		// M-Lab's acceptable use policy allows automated clients at most four
 		// tests a day; Locate answers more frequent runs with HTTP 429.
 		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", MinInterval: 6 * time.Hour, Run: func(ctx context.Context, sink output.Sink) error {
 			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)
+		}},
+		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
+			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_500_000_000, MaxDuration: 90 * time.Second}, sink)
+		}},
+		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
+			return fastly.Measure(ctx, fastly.Options{ClientVersion: version}, sink)
+		}},
+		{Name: "apple", Timeout: DefaultTimeout, Endpoint: "mensura.cdn-apple.com:443", Run: func(ctx context.Context, sink output.Sink) error {
+			return apple.Measure(ctx, apple.Options{ClientVersion: version}, sink)
 		}},
 		{Name: "waveform", Timeout: DefaultTimeout, Endpoint: "latency-c0.waveform.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return waveform.Measure(ctx, waveform.Options{MaxDuration: 2 * time.Minute}, sink)

@@ -93,6 +93,14 @@ type Page struct {
 	Vitals                           *WANVitals        // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
 	TabNotes                         map[string]string // tab ID -> status line shown above that tab's records
 	ContainerMap                     *ContainerMap
+	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
+}
+
+// DataStore describes vyview.ring for Settings. The dashboard only shows
+// ResetCommand; clearing runs on the router, never through the web UI.
+type DataStore struct {
+	Path, Profile, Size, Retention string
+	ResetCommand, Note             string
 }
 
 // WANVitals is the WAN page's key-vitals region, loaded after the page renders.
@@ -713,10 +721,6 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			if tool.Title == "ai diagnostics" {
 				v.ToolLinks = append(v.ToolLinks, tool)
 			}
-		}
-		for _, option := range []struct{ label, value string }{{"Dark theme", "dark"}, {"Light theme", "light"}, {"System theme", "system"}} {
-			v.Options = append(v.Options, NavItem{Title: option.label,
-				Href: viewURLMode(shared.Live, page.Path, scenario, rangeID, "scoutTheme", option.value), Current: theme == option.value || (theme == "" && option.value == "dark")})
 		}
 		if !shared.Live {
 			for _, candidate := range []string{"normal", "warning", "unavailable"} {

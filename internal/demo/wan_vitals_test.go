@@ -100,6 +100,43 @@ func TestWANBandwidthTabShowsEveryProvider(t *testing.T) {
 
 type bareProvider struct{}
 
+type bandwidthChartProvider struct{ Fixtures }
+
+func (bandwidthChartProvider) Page(ctx context.Context, path, rangeID, scenario string) (Page, error) {
+	page, err := (Fixtures{}).Page(ctx, path, "24h", "normal")
+	if path == "/internet" {
+		page.Series = map[string]*Series{"bandwidth": {
+			Title: "Speed tests · 24 h mean and every test", Metric: "wan:speedtest",
+			Unit: "bps", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"},
+		}}
+	}
+	return page, err
+}
+
+func TestWANBandwidthChartsBeforeResults(t *testing.T) {
+	handler, err := HandlerWithProvider(bandwidthChartProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/internet?tab=bandwidth&range=7d", nil))
+	body := rec.Body.String()
+	throughput := strings.Index(body, `id="bandwidth-chart"`)
+	latency := strings.Index(body, `id="latency-chart"`)
+	table := strings.Index(body, `aria-label="Provider results"`)
+	if rec.Code != http.StatusOK || throughput < 0 || latency <= throughput || table <= latency {
+		t.Fatalf("want throughput and latency charts before the table: status=%d positions=%d,%d,%d", rec.Code, throughput, latency, table)
+	}
+	for _, unit := range []string{"bps", "ms"} {
+		if !strings.Contains(body, `data-range="7d" data-mode="speed" data-unit="`+unit+`"`) {
+			t.Errorf("missing 7d speed chart for %s", unit)
+		}
+	}
+	if strings.Count(body, "<vy-chart ") != 2 {
+		t.Error("want exactly two charts, without the old combined chart")
+	}
+}
+
 func (bareProvider) Overview(ctx context.Context, rangeID, scenario string) (Overview, error) {
 	return Fixtures{}.Overview(ctx, rangeID, scenario)
 }

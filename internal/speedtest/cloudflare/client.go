@@ -234,7 +234,11 @@ func (r *Runner) runSample(ctx context.Context, phase int, direction Direction, 
 		terminal := r.cfg.Mode == "provisioned"
 		r.recordError(err, phase, direction, terminal)
 		var httpError *HTTPError
-		if r.cfg.Mode == "public" && errors.As(err, &httpError) && httpError.Status == http.StatusTooManyRequests && attempt < 3 {
+		if r.cfg.Mode == "public" && errors.As(err, &httpError) && httpError.Status == http.StatusTooManyRequests {
+			if attempt >= 3 {
+				r.stop("rate_limited")
+				return final
+			}
 			delay := retryDelay(httpError.RetryAfter, time.Now().UTC())
 			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < delay {
 				// Waiting out the limit would only run out the clock.

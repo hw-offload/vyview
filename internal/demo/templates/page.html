@@ -15,7 +15,7 @@
       {{if .CurrentView}}<details class="compact-views"><summary>View: {{.CurrentView}}</summary>{{template "section-views" .Tabs}}</details>{{end}}
       {{if eq .Path `/config`}}{{if .MissingNode}}<p class="alert" role="status">That path is no longer available. Showing the nearest saved parent.</p>{{end}}
       {{if .Node}}<p><code>{{.Node}}</code> · <a href="{{.ParentURL}}">Up one level</a></p>{{end}}{{end}}
-      {{if and (not .Options) .CLI.Note}}<details class="cli-reference">
+      {{if and (ne .Path `/settings`) .CLI.Note}}<details class="cli-reference">
         <summary>CLI equivalent{{if .CLI.Commands}} · <code>{{index .CLI.Commands 0}}</code>{{end}}</summary>
         <section aria-label="CLI equivalent">
           {{range .CLI.Commands}}<div class="copy-row"><code><span aria-hidden="true">$ </span>{{.}}</code><button type="button" data-copy="{{.}}">Copy command</button></div>{{end}}
@@ -24,13 +24,38 @@
           <span data-copy-status aria-live="polite"></span>
         </section>
       </details>{{end}}
-      {{if .Options}}
+      {{if eq .Path `/settings`}}
       <div class="card-stack">
       <section class="card">
         <h2>{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}</h2>
-        <nav class="tabs" aria-label="{{if .Shell.Live}}Preferences{{else}}Demo preferences{{end}}">{{range .Options}}<a href="{{.Href}}" {{if
-            .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
+        <form method="get" action="{{.Path}}" data-theme-form>
+          <input type="hidden" name="range" value="{{.RangeID}}">
+          {{if .Scenario}}<input type="hidden" name="scenario" value="{{.Scenario}}">{{end}}
+          <label for="theme">Theme</label>
+          <select id="theme" name="scoutTheme" aria-describedby="theme-help">
+            <option value="dark" {{if or (eq .Theme ``) (eq .Theme `dark`)}}selected{{end}}>Dark</option>
+            <option value="light" {{if eq .Theme `light`}}selected{{end}}>Light</option>
+            <option value="system" {{if eq .Theme `system`}}selected{{end}}>System</option>
+          </select>
+          <p id="theme-help" class="muted">Applies when selected. System follows your device's appearance.</p>
+          <noscript><button type="submit">Apply theme</button></noscript>
+        </form>
+        {{if .Options}}<nav class="tabs" aria-label="Demo scenarios">{{range .Options}}<a href="{{.Href}}" {{if
+            .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
       </section>
+      {{with .DataStore}}<section class="card" aria-labelledby="history-data-title">
+        <h2 id="history-data-title">History data</h2>
+        {{if .Path}}<dl class="datastore-facts">
+          <div><dt>File</dt><dd><code>{{.Path}}</code></dd></div>
+          <div><dt>Profile</dt><dd>{{.Profile}} · {{.Size}}</dd></div>
+          <div><dt>Retention</dt><dd>{{.Retention}}</dd></div>
+        </dl>{{end}}
+        {{with .Note}}<p role="status">{{.}}</p>{{end}}
+        {{if .ResetCommand}}<h3 id="clear-history-title">Clear history</h3>
+        <p>This dashboard is read-only, so clearing runs on the router. The command stops vyview, keeps the current file as <code>vyview.ring.&lt;UTC time&gt;.bak</code>, and restarts with an empty ring. It removes every retained metric, not only bandwidth. When bandwidth tests are on, the empty history starts the initial sweep, which moves several GB.</p>
+        <div class="copy-row"><code><span aria-hidden="true">$ </span>{{.ResetCommand}}</code><button type="button" data-copy="{{.ResetCommand}}" aria-describedby="clear-history-title">Copy command</button></div>
+        <p data-copy-status role="status"></p>{{end}}
+      </section>{{end}}
       {{if .ToolLinks}}<section class="card">
         <h2>Tools</h2>
         <ul class="tree-index" aria-label="Dashboard tools">{{range .ToolLinks}}<li><a href="{{.Href}}">{{.Title}}</a></li>{{end}}</ul>
@@ -38,7 +63,23 @@
       </div>
       {{else}}
       {{$vitalsTab := and .Vitals (eq .TabID `vitals`)}}{{if $vitalsTab}}<section id="wan-vitals" class="wan-vitals" aria-labelledby="wan-vitals-title" aria-live="polite" aria-busy="true" data-async-src="/fragments/wan/vitals">{{template "wan-vitals" .Vitals}}</section>{{end}}
-      {{$bandwidthTab := and (eq .Path `/internet`) (eq .TabID `bandwidth`)}}{{if $bandwidthTab}}<section class="card analytics" id="wan-bandwidth" aria-labelledby="bandwidth-title">
+      {{$bandwidthTab := and (eq .Path `/internet`) (eq .TabID `bandwidth`)}}
+      {{if $bandwidthTab}}{{with .Chart}}<section class="card analytics" aria-labelledby="speed-charts-title">
+        <div class="card-heading">
+          <h2 id="speed-charts-title">{{.Title}}</h2>
+          <nav class="range" aria-label="Chart range">{{range .Options}}<a href="{{.Href}}" {{if .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
+        </div>
+        <h3 id="bandwidth-chart-title">Upload / Download</h3>
+        <p class="muted">Upload above zero · Download below zero</p>
+        <vy-chart id="bandwidth-chart" role="group" aria-labelledby="bandwidth-chart-title" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="speed" data-unit="bps" data-height="220">
+          <div class="vy-chart-skeleton" aria-hidden="true"></div>
+        </vy-chart>
+        <h3 id="latency-chart-title">Ping / Jitter</h3>
+        <vy-chart id="latency-chart" role="group" aria-labelledby="latency-chart-title" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="speed" data-unit="ms" data-height="220">
+          <div class="vy-chart-skeleton" aria-hidden="true"></div>
+        </vy-chart>
+      </section>{{end}}
+      <section class="card analytics" id="wan-bandwidth" aria-labelledby="bandwidth-title">
         <div class="card-heading">
           <h2 id="bandwidth-title">Bandwidth by provider</h2><span class="source">{{len .Records}} providers</span>
         </div>
@@ -106,7 +147,7 @@
               `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
-      {{with .Chart}}
+      {{if not $bandwidthTab}}{{with .Chart}}
       <section class="card analytics" aria-labelledby="sample-title">
         <div class="card-heading">
           <h2 id="sample-title">{{.Title}}{{if not (and $.Shell.Live .Metric)}} · {{.Unit}}{{end}}</h2>
@@ -114,7 +155,7 @@
               .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
         </div>
         {{if and $.Shell.Live .Metric}}
-        <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="{{if eq .Mode `speed`}}320{{else}}220{{end}}">
+        <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="220">
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
         {{else}}
@@ -126,7 +167,7 @@
           <g class="grid-lines">
             <path d="M40 20H760 M40 65H760 M40 110H760 M40 155H760 M40 200H760"></path>
           </g>{{if .Bars}}{{range .Columns}}<rect class="chart-bar" x="{{.X}}" y="{{.Y}}" width="{{.Width}}"
-            height="{{.Height}}"></rect>{{end}}{{else}}<path class="chart-rx" d="{{.Path}}"></path>{{if .TXPath}}<path
+            height="{{.Height}}"></rect>{{end}}{{else}}<path class="chart-rx-area" d="{{.Path}} L760 {{if .TXPath}}110{{else}}200{{end}} H40 Z"></path>{{if .TXPath}}<path class="chart-tx-area" d="{{.TXPath}} L760 110 H40 Z"></path>{{end}}<path class="chart-rx" d="{{.Path}}"></path>{{if .TXPath}}<path
             class="chart-tx" d="{{.TXPath}}"></path>
           <path class="event-marker" d="M {{.MarkerX}} 20 V 200"></path>{{end}}{{end}}
         </svg>
@@ -139,7 +180,7 @@
         </details>
         {{end}}
       </section>
-      {{end}}
+      {{end}}{{end}}
       {{if and .ResourceCharts (eq .TabID `resources`)}}
       <div class="live-charts-grid">
         {{range $i, $chart := .ResourceCharts}}<section class="card analytics" aria-labelledby="resource-chart-title-{{$i}}">
@@ -175,12 +216,14 @@
           {{if .PacketPath}}<section class="card">
             <h2>Packets/s · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
               aria-label="Receive packet trend">
+              <path class="chart-rx-area" d="{{.PacketPath}} L760 200 H40 Z"></path>
               <path class="chart-rx" d="{{.PacketPath}}"></path>
             </svg>
           </section>{{end}}
           {{if .ErrorPath}}<section class="card">
             <h2>Errors &amp; drops · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
               aria-label="Error trend">
+              <path class="error-chart-area" d="{{.ErrorPath}} L760 200 H40 Z"></path>
               <path class="error-chart" d="{{.ErrorPath}}"></path>
             </svg>
             {{if not .Shell.Live}}<p class="muted">Example error spike · not live</p>{{end}}
@@ -215,6 +258,7 @@
                 <th scope="row"><a href="{{.Href}}">{{.Name}}</a></th>
                 <td>{{.Status}}</td>{{range .Values}}<td class="mono">{{.}}</td>{{end}}
                 <td>{{if .SparkPath}}<svg class="spark" viewBox="0 0 800 220" role="img" aria-label="{{.Name}} trend">
+                    <path class="chart-rx-area" d="{{.SparkPath}} L760 200 H40 Z"></path>
                     <path class="chart-rx" d="{{.SparkPath}}"></path>
                   </svg>{{end}}</td>
               </tr>{{end}}{{else}}{{template "record-rows" .Records}}{{end}}

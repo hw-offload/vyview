@@ -402,7 +402,9 @@ func fixturePages() map[string]Page {
 		}},
 		"/settings": {Title: "Settings", Description: "Appearance and fixture scenario are URL preferences for this demo.", Source: "Local demo options", Sections: []Section{
 			{"display", "Display", nil, nil},
-		}},
+		}, DataStore: &DataStore{Path: "/usr/lib/live/mount/persistence/vyview/vyview.ring", Profile: "lean", Size: "64.0 MiB",
+			Retention:    "1-minute for 14 d · 5-minute for 90 d · hourly for 2 y",
+			ResetCommand: "sudo bash /config/user-data/vyview/install.sh --reset-data --data-dir '/usr/lib/live/mount/persistence/vyview'"}},
 	}
 }
 

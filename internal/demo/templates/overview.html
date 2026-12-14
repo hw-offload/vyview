@@ -56,6 +56,7 @@
                 <desc id="chart-description">Simulated throughput for {{.RangeLabel}}. Peak receive {{.PeakRX}} {{.ChartUnit}} and peak transmit {{.PeakTX}} {{.ChartUnit}}. Sample values follow the chart.</desc>
                 <g class="grid-lines"><path d="M40 20H760 M40 65H760 M40 110H760 M40 155H760 M40 200H760"></path></g>
                 <g class="axis-labels"><text x="0" y="24">{{index .AxisLabels 0}}</text><text x="9" y="69">{{index .AxisLabels 1}}</text><text x="9" y="114">{{index .AxisLabels 2}}</text><text x="9" y="159">{{index .AxisLabels 3}}</text><text x="23" y="204">{{index .AxisLabels 4}}</text></g>
+                <path class="chart-rx-area" d="{{.RXPath}} L760 110 H40 Z"></path><path class="chart-tx-area" d="{{.TXPath}} L760 110 H40 Z"></path>
                 <path class="chart-rx" d="{{.RXPath}}"></path><path class="chart-tx" d="{{.TXPath}}"></path>
               </svg>
               <div class="chart-labels"><span>{{(index .Points 0).Label}}</span><span>Most recent sample</span></div>

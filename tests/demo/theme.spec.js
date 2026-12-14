@@ -8,19 +8,20 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(13, 21, 38)')
   await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
-  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(248, 113, 113)')
-  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(96, 165, 250)')
+  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(96, 165, 250)')
+  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(52, 211, 153)')
 
   await page.getByRole('link', { name: 'settings', exact: true }).click()
-  await expect(page.getByRole('link', { name: 'Dark theme' })).toHaveAttribute('aria-current', 'true')
-  await page.getByRole('link', { name: 'Light theme' }).click()
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('dark')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('light')
+  await expect(page).toHaveURL(/scoutTheme=light/)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'overview' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 249, 252)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(238, 242, 247)')
   await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(185, 28, 28)')
-  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(37, 99, 235)')
+  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(37, 99, 235)')
+  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(5, 150, 105)')
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 })
@@ -28,11 +29,54 @@ test('default dark and selected light themes render the design-system colors', a
 test('system theme is selectable and honors the browser preference', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/settings')
-  await page.getByRole('link', { name: 'System theme' }).click()
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('system')
+  await expect(page).toHaveURL(/scoutTheme=system/)
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('system')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test('theme dropdown preserves view state and works without JavaScript', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  const page = await context.newPage()
+  await page.goto('/settings?range=7d&scenario=warning&scoutTheme=light')
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('light')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dark')
+  await page.getByRole('button', { name: 'Apply theme' }).click()
+  await expect(page).toHaveURL(/range=7d&scenario=warning&scoutTheme=dark/)
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await context.close()
+})
+
+test('Settings shows the history file and a copyable reset command without any clear control', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/settings')
+  const card = page.getByRole('region', { name: 'History data' })
+  await expect(card).toContainText('/usr/lib/live/mount/persistence/vyview/vyview.ring')
+  await expect(card).toContainText('hourly for 2 y')
+  await expect(card.getByRole('heading', { name: 'Clear history' })).toBeVisible()
+  const command = "sudo bash /config/user-data/vyview/install.sh --reset-data --data-dir '/usr/lib/live/mount/persistence/vyview'"
+  await expect(card.locator('code', { hasText: '--reset-data' })).toHaveText(`$ ${command}`)
+  await card.getByRole('button', { name: 'Copy command' }).click()
+  await expect(card.getByRole('status').last()).toHaveText('Copied.')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command)
+  await expect(card.locator('form, input, [method="post"]')).toHaveCount(0)
+})
+
+test('Settings theme dropdown fits desktop and mobile in both themes', async ({ page }, testInfo) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const theme of ['dark', 'light']) {
+      await page.goto(`/settings?scoutTheme=${theme}`)
+      await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue(theme)
+      const { violations } = await new AxeBuilder({ page }).analyze()
+      expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.screenshot({ path: testInfo.outputPath(`settings-${width}-${theme}.png`), fullPage: true })
+    }
+  }
 })
 
 test('navigation, interface and action icons resolve to the shared Carbon SVG sprite', async ({ page }) => {
@@ -91,8 +135,8 @@ test('semantic text and chart lines retain contrast with protanopia in both them
     for (const pair of pairs) {
       expect(pair.contrast, `${theme}: ${JSON.stringify(pair)}`).toBeGreaterThanOrEqual(pair.minimum)
     }
-    await expect(page.locator('.legend-dot.tx')).toHaveCSS('border-top-style', 'dashed')
-    await expect(page.locator('.chart-tx')).toHaveCSS('stroke-dasharray', '6px, 4px')
+    await expect(page.locator('.legend-dot.tx')).toHaveCSS('border-top-style', 'solid')
+    await expect(page.locator('.chart-tx')).toHaveCSS('stroke-dasharray', 'none')
   }
 })
 
@@ -166,7 +210,7 @@ test('status colors and TX/RX stay distinguishable under protanopia in both them
         'ok/warn': pair('--ok', '--warn'),
         'ok/crit': pair('--ok', '--crit'),
         'warn/crit': pair('--warn', '--crit'),
-        'tx/rx': pair('--chart-6', '--chart-15'),
+        'tx/rx': pair('--chart-4', '--chart-6'),
       }
     })
     for (const [name, value] of Object.entries(distances)) {
@@ -175,7 +219,49 @@ test('status colors and TX/RX stay distinguishable under protanopia in both them
   }
 })
 
-test('live chart legends match non-color line cues', async ({ page }) => {
+test('all shared chart modes use solid lines and subtle zero-baseline fills', async ({ page }) => {
+  await page.goto('/')
+  await page.addScriptTag({ url: '/assets/vy-chart.js' })
+  const styles = await page.evaluate(async () => {
+    await customElements.whenDefined('vy-chart')
+    return Promise.all(['line', 'dual', 'btop', 'mirrored', 'speed'].map(async (mode) => {
+      const el = document.createElement('vy-chart')
+      el.dataset.unit = 'bps'
+      document.querySelector('.chart-card').append(el)
+      el._initChart({
+        mode, unit: 'bps', timestamps: [1700000000, 1700000001, 1700000002],
+        values: [[1000, null, 3000], [2000, null, 4000], [500, null, 800]],
+        series: [
+          { label: 'Download mean', unit: 'bps', color: '--chart-15', dash: [6, 4] },
+          { label: 'Upload mean', unit: 'bps', color: '--chart-6', dash: [2, 3] },
+          { label: 'Other', unit: 'bps', dash: [8, 3] },
+        ],
+      })
+      await new Promise(requestAnimationFrame)
+      const u = el._uplot
+      return {
+        mode, dash: u.series.slice(1).map((s) => s.dash),
+        filled: u.series.slice(1).map((s, i) => s.fill(u, i + 1) instanceof CanvasGradient),
+        baseline: u.series.slice(1).map((s, i) => s.fillTo(u, i + 1, 0, 1)),
+        colors: el._colors.slice(0, 2),
+        expectedColors: ['--chart-6', '--chart-4'].map((t) => getComputedStyle(document.documentElement).getPropertyValue(t).trim()),
+        values: el._data.slice(1),
+        gaps: u.series.slice(1).map((s) => s.spanGaps),
+      }
+    }))
+  })
+  for (const style of styles) {
+    expect(style.dash, style.mode).toEqual([[], [], []])
+    expect(style.filled, style.mode).toEqual([true, true, true])
+    expect(style.baseline, style.mode).toEqual([0, 0, 0])
+    expect(style.colors, style.mode).toEqual(style.expectedColors)
+    expect(style.gaps, style.mode).toEqual([false, false, false])
+    expect(style.values[0], style.mode).toEqual([1000, null, 3000])
+    expect(style.values[1], style.mode).toEqual([-2000, null, -4000])
+  }
+})
+
+test('live chart legends match solid directional lines', async ({ page }) => {
   await page.route('**/api/series?*', (route) => route.fulfill({
     json: {
       unit: 'bps', mode: 'dual', timestamps: [1700000000, 1700000001],
@@ -197,9 +283,9 @@ test('live chart legends match non-color line cues', async ({ page }) => {
   await expect(chart.locator('.vy-ro-item').nth(0)).toContainText('Receive')
   await expect(chart.locator('.vy-ro-item').nth(1)).toContainText('Transmit')
   await expect(chart.locator('.vy-ro-dot path').nth(0)).toHaveAttribute('stroke-dasharray', 'none')
-  await expect(chart.locator('.vy-ro-dot path').nth(1)).toHaveAttribute('stroke-dasharray', '6 4')
+  await expect(chart.locator('.vy-ro-dot path').nth(1)).toHaveAttribute('stroke-dasharray', 'none')
   expect(await chart.evaluate((element) => element._uplot.series.slice(1).map((series) => series.dash)))
-    .toEqual([[], [6, 4]])
+    .toEqual([[], []])
 })
 
 test('live chart shows latest value, peak, threshold and a crosshair tooltip', async ({ page }) => {
@@ -239,7 +325,48 @@ test('live chart shows latest value, peak, threshold and a crosshair tooltip', a
   await expect(tip).toBeHidden()
 })
 
-test('speed chart joins 24 h means and provider dots in bandwidth and latency lanes', async ({ page }) => {
+test('static charts and sparklines preserve directional geometry and subtle fills', async ({ page }, testInfo) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const theme of ['dark', 'light']) {
+      for (const route of ['/', '/interfaces', '/interfaces/eth0', '/logs']) {
+        await page.goto(`${route}?scoutTheme=${theme}`)
+        const traces = await page.locator('.chart-rx, .chart-tx, .btop-rx-line, .btop-tx-line, .error-chart').evaluateAll((paths) =>
+          paths.map((path) => {
+            const style = getComputedStyle(path)
+            const mirrored = path.closest('.btop-spark') || path.closest('svg').querySelector('.chart-tx')
+            const tx = path.matches('.chart-tx, .btop-tx-line')
+            const center = path.closest('.btop-spark') ? 20 : 110
+            const box = path.getBBox()
+            return { dash: style.strokeDasharray, mirrored: Boolean(mirrored), tx, min: box.y, max: box.y + box.height, center }
+          }))
+        expect(traces.length, route).toBeGreaterThan(0)
+        for (const trace of traces) {
+          expect(trace.dash).toBe('none')
+          if (trace.mirrored) {
+            if (trace.tx) expect(trace.min).toBeGreaterThanOrEqual(trace.center)
+            else expect(trace.max).toBeLessThanOrEqual(trace.center)
+          }
+        }
+        const areas = await page.locator('.chart-rx-area, .chart-tx-area, .btop-rx-area, .btop-tx-area, .error-chart-area').evaluateAll((paths) =>
+          paths.map((path) => ({ fill: getComputedStyle(path).fill, opacity: Number(getComputedStyle(path).fillOpacity) })))
+        expect(areas.length, route).toBeGreaterThan(0)
+        for (const area of areas) {
+          expect(area.fill).not.toBe('none')
+          expect(area.opacity).toBeGreaterThan(0)
+          expect(area.opacity).toBeLessThanOrEqual(0.12)
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        await page.screenshot({ path: testInfo.outputPath(`${route.replaceAll('/', '_') || 'overview'}-${width}-${theme}.png`), fullPage: true })
+      }
+    }
+  }
+})
+
+for (const theme of ['light', 'dark']) {
+for (const width of [1440, 390]) {
+test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width, height: 900 })
   const t0 = 1700000000
   await page.route('**/api/series?*', (route) => route.fulfill({
     json: {
@@ -265,41 +392,99 @@ test('speed chart joins 24 h means and provider dots in bandwidth and latency la
       ],
     },
   }))
-  await page.goto('/')
-  await page.addScriptTag({ url: '/assets/vy-chart.js' })
-  await page.evaluate(() => {
-    const chart = document.createElement('vy-chart')
-    chart.id = 'test-speed-chart'
-    chart.dataset.metric = 'wan:speedtest'
-    chart.dataset.range = '24h'
-    document.querySelector('.chart-card').append(chart)
-  })
+  await page.goto(`/test/wan-bandwidth?tab=bandwidth&scoutTheme=${theme}`)
 
-  const chart = page.locator('#test-speed-chart')
-  // Four curves, then one legend entry per provider with its marker shape.
-  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download mean', 'Upload mean', 'Ping mean', 'Jitter mean', 'ookla', 'fast'])
+  const chart = page.locator('#bandwidth-chart')
+  const latency = page.locator('#latency-chart')
+  await expect(page.locator('vy-chart')).toHaveCount(2)
+  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download mean', 'Upload mean', 'ookla', 'fast'])
+  await expect(latency.locator('.vy-ro-item')).toHaveText(['Ping mean', 'Jitter mean', 'ookla', 'fast'])
   await expect(chart.locator('.vy-chart-readout canvas.vy-ro-mark')).toHaveCount(2)
-  await expect(chart.locator('.vy-stat-value')).toHaveText(['4.40Gb/s', '3.20Gb/s', '6.00ms', '0.70ms'])
+  await expect(chart.locator('.vy-stat-value')).toHaveText(['4.40Gb/s', '3.20Gb/s'])
+  await expect(latency.locator('.vy-stat-value')).toHaveText(['6.00ms', '0.70ms'])
   await expect(chart.locator('.vy-stat-note').nth(0)).toContainText('best 4.60 Gb/s · ookla')
-  await expect(chart.locator('.vy-stat-note').nth(2)).toContainText('best 5.00 ms · ookla')
+  await expect(latency.locator('.vy-stat-note').nth(0)).toContainText('best 5.00 ms · ookla')
 
-  // Latency plots on its own scale in the lower lane, under bandwidth's zero line.
-  const lanes = await chart.evaluate((el) => {
+  const mirrored = await chart.evaluate((el) => {
     const u = el._uplot
-    return { zero: u.valToPos(0, 'y'), ping: u.valToPos(6, 'ms'), dl: u.valToPos(4.6e9, 'y'), dots: u.series.filter((s) => s.width === 0).length }
+    const styles = getComputedStyle(document.documentElement)
+    return {
+      zero: u.valToPos(0, 'y', true), mid: u.bbox.top + u.bbox.height / 2,
+      dl: u.valToPos(el._data[1][2], 'y', true), ul: u.valToPos(el._data[2][2], 'y', true),
+      download: el._data[3], upload: el._data[4],
+      dots: u.series.filter((s) => s.width === 0).length,
+      colors: el._colors.slice(0, 2),
+      expectedColors: ['--chart-rx', '--chart-tx'].map((token) => styles.getPropertyValue(token).trim()),
+    }
   })
-  expect(lanes.ping).toBeGreaterThan(lanes.zero)
-  expect(lanes.dl).toBeLessThan(lanes.zero)
-  expect(lanes.dots).toBe(8)
+  expect(mirrored.zero).toBeCloseTo(mirrored.mid, 0)
+  expect(mirrored.dl).toBeLessThan(mirrored.zero)
+  expect(mirrored.ul).toBeGreaterThan(mirrored.zero)
+  expect(mirrored.download).toEqual([4e9, null, 4.6e9])
+  expect(mirrored.upload).toEqual([-3e9, null, -3.3e9])
+  expect(mirrored.colors).toEqual(mirrored.expectedColors)
+  expect(mirrored.dots).toBe(4)
+  const latencyScale = await latency.evaluate((el) => {
+    const u = el._uplot
+    return { min: u.scales.y.min, max: u.scales.y.max, units: el._units, points: el._data[3] }
+  })
+  expect(latencyScale.min).toBe(0)
+  expect(latencyScale.max).toBeGreaterThan(7)
+  expect(latencyScale.max).toBeLessThan(10)
+  expect(latencyScale.units.every((unit) => unit === 'ms')).toBe(true)
+  expect(latencyScale.points).toEqual([5, null, 7])
+  const bandwidthBox = await chart.boundingBox()
+  const latencyChartBox = await latency.boundingBox()
+  const tableBox = await page.getByRole('region', { name: 'Provider results' }).boundingBox()
+  expect(bandwidthBox.y + bandwidthBox.height).toBeLessThan(latencyChartBox.y)
+  expect(latencyChartBox.y + latencyChartBox.height).toBeLessThan(tableBox.y)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 
   const over = chart.locator('.u-over')
   await over.scrollIntoViewIfNeeded()
   const box = await over.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   const tip = chart.locator('.vy-chart-tip')
-  await expect(tip).toContainText('fast ping: 6.00 ms')
   await expect(tip).toContainText('fast download: 4.50 Gb/s')
+  await expect(tip).not.toContainText('ping')
+  const latencyOver = latency.locator('.u-over')
+  await latencyOver.scrollIntoViewIfNeeded()
+  const latencyBox = await latencyOver.boundingBox()
+  await page.mouse.move(latencyBox.x + latencyBox.width / 2, latencyBox.y + latencyBox.height / 2)
+  await expect(latency.locator('.vy-chart-tip')).toContainText('fast ping: 6.00 ms')
+  await expect(latency.locator('.vy-chart-tip')).not.toContainText('download')
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('bandwidth.png'), fullPage: true })
+  const accessibility = await new AxeBuilder({ page }).include('section[aria-labelledby="speed-charts-title"]').analyze()
+  expect(accessibility.violations).toEqual([])
+
+  await page.evaluate((ts) => window.dispatchEvent(new CustomEvent('vyview:tick', {
+    detail: { ts, metrics: { 'wan:speedtest': [4.5e9, 3.5e9, 0, 0] } },
+  })), t0 + 10800)
+  await expect(chart.locator('.vy-stat-value')).toHaveText(['4.50Gb/s', '3.50Gb/s'])
+  await expect(latency.locator('.vy-stat-value')).toHaveText(['0.00ms', '0.00ms'])
+  expect(await chart.evaluate((el) => el._data[1].at(-1))).toBe(4.5e9)
+  expect(await chart.evaluate((el) => el._data[2].at(-1))).toBe(-3.5e9)
+  expect(await chart.evaluate((el) => el._meta.values[0][2])).toBe(4.4e9)
+
+  // Empty histories still provide separate, finite scales and no invented readings.
+  await page.evaluate(() => {
+    for (const chart of document.querySelectorAll('#bandwidth-chart, #latency-chart')) {
+      const empty = document.createElement('vy-chart')
+      empty.id = chart.id
+      empty.dataset.unit = chart.dataset.unit
+      chart.replaceWith(empty)
+      empty._initChart({ ...chart._meta, timestamps: [], values: chart._meta.values.map(() => []) })
+    }
+  })
+  await expect(chart.locator('.vy-stat-value')).toHaveText(['—', '—'])
+  await expect(latency.locator('.vy-stat-value')).toHaveText(['—', '—'])
+  for (const target of [chart, latency]) {
+    expect(await target.evaluate((el) => Number.isFinite(el._uplot.scales.y.min) && Number.isFinite(el._uplot.scales.y.max))).toBe(true)
+  }
 })
+}
+}
 
 test('live patches hide lost readings while preserving input and sidebar state', async ({ page }) => {
   await page.addInitScript(() => {

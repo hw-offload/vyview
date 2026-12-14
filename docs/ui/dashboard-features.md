@@ -63,7 +63,7 @@ Choose a chart from the operator's question and the data's structure, before sty
 - Do not bridge missing samples, turn missing values into zero, or extend a live trace past its latest measurement. UI animation is not new telemetry.
 - Avoid 3D perspective, radar/spider charts, speedometer gauges, rainbow heatmaps, and more than a few overlapping time-series lines. Use small multiples or a ranked view instead.
 - Prefer direct labels when they fit. Otherwise provide a concise legend with matching line style/marker and accessible names. Do not rely on color as the only series or status cue.
-- Use restrained fills and gridlines so they do not obscure marks. A single-series area fill is optional; do not overlap translucent areas in a way that creates ambiguous blended colors.
+- Use solid data-series strokes with very subtle same-hue fills toward zero, including single-series charts and sparklines; mirrored fills close at the centerline. Receive/download is blue above zero, transmit/upload green below. Keep gridlines restrained and area opacity low so overlaps never obscure measured lines.
 - Put units and context in the title, axis, or legend. Numeric labels use tabular figures. A title should tell the operator what is being measured rather than use a generic label such as `Chart`.
 - On touch screens, provide tap-to-inspect behavior and at least `44 × 44 CSS px` targets for chart actions. Reduce category count or switch dense vertical category charts to horizontal bars; stack panels rather than shrinking labels.
 - Keep keyboard interaction, focus visibility, a concise screen-reader summary, and an HTML data alternative for charts whose values are not otherwise available in text.

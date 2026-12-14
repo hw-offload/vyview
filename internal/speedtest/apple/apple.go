@@ -147,17 +147,29 @@ func Measure(ctx context.Context, opts Options, sink output.Sink) error {
 // transport opens its own HTTP/2 connection, so each load-generating
 // connection is a separate TCP connection rather than a multiplexed stream.
 func (s *session) transport() *http.Transport {
+	tlsConfig := s.opts.TLSConfig.Clone()
+	if tlsConfig == nil {
+		tlsConfig = &tls.Config{}
+	}
+	tlsConfig.MinVersion = tls.VersionTLS13
 	t := &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		TLSClientConfig:     s.opts.TLSConfig.Clone(),
-		TLSHandshakeTimeout: 10 * time.Second,
-		ForceAttemptHTTP2:   true,
-		DisableCompression:  true,
-		HTTP2:               &http.HTTP2Config{MaxReceiveBufferPerConnection: 64 << 20, MaxReceiveBufferPerStream: 32 << 20},
-		Protocols:           new(http.Protocols),
+		DialContext:            (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		TLSClientConfig:        tlsConfig,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ForceAttemptHTTP2:      true,
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: 64 << 10,
+		HTTP2:                  &http.HTTP2Config{MaxReceiveBufferPerConnection: 64 << 20, MaxReceiveBufferPerStream: 32 << 20},
+		Protocols:              new(http.Protocols),
 	}
 	t.Protocols.SetHTTP2(true)
 	return t
+}
+
+func (s *session) client(t *http.Transport) *http.Client {
+	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }
 
 func (s *session) request(ctx context.Context, method, target string, body io.Reader) (*http.Request, error) {
@@ -182,7 +194,7 @@ func (s *session) discover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Transport: t}).Do(req)
+	resp, err := s.client(t).Do(req)
 	if err != nil {
 		return err
 	}
@@ -195,7 +207,7 @@ func (s *session) discover(ctx context.Context) error {
 		return err
 	}
 	for _, raw := range []string{cfg.URLs.Small, cfg.URLs.Large, cfg.URLs.Upload} {
-		if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" {
+		if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 			return fmt.Errorf("invalid test URL %q", raw)
 		}
 	}
@@ -218,8 +230,13 @@ func (s *session) small(ctx context.Context, c *http.Client) (time.Duration, err
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16)); err != nil {
+	if resp.ProtoMajor != 2 || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
+		return 0, errors.New("latency response must use HTTP/2 without content encoding")
+	}
+	if n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 2)); err != nil {
 		return 0, err
+	} else if n != 1 {
+		return 0, errors.New("latency response must contain exactly one byte")
 	}
 	return time.Since(start), nil
 }
@@ -228,7 +245,8 @@ func (s *session) small(ctx context.Context, c *http.Client) (time.Duration, err
 func (s *session) idleLatency(ctx context.Context) (float64, error) {
 	t := s.transport()
 	defer t.CloseIdleConnections()
-	c := &http.Client{Transport: t, Timeout: 10 * time.Second}
+	c := s.client(t)
+	c.Timeout = 10 * time.Second
 	var rtts []float64
 	for i := range 6 {
 		d, err := s.small(ctx, c)
@@ -269,7 +287,7 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 	var loads []*http.Client
 	addLoad := func() {
 		t := s.transport()
-		c := &http.Client{Transport: t}
+		c := s.client(t)
 		transports, loads = append(transports, t), append(loads, c)
 		wg.Go(func() {
 			if err := s.load(ctx, c, up, &total); err != nil && ctx.Err() == nil {
@@ -288,8 +306,9 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 	defer tick.Stop()
 	probeTick := time.NewTicker(interval / probeRate)
 	defer probeTick.Stop()
-	var perInterval, averages, rpms []float64
+	var perInterval, durations, averages, rpms []float64
 	var last uint64
+	lastAt := time.Now()
 	saturated := false
 	for {
 		select {
@@ -312,15 +331,17 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 			wg.Go(func() { probes.foreign(ctx, s) })
 			wg.Go(func() { probes.self(ctx, s, self) })
 		case <-tick.C:
+			at := time.Now()
 			now := total.Load()
 			perInterval = append(perInterval, float64(now-last))
-			last = now
+			durations = append(durations, at.Sub(lastAt).Seconds())
+			last, lastAt = now, at
 			if len(loads) < maxConns {
 				addLoad()
 			}
 			res.conns, res.bytes = len(loads), now
 			if len(perInterval) >= mad {
-				res.bps = sum(perInterval[len(perInterval)-mad:]) * 8 / (mad * interval.Seconds())
+				res.bps = sum(perInterval[len(perInterval)-mad:]) * 8 / sum(durations[len(durations)-mad:])
 				averages = append(averages, res.bps)
 			}
 			saturated = saturated || stable(averages)
@@ -361,6 +382,10 @@ func (s *session) load(ctx context.Context, c *http.Client, up bool, total *atom
 			resp.Body.Close()
 			return fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
+		if resp.ProtoMajor != 2 || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
+			resp.Body.Close()
+			return errors.New("load response must use HTTP/2 without content encoding")
+		}
 		if up {
 			_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		} else {
@@ -369,6 +394,9 @@ func (s *session) load(ctx context.Context, c *http.Client, up bool, total *atom
 		resp.Body.Close()
 		if err != nil {
 			return err
+		}
+		if up && ctx.Err() == nil {
+			return errors.New("upload ended before the measurement window completed")
 		}
 	}
 	return nil
@@ -429,7 +457,7 @@ func (l *probeLog) foreign(ctx context.Context, s *session) {
 		},
 		WroteRequest: func(httptrace.WroteRequestInfo) { mark(&wrote) },
 	}
-	if _, err := s.small(httptrace.WithClientTrace(ctx, trace), &http.Client{Transport: t}); err != nil {
+	if _, err := s.small(httptrace.WithClientTrace(ctx, trace), s.client(t)); err != nil {
 		return
 	}
 	end := time.Now()
