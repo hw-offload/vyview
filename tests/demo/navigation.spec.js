@@ -123,26 +123,40 @@ test('rail places lenses before operational sections and opens the selected sect
   await expect(rail.getByRole('link', { name: 'wireguard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
 
-  await page.goto('/vpn/wireguard')
-  await expect(rail.getByRole('link', { name: 'wireguard', exact: true })).toHaveClass(/nav-section-active/)
-  await expect(rail.getByRole('link', { name: 'Peers', exact: true })).toHaveAttribute('aria-current', 'page')
+  await rail.getByRole('link', { name: 'interfaces', exact: true }).click()
+  await expect(page).toHaveURL(/\/interfaces$/)
+  await expect(page.getByRole('heading', { name: 'Interfaces', exact: true })).toBeVisible()
+  const children = rail.locator('#rail-children-interfaces > a')
+  await expect(children.locator('.nav-label')).toHaveText(
+    ['topology', 'eth0', 'eth1', 'eth2', 'eth3', 'eth3.10', 'eth4', 'eth4.20', 'lo', 'pppoe10', 'wg0', 'xfrm0'])
+  for (const child of await children.all()) {
+    const name = await child.getAttribute('aria-label')
+    await expect(child).toHaveAttribute('href', name === 'topology' ? '/topology' : `/interfaces/${name}`)
+  }
+  await rail.getByRole('link', { name: 'eth3.10', exact: true }).click()
+  await expect(page).toHaveURL(/\/interfaces\/eth3\.10$/)
+  await expect(page.getByRole('heading', { name: 'eth3.10', exact: true })).toBeVisible()
+  await expect(rail.getByRole('link', { name: 'eth3.10', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(rail.locator('#rail-children-interfaces .section-views')).toHaveCount(0)
+  await rail.getByRole('link', { name: 'topology', exact: true }).click()
+  await expect(page).toHaveURL(/\/topology$/)
   await expect(rail.getByRole('link', { name: 'routing' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Health & Alerts' })).toHaveCount(0)
 })
 
-test('expanded rail separates roots, children and nested views by size and indentation', async ({ page }) => {
+test('expanded rail separates roots and children by size and indentation', async ({ page }) => {
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
   const named = name => rail.getByRole('link', { name, exact: true })
   const metrics = locator => locator.evaluate(link => {
     const label = link.querySelector('.nav-label, .view-label')
     const icon = link.querySelector('svg').getBoundingClientRect()
     const row = link.getBoundingClientRect()
-    return { icon: icon.width, iconX: icon.x, textX: label.getBoundingClientRect().x,
+    return { icon: icon.width, iconX: icon.x,
       font: parseFloat(getComputedStyle(label).fontSize), row: row.x, rowHeight: row.height }
   })
-  for (const [path, root, child, nested] of [
+  for (const [path, root, child] of [
     ['/internet?tab=bandwidth', 'wan', 'Bandwidth'],
-    ['/vpn/wireguard', 'interfaces', 'wireguard', 'Peers'],
+    ['/interfaces/eth0', 'interfaces', 'eth0'],
   ]) {
     await page.goto(path)
     const parent = await metrics(named(root).and(rail.locator('[data-branch-link]')))
@@ -152,7 +166,6 @@ test('expanded rail separates roots, children and nested views by size and inden
     expect(sub.icon).toBe(20)
     expect(parent.font - sub.font).toBeGreaterThanOrEqual(3)
     expect(sub.iconX - sub.row).toBeLessThanOrEqual(12)
-    if (nested) expect((await metrics(named(nested))).textX - sub.textX).toBeGreaterThanOrEqual(12)
     const selected = rail.locator('.nav-sub [aria-current="page"]')
     const { guide, indicator } = await guideAlignment(selected)
     expect(guide).toBeLessThanOrEqual(9)
@@ -310,7 +323,10 @@ test('rail docks Configuration above Settings in the bottom corner like an activ
       expect(Math.abs(at.configuration.bottom - at.settings.top), route).toBeLessThanOrEqual(1)
     }
     expect(at.overview.top, route).toBeLessThan(120)
-    expect(at.system.bottom + 40, route).toBeLessThan(at.configuration.top)
+    await page.locator('.rail > nav').evaluate(nav => { nav.scrollTop = nav.scrollHeight })
+    const scrolled = (await railGeometry(page)).byLabel
+    expect(scrolled.system.bottom, route).toBeLessThanOrEqual(scrolled.configuration.top)
+    expect(scrolled.configuration.top, route).toBeCloseTo(at.configuration.top, 0)
   }
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
   const collapsed = await railGeometry(page)
@@ -378,7 +394,7 @@ test('Settings links to AI Diagnostics and stays highlighted there', async ({ pa
   await expect(rail.getByRole('link', { name: 'settings', exact: true })).toHaveClass(/nav-section-active/)
 })
 
-test('interfaces support filter, detail tabs, data ranges, and copy', async ({ page, context }) => {
+test('interfaces support filtering, counter shortcuts, data ranges and reading details', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/interfaces?scoutTheme=dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
@@ -389,18 +405,21 @@ test('interfaces support filter, detail tabs, data ranges, and copy', async ({ p
   await page.getByRole('searchbox', { name: 'Filter records' }).fill('ethernet')
   await page.getByRole('button', { name: 'Apply' }).click()
   await expect(page.locator('tr.iface-row')).toHaveCount(5)
-  await page.getByRole('link', { name: 'eth3', exact: true }).click()
+  await page.getByRole('region', { name: 'Record list' }).getByRole('link', { name: '2 rx err' }).click()
+  await expect(page).toHaveURL(/\/interfaces\/eth3\?scoutTheme=dark#counters$/)
+  await expect(page.locator('#counters')).toBeInViewport()
   const path = await page.locator('.detail-chart .chart-rx').getAttribute('d')
   await page.getByRole('link', { name: '7d', exact: true }).click()
   expect(await page.locator('.detail-chart .chart-rx').getAttribute('d')).not.toBe(path)
-  await page.getByRole('navigation', { name: 'Section views' }).getByRole('link', { name: 'Optics' }).click()
   await page.getByRole('link', { name: 'Receive power' }).click()
+  await expect(page).not.toHaveURL(/tab=/)
   await expect(page.getByRole('heading', { name: 'Receive power · details' })).toBeVisible()
   await page.getByRole('button', { name: 'Copy value' }).first().click()
   await expect(page.getByRole('status')).toHaveText('Copied.')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('-5.86 dBm')
   await page.getByRole('link', { name: 'Close details' }).click()
-  await expect(page).not.toHaveURL(/sel=/)
+  await expect(page).toHaveURL(/#optics$/)
+  await expect(page.locator('#optics')).toBeInViewport()
 })
 
 test('palette can jump to a redacted diff record', async ({ page }) => {

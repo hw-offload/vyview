@@ -125,6 +125,47 @@ func TestMetaHidesConntrackAndNATWithoutSource(t *testing.T) {
 	}
 }
 
+func TestDetectedInterfacesHaveNavigationAndDetailPages(t *testing.T) {
+	store := ring.NewStore(10)
+	ifaces := []collect.Interface{
+		{Name: "eth0", Kind: "Ethernet"},
+		{Name: "eth2.1", Kind: "VLAN", Parent: "eth2"},
+		{Name: "tailscale0", Kind: "Tunnel"},
+		{Name: "lo", Kind: "Loopback"},
+		{Name: "sit0", KernelInternal: true},
+	}
+	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{Interfaces: ifaces})
+	p := NewProvider(store)
+	p.ConfigRoot = fstest.MapFS{}
+	h, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range ifaces[:len(ifaces)-1] {
+		path := "/interfaces/" + iface.Name
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{`href="/interfaces"`, `href="` + path + `"`, "<h1>" + iface.Name + "</h1>"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: missing %s", path, want)
+			}
+		}
+		if strings.Contains(body, `href="/interfaces/sit0"`) {
+			t.Errorf("%s: kernel-internal interface leaked into navigation", path)
+		}
+	}
+	store.Record(time.Now().Add(time.Second), system.Snapshot{}, collect.InterfaceSnapshot{Interfaces: ifaces[:1]})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/interfaces", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `href="/interfaces/tailscale0"`) {
+		t.Fatal("removed interface remains linked in the inventory or navigation")
+	}
+}
+
 func TestDiagnosticContextMinimizesAndOmitsUnavailableEvidence(t *testing.T) {
 	store := ring.NewStore(10)
 	p := NewProvider(store)
@@ -446,7 +487,7 @@ func TestLivePartialOpticsDoesNotInventMeasurementsOrThresholds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.InterfaceDetail.HasOptics {
+	if len(page.InterfaceDetail.Optics) != 0 {
 		t.Error("optical gauges must not use unreported warning/alarm thresholds")
 	}
 	var optics []demo.Record
@@ -463,6 +504,23 @@ func TestLivePartialOpticsDoesNotInventMeasurementsOrThresholds(t *testing.T) {
 	}
 	if strings.Contains(page.InterfaceDetail.Mode, "SFP") {
 		t.Error("connector type inferred from link speed")
+	}
+	h, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/interfaces/eth0", nil))
+	body := rec.Body.String()
+	for _, want := range []string{`id="optics"`, "0.0 °C", `id="addresses"`, "No addresses"} {
+		if rec.Code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("interface page (%d) missing %q", rec.Code, want)
+		}
+	}
+	for _, unwanted := range []string{`id="counters"`, "<meter", `href="/interfaces/eth0?tab=`, `class="compact-views"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("interface page contains unavailable reading or subview %q", unwanted)
+		}
 	}
 }
 

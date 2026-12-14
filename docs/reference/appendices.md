@@ -16,7 +16,7 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 | `/internet` | WAN lens: scheduled probes and default-route link measurements. Dedicated `/internet/{subview}` paths for usage, outages, public IP and speed tests are targets. |
 | `/tree?node=…`, `/config?node=…` | Operational views for a path, or its read-only saved configuration. `/config` opens the expandable tree at the root. |
 | `/health` | Health & Alerts + Read-Only Security Check (`?tab=security`) |
-| `/interfaces`, `/interfaces/{name}` | Interfaces 3-layer list & per-interface detail (`?tab=overview\|counters\|optics\|addresses\|queues\|config`) |
+| `/interfaces`, `/interfaces/{name}` | Interface inventory and one detail page per interface, with in-page anchors such as `#counters` |
 | `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)* | Clients (All Devices, `new`, `top`, `usage`) and client/OT asset detail |
 | `/conntrack`, `/nat` | Separate connection-tracking flow and observed NAT-translation views; both are available only when the conntrack source is available |
 | `/routing`, `/routing/{subview}` | Routing summary, per-VRF RIB/FIB (`?vrf=`), static, BGP, OSPF, BFD, PBR |

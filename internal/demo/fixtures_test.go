@@ -23,6 +23,10 @@ func fixtureScenario(raw string) (string, ShellMeta, error) {
 	switch raw {
 	case "normal", "warning":
 		meta.Config = fixtureTree
+		meta.Interfaces = make(map[string]bool)
+		for _, iface := range interfaceRecords() {
+			meta.Interfaces[iface.Name] = true
+		}
 	case "unavailable":
 	default:
 		return "", ShellMeta{}, errors.New("unknown demo scenario")

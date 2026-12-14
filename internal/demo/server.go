@@ -2,6 +2,7 @@ package demo
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -380,6 +381,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			Unit   string `json:"unit"`
 			Series []struct {
 				Label string `json:"label"`
+				Unit  string `json:"unit"`
 			} `json:"series"`
 			Timestamps []float64    `json:"timestamps"`
 			Values     [][]*float64 `json:"values"` // null marks a gap
@@ -397,8 +399,8 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			if lbl == "" {
 				lbl = fmt.Sprintf("series_%d", i+1)
 			}
-			if col.Unit != "" {
-				lbl += "_" + col.Unit
+			if unit := cmp.Or(s.Unit, col.Unit); unit != "" {
+				lbl += "_" + unit
 			}
 			hdr.WriteByte(',')
 			hdr.WriteString(strings.NewReplacer(",", "_", "\n", "", "\r", "").Replace(lbl))

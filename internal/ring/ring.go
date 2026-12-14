@@ -663,11 +663,28 @@ type ColumnarSeries struct {
 	Series     []ColumnarMeta `json:"series"`
 	Timestamps []float64      `json:"timestamps"`
 	Values     [][]float64    `json:"values"`
+	Thresholds []Threshold    `json:"thresholds,omitempty"`
 }
 
 type ColumnarMeta struct {
 	Label string `json:"label"`
 	Color string `json:"color"`
+	// Optional presentation for mixed-unit charts; empty means a line on the
+	// chart's own unit and scale.
+	Unit     string    `json:"unit,omitempty"`     // overrides the series' chart unit
+	Scale    string    `json:"scale,omitempty"`    // "ms" plots on the lower latency lane
+	Style    string    `json:"style,omitempty"`    // "markers": one dot per value, no line
+	Shape    string    `json:"shape,omitempty"`    // marker shape
+	Hollow   bool      `json:"hollow,omitempty"`   // outlined marker
+	Legend   string    `json:"legend,omitempty"`   // legend entry shared by several series
+	Headline bool      `json:"headline,omitempty"` // shown in the stat panel
+	Dash     []float64 `json:"dash,omitempty"`
+}
+
+// Threshold is a value the chart marks as a horizontal warning line.
+type Threshold struct {
+	Value float64 `json:"value"`
+	Label string  `json:"label"`
 }
 
 // TickPayload is the lightweight real-time JSON frame pushed via SSE `event: tick`.
@@ -878,9 +895,19 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 		if len(s.latestSys.PowerRails) > 0 {
 			label = s.latestSys.PowerRails[0].Name
 		}
+		var thresholds []Threshold
 		if metric == "sys:temp" {
 			src = s.tempMaxC
 			label, unit, color, diskKey = "Peak thermal", "°C", "--chart-5", "sys:temp:max_c"
+			if th := s.latestSys.Thermals; len(th) > 0 {
+				hottest := th[0]
+				for _, t := range th[1:] {
+					if t.TempC > hottest.TempC {
+						hottest = t
+					}
+				}
+				thresholds = []Threshold{{Value: hottest.WarnC(), Label: "warning"}}
+			}
 		}
 		if s.sysCount > 0 {
 			for i := 0; i < s.sysCount; i++ {
@@ -922,6 +949,7 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Series:     []ColumnarMeta{{Label: label, Color: color}},
 			Timestamps: tsOut,
 			Values:     [][]float64{vOut},
+			Thresholds: thresholds,
 		}, true
 	}
 

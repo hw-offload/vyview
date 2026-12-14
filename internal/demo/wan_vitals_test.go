@@ -126,7 +126,7 @@ func (gapSeriesProvider) QuerySeries(context.Context, string, string) (any, bool
 	up := 3e8
 	return map[string]any{
 		"unit":       "bps",
-		"series":     []map[string]string{{"label": "Upload"}, {"label": "Download"}},
+		"series":     []map[string]string{{"label": "Upload"}, {"label": "Ping", "unit": "ms"}},
 		"timestamps": []float64{1797105600, 1797109200},
 		"values":     [][]*float64{{nil, &up}, {&up, nil}},
 	}, true
@@ -144,7 +144,7 @@ func TestCSVExportLeavesGapsEmpty(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", rec.Code, rec.Body.String())
 	}
-	want := "timestamp_utc,Upload_bps,Download_bps\n2026-12-12T20:00:00Z,,3e+08\n2026-12-12T21:00:00Z,3e+08,\n"
+	want := "timestamp_utc,Upload_bps,Ping_ms\n2026-12-12T20:00:00Z,,3e+08\n2026-12-12T21:00:00Z,3e+08,\n"
 	if rec.Body.String() != want {
 		t.Fatalf("csv =\n%s\nwant\n%s", rec.Body.String(), want)
 	}

@@ -36,7 +36,7 @@ if [ "${VYVIEW_SPEEDTEST:-}" = 1 ]; then SPEEDTEST_EXPLICIT=1; fi
 SPEEDTEST_BUILTIN=0
 
 BIN_PATH="/usr/local/bin/vyview"
-# Releases v0.1.5 to v0.1.7 ran an external netspeed binary from here; the providers are now built in.
+# Releases v0.1.5 to v0.1.8 ran an external netspeed binary from here; the providers are now built in.
 LEGACY_NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
 PROBE_UNIT="/etc/systemd/system/vyview-probe.service"
 PODMAN_UNIT="/etc/systemd/system/vyview-podman.service"
@@ -66,7 +66,7 @@ Options:
                       vyview release has none
   --speedtest-providers <list>
                       Comma-separated providers: ookla, fast, fastly, cloudflare,
-                      mlab, waveform (default: all six)
+                      mlab, waveform (default: all but waveform)
   --speedtest-interval <dur>
                       Bandwidth test interval, e.g. 1h or 6h (default: 1h)
   --no-update-check   Do not poll GitHub for newer vyview releases
@@ -331,7 +331,7 @@ install_binary() {
 }
 
 # check_speedtest_support sets SPEEDTEST_BUILTIN when the binary has built-in bandwidth tests.
-# Releases up to v0.1.7 have none and would reject the -speedtest options: they are installed
+# Releases up to v0.1.8 have none and would reject the -speedtest options: they are installed
 # without bandwidth tests, unless the tests were asked for by option, which fails before any change.
 check_speedtest_support() {
   local flags
@@ -343,7 +343,7 @@ check_speedtest_support() {
   [ "$SPEEDTEST" -eq 1 ] || return 0
   [ "$SPEEDTEST_EXPLICIT" -eq 0 ] ||
     die "$1 has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected."
-  warn "$1 has no built-in bandwidth tests (releases up to v0.1.7); installing it without them."
+  warn "$1 has no built-in bandwidth tests (releases up to v0.1.8); installing it without them."
 }
 
 # speedtest_flags <prefix> prints the provider and interval options for vyview ("-") or this installer ("--").
@@ -741,7 +741,7 @@ main() {
     log "Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
     if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
-      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,cloudflare,mlab,waveform} every ${SPEEDTEST_INTERVAL:-1h} once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
+      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,cloudflare,mlab} every ${SPEEDTEST_INTERVAL:-1h} once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
     fi
   else
     warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30"

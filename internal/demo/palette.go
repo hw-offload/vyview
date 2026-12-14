@@ -266,11 +266,7 @@ func cliEquivalent(v PageView, cli opmode.Catalog, q url.Values) cliView {
 				if _, exists := cli.Nodes[pattern+suffix]; !exists || !ok || len(s.Records) == 0 {
 					continue
 				}
-				if s.ID == v.TabID {
-					out.Commands = append(out.Commands, base+suffix)
-				} else {
-					out.Tabs = append(out.Tabs, NavItem{Title: base + suffix, Href: v.paletteLink(v.Path, "tab", s.ID)})
-				}
+				out.Commands = append(out.Commands, base+suffix)
 			}
 		}
 	}

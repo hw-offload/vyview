@@ -174,6 +174,33 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 		entry.Current = route != "/config" && (node == name || strings.HasPrefix(node, name+" "))
 		entry.Open = entry.Current
 		entry.Primary = entry.Current && node == name && route == "/tree"
+		if name == "interfaces" {
+			inventory, ok := items["/interfaces"]
+			if !ok {
+				continue
+			}
+			entry.Href, entry.Icon, entry.Primary = link(inventory.Path), inventory.Icon, route == inventory.Path
+			entry.Items = nil
+			if topology, ok := items["/topology"]; ok {
+				entry.Items = append(entry.Items, NavItem{Title: strings.ToLower(topology.Title), Href: link(topology.Path), Icon: topology.Icon, Current: route == topology.Path})
+			}
+			var ifNames []string
+			for ifName, available := range meta.Interfaces {
+				if available {
+					ifNames = append(ifNames, ifName)
+				}
+			}
+			slices.Sort(ifNames)
+			for _, ifName := range ifNames {
+				detail := "/interfaces/" + url.PathEscape(ifName)
+				entry.Items = append(entry.Items, NavItem{Title: ifName, Href: link(detail), Icon: inventory.Icon, Current: route == detail})
+			}
+			if entry.Open {
+				s.Views = entry.Items
+			}
+			s.Rail = append(s.Rail, entry)
+			continue
+		}
 		// A root with a single view is that view; its sections hang directly off the root.
 		if len(views) == 1 {
 			entry.Href, entry.Items, entry.Primary = views[0].Href, nil, views[0].Current
@@ -192,20 +219,6 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 				s.Branches = append(s.Branches, item)
 			}
 			s.Views = views
-			// A concrete interface path has a more useful destination than its inventory.
-			if name == "interfaces" && selected != nil && node != name {
-				tokens := strings.Fields(node)
-				if len(tokens) == 3 || (len(tokens) == 5 && tokens[3] == "vif") {
-					ifName := tokens[2]
-					if len(tokens) == 5 {
-						ifName += "." + tokens[4]
-					}
-					if (!meta.Live || meta.Interfaces[ifName]) && path.Base(ifName) == ifName && ifName != "." && ifName != ".." {
-						detail := "/interfaces/" + url.PathEscape(ifName)
-						s.Views = append([]NavItem{{Title: strings.ToLower("Interface " + ifName), Href: link(detail), Icon: "icon-ethernet", Current: route == detail}}, s.Views...)
-					}
-				}
-			}
 			entry.Items = s.Views
 		}
 		if len(views) > 0 {

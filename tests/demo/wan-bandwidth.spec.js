@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
 
     const table = page.getByRole('region', { name: 'Provider results' })
-    for (const name of ['Download', 'Upload', 'Ping', 'Jitter', 'History']) {
+    for (const name of ['Download', 'Upload', 'Ping', 'Jitter', 'Last test', 'Next test', 'History']) {
       await expect(table.getByRole('columnheader', { name })).toBeVisible()
     }
     const rows = table.locator('tbody tr')
@@ -29,6 +29,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(rows.nth(0).getByRole('rowheader')).toContainText('ookla')
     await expect(rows.nth(0)).toContainText('918 Mb/s')
     await expect(rows.nth(0)).toContainText('0.350 ms')
+    await expect(rows.nth(0).getByRole('cell').nth(4)).toHaveText('09:00 UTC')
+    await expect(rows.nth(0).getByRole('cell').nth(5)).toHaveText('in 0:42:00')
     await expect(rows.nth(1).getByRole('rowheader')).toContainText('fast')
     await expect(rows.nth(1).getByRole('cell').nth(1)).toHaveText('—')
     await expect(rows.nth(3)).toContainText('Partial')
@@ -55,4 +57,23 @@ test('WAN bandwidth tab shows failed and unavailable scenarios', async ({ page }
   await page.goto('/internet?tab=bandwidth&scenario=unavailable')
   await expect(page.getByText('This fixture source is unavailable.')).toBeVisible()
   await expect(page.locator('svg.btop-spark')).toHaveCount(0)
+})
+
+test('WAN bandwidth countdown to the next test ticks every second', async ({ page }) => {
+  await page.clock.install({ time: new Date('2029-12-31T23:59:00Z') })
+  await page.clock.pauseAt(new Date('2030-01-01T00:00:00Z'))
+  await page.route('**/internet?tab=bandwidth*', async (route) => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace('in 0:42:00', '<time datetime="2030-01-01T01:02:03Z" data-countdown>in 0:42:00</time>')
+    await route.fulfill({ response, body })
+  })
+  await page.goto('/internet?tab=bandwidth&scenario=normal')
+  const next = page.locator('time[data-countdown]')
+  await expect(next).toHaveText('in 1:02:03')
+  await page.clock.runFor(2000)
+  await expect(next).toHaveText('in 1:02:01')
+  await page.clock.runFor(3600 * 1000)
+  await expect(next).toHaveText('in 2:01')
+  await page.clock.runFor(130 * 1000)
+  await expect(next).toHaveText('due now')
 })

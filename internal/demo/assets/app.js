@@ -202,6 +202,21 @@ if (replay) {
 // Sections rendered as placeholders fetch their data once the page is shown.
 // A fragment marked data-async-refresh="<seconds>" is fetched again after that delay.
 const asyncHTML = new WeakMap()
+// Countdowns to scheduled speed tests tick locally; server renders resync them.
+const pad2 = (n) => String(n).padStart(2, '0')
+const tickCountdowns = () => {
+  for (const el of document.querySelectorAll('time[data-countdown]')) {
+    const left = Math.floor((Date.parse(el.dateTime) - Date.now()) / 1000)
+    if (Number.isNaN(left)) continue
+    const h = Math.floor(left / 3600)
+    const m = Math.floor(left / 60) % 60
+    el.textContent = left <= 0 ? 'due now' : h > 0 ? `in ${h}:${pad2(m)}:${pad2(left % 60)}` : `in ${m}:${pad2(left % 60)}`
+  }
+}
+if (document.querySelector('time[data-countdown]')) {
+  tickCountdowns()
+  setInterval(tickCountdowns, 1000)
+}
 const scheduleAsyncRefresh = (section) => {
   const delay = Number.parseInt(section.querySelector('[data-async-refresh]')?.dataset.asyncRefresh ?? '', 10)
   if (!(delay > 0)) return
@@ -364,6 +379,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
+        tickCountdowns()
         loadAsyncSections()
         if (openPaths) {
           for (const branch of main.querySelectorAll('[data-config-path]')) {

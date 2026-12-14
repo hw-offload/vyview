@@ -20,19 +20,23 @@ func (e *exitError) ExitCode() int { return e.code }
 // Options bounds one in-process Fast.com measurement. Zero values keep the
 // profile defaults.
 type Options struct {
+	// Extended adds dedicated unloaded latency and an upload phase with
+	// loaded-upload latency after the download.
+	Extended bool
 	// MaxTotalBytes caps aggregate observed HTTP payload bytes; 0 is uncapped.
 	MaxTotalBytes int64
 	// ClientVersion identifies the caller in the User-Agent header.
 	ClientVersion string
 }
 
-// Measure runs the default Fast.com profile (discovery, download with loaded
-// latency, no upload) and reports scalar dashboard snapshots to sink. Discovery
-// URLs, tokens and client metadata never reach the sink.
+// Measure runs the Fast.com profile (discovery, then download with loaded
+// latency, then upload when Extended) and reports scalar dashboard snapshots to
+// sink. Discovery URLs, tokens and client metadata never reach the sink.
 func Measure(ctx context.Context, opts Options, sink output.Sink) error {
 	cfg := defaultOptions()
 	cfg.Format = string(output.JSON)
 	cfg.Progress = "no"
+	cfg.Extended = opts.Extended
 	cfg.MaxTotalBytes = opts.MaxTotalBytes
 	if opts.ClientVersion != "" {
 		cfg.ClientVersion = opts.ClientVersion

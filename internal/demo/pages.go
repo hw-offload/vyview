@@ -197,10 +197,11 @@ type Series struct {
 	Bars        bool
 	TX          []int
 	Annotation  string
-	RXLabel     string // legend for Points when TX is set; default "Receive"
-	TXLabel     string // legend for TX; default "Transmit"
-	Metric      string // optional live <vy-chart> metric key, e.g. "iface:eth3", "sys:cpu"
-	Mode        string // optional live <vy-chart> mode: "dual", "mirrored", "line"
+	RXLabel     string   // legend for Points when TX is set; default "Receive"
+	TXLabel     string   // legend for TX; default "Transmit"
+	Metric      string   // optional live <vy-chart> metric key, e.g. "iface:eth3", "sys:cpu"
+	Mode        string   // optional live <vy-chart> mode: "dual", "mirrored", "line", "speed"
+	Ranges      []string // live range choices when not the default set; the first is the fallback
 }
 
 type SeriesView struct {
@@ -226,6 +227,8 @@ type Record struct {
 	Spark                             []int
 	SparkTX                           []int
 	RXLabel, TXLabel                  string
+	LastTest, LastISO                 string // when the row was last measured, shown as a timestamp
+	NextIn, NextISO                   string // when it is measured next, shown as a live countdown
 	ErrorNote                         string
 	AltName                           string
 	Color                             int
@@ -370,6 +373,13 @@ type Tab struct {
 	Current           bool
 }
 
+type InterfaceSectionView struct {
+	ID, Title string
+	Columns   []string
+	Records   []RecordView
+	HasTrends bool
+}
+
 type PageView struct {
 	Shell
 	Page
@@ -398,6 +408,8 @@ type PageView struct {
 	ZoneRows                       []ZoneRow
 	Summary                        string
 	PacketPath, ErrorPath          string
+	SingleInterface                bool
+	InterfaceSections              []InterfaceSectionView
 	SummaryMetrics                 []KPI
 	EvidencePanels                 []EvidencePanelView
 	ZoneFilter, ZoneFilterLabel    string
@@ -461,28 +473,34 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	if v.Sort != "" && v.Sort != "name" && v.Sort != "status" {
 		return v, errors.New("unknown sort")
 	}
-	if v.TabID == "" {
-		v.TabID = page.Sections[0].ID
-	}
-	var selectedTab *Section
-	for i := range page.Sections {
-		tab := &page.Sections[i]
-		if v.TabID == tab.ID {
-			selectedTab = tab
-		}
-		v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
-	}
-	if selectedTab == nil {
-		if !shared.Live {
-			return v, ErrNotFound
-		}
-		selectedTab = &page.Sections[0]
+	selectedTab := &page.Sections[0]
+	v.SingleInterface = strings.HasPrefix(page.Path, "/interfaces/")
+	if v.SingleInterface {
 		v.TabID = selectedTab.ID
-		v.Tabs[0].Current = true
-	}
-	if len(v.Tabs) > 1 {
-		v.CurrentView = selectedTab.Title
-		v.Shell.placeSubviews(page.Path, link(page.Path), v.Tabs)
+		v.addInterfaceSections(link)
+	} else {
+		if v.TabID == "" {
+			v.TabID = selectedTab.ID
+		}
+		found := false
+		for i := range page.Sections {
+			tab := &page.Sections[i]
+			if v.TabID == tab.ID {
+				selectedTab, found = tab, true
+			}
+			v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
+		}
+		if !found {
+			if !shared.Live {
+				return v, ErrNotFound
+			}
+			v.TabID = selectedTab.ID
+			v.Tabs[0].Current = true
+		}
+		if len(v.Tabs) > 1 {
+			v.CurrentView = selectedTab.Title
+			v.Shell.placeSubviews(page.Path, link(page.Path), v.Tabs)
+		}
 	}
 	v.Columns = selectedTab.Columns
 	v.TabNote = page.TabNotes[v.TabID]
@@ -528,16 +546,6 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			pv.Rows = append(pv.Rows, copy)
 		}
 		v.EvidencePanels = append(v.EvidencePanels, pv)
-	}
-	if page.InterfaceDetail != nil && v.TabID == "overview" {
-		detail := *page.InterfaceDetail
-		detail.Counters = append([]InterfaceCounter(nil), detail.Counters...)
-		for i := range detail.Counters {
-			detail.Counters[i].Path = sparkline(detail.Counters[i].Trend)
-		}
-		v.Page.InterfaceDetail = &detail
-		v.PacketPath = sparkline(detail.Packets)
-		v.ErrorPath = sparkline(detail.Errors)
 	}
 	if page.Path == "/interfaces" {
 		v.ViewMode = query.Get("view")
@@ -603,8 +611,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 	}
 	types := strings.Join(v.SelectedCategories, ",")
-	v.Close = link(page.Path, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "types", types, "ip", query.Get("ip"), "zone", v.ZoneFilter)
-	for _, record := range selectedTab.Records {
+	var records []Record
+	if !v.SingleInterface {
+		v.Close = link(page.Path, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "types", types, "ip", query.Get("ip"), "zone", v.ZoneFilter)
+		records = selectedTab.Records
+	}
+	for _, record := range records {
 		if record.ID == v.SelectedID {
 			copy := record
 			v.Selected = &copy
@@ -626,7 +638,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			}
 			countersHref := ""
 			if page.Path == "/interfaces" && record.Related != "" {
-				countersHref = link(record.Related, "tab", "counters")
+				countersHref = link(record.Related) + "#counters"
 			}
 			txLine, txArea, rxLine, rxArea := btopLines(record.Spark, record.SparkTX)
 			v.Records = append(v.Records, RecordView{Record: record, Href: href, SparkPath: sparkline(record.Spark), UnderlayLink: underlayLink, CountersHref: countersHref, TXLine: txLine, TXArea: txArea, RXLine: rxLine, RXArea: rxArea})
@@ -719,6 +731,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	}
 	if series := page.Series[v.TabID]; series != nil && ((series.Max > 0 && len(series.Points) > 1) || (shared.Live && series.Metric != "")) {
 		chart := &SeriesView{Series: *series, Range: rangeID}
+		if shared.Live && len(series.Ranges) > 0 {
+			rangeChoices = series.Ranges
+			if !slices.Contains(rangeChoices, rangeID) {
+				chart.Range = rangeChoices[0]
+			}
+		}
 		if series.Max > 0 && len(series.Points) > 1 {
 			if series.Bars {
 				width := 720.0 / float64(len(series.Points))
@@ -736,13 +754,17 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 				}
 			}
 		}
+		tab := v.TabID
+		if v.SingleInterface {
+			tab = ""
+		}
 		for _, option := range rangeChoices {
 			label := option
 			if option == "live" {
 				label = "Live (5m)"
 			}
 			chart.Options = append(chart.Options, NavItem{Title: label,
-				Href: viewURLMode(shared.Live, page.Path, scenario, option, "tab", v.TabID, "q", v.Query, "sort", v.Sort, "sel", v.SelectedID, "scoutTheme", theme), Current: option == rangeID})
+				Href: viewURLMode(shared.Live, page.Path, scenario, option, "tab", tab, "q", v.Query, "sort", v.Sort, "sel", v.SelectedID, "scoutTheme", theme), Current: option == chart.Range})
 		}
 		v.Chart = chart
 	}

@@ -47,7 +47,7 @@ func main() {
 	speedTests := flags.Bool("speedtest", true, "run scheduled WAN bandwidth tests in live mode once an internet connection is detected; each full run moves several GB (-speedtest=false turns them off)")
 	netspeedBin := flags.String("netspeed", "", "deprecated and ignored: the speed-test providers are built in and on by default")
 	speedInterval := flags.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
-	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,cloudflare,mlab,waveform)")
+	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,cloudflare,mlab; waveform runs only when listed)")
 	podmanState := flags.String("podman-state", containers.DefaultStatePath, "Podman snapshot file written by podman-export mode and read by probe mode")
 	updateURL := flags.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
 	showVersion := flags.Bool("version", false, "print the vyview version and exit")
@@ -279,9 +279,14 @@ func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, inter
 		log.Printf("WAN speed tests: restored %d earlier runs from the ring", n)
 	}
 	tester := wan.NewSpeedTester(providers, interval)
+	for name, samples := range store.ProviderSpeedHistory(names, 1) {
+		if len(samples) > 0 {
+			tester.RanAt(name, samples[len(samples)-1].At)
+		}
+	}
 	tester.OnRun = func(run wan.SpeedRun) { store.RecordSpeedtest(speedPoint(run)) }
 	go tester.Run(ctx)
-	log.Printf("WAN speed tests: %s every %s, first run in %s; each run waits for an internet connection", strings.Join(names, ","), interval, tester.FirstDelay)
+	log.Printf("WAN speed tests: %s in rotation, one every %s, first in %s; each run waits for an internet connection", strings.Join(names, ","), interval, tester.FirstDelay)
 	return tester
 }
 

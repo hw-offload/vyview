@@ -11,7 +11,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole('img', { name: 'Throughput · WAN eth0' })).toBeVisible()
     await expect(page.locator('.verdict-state')).toHaveText('Degraded')
     await expect(page.locator('.overview-event time')).toHaveCount(5)
-    await expect(page.locator('.overview-roots').getByRole('link', { name: 'interfaces' })).toHaveAttribute('href', /node=interfaces/)
+    await expect(page.locator('.overview-roots').getByRole('link', { name: 'interfaces' })).toHaveAttribute('href', '/interfaces')
     if (viewport.width < 640) {
       const top = selector => page.locator(selector).evaluate(el => el.getBoundingClientRect().top)
       expect(await top('#events')).toBeLessThan(await top('#traffic'))
