@@ -160,6 +160,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      highlights_b64: ${{ steps.highlights.outputs.b64 }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -214,6 +216,36 @@ jobs:
           } >> body.md
           echo "TITLE=$title" >> "$GITHUB_ENV"
 
+      # The Discord announcement lists the `###` headings of the notes' first
+      # `##` section that has them ("What's new"); without any, it uses the
+      # notes' first paragraph.
+      - name: Extract highlights for the announcement
+        id: highlights
+        run: |
+          python3 - "docs/releases/$TAG.md" > highlights.md <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          lines = path.read_text().splitlines() if path.is_file() else []
+          heads = []
+          for l in lines:
+              if l.startswith("## ") and heads:
+                  break
+              if l.startswith("### "):
+                  heads.append(l[4:].strip())
+          if heads:
+              print("\n".join("• " + h for h in heads))
+          else:
+              para = []
+              for l in lines[1:]:
+                  if l.strip() == "---" or (para and not l.strip()):
+                      break
+                  if l.strip():
+                      para.append(l.strip())
+              print(" ".join(para))
+          PY
+          cat highlights.md
+          echo "b64=$(base64 -w0 highlights.md)" >> "$GITHUB_OUTPUT"
+
       - name: Create the release
         run: |
           flags=(--verify-tag --title "$TITLE" --notes-file body.md)
@@ -238,3 +270,20 @@ jobs:
           done
           echo "::error::$feed reports '${latest:-nothing}', not $TAG."
           exit 1
+
+  # Published releases go to the release channel; failed, cancelled or
+  # unpublished runs go to the CI channel (see discord.yml).
+  notify:
+    name: Discord notification
+    needs: [build, smoke, publish]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/discord.yml
+    with:
+      status: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
+      released: ${{ needs.publish.result == 'success' }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      highlights_b64: ${{ needs.publish.outputs.highlights_b64 }}
+    secrets:
+      DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
