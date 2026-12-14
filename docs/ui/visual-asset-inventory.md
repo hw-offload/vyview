@@ -114,6 +114,7 @@ Use the same identity in the rail, command palette, mobile navigation, page head
 | `icon-live` | Static broadcast / live indicator | Streaming status; never pulsing |
 | `icon-pause` | Pause bars | Freeze local live view |
 | `icon-resume` | Play triangle | Resume live view, not service start |
+| `icon-play` | Play triangle in a circle (Carbon `play--outline`) | Bandwidth: run one provider's speed test now |
 | `icon-refresh` | Circular arrow | Reload read-only snapshot |
 | `icon-history` | Clock with return arrow | Past alerts, commits, events |
 | `icon-compare` | Parallel periods / compare | Previous-period overlay |

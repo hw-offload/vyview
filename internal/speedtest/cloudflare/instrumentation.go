@@ -106,6 +106,10 @@ func (r *Runner) snapshotInstrumentationState(phase, status, stopReason string) 
 		}
 		snapshot.LatencyMS = summary.Latency.P50MS
 	}
+	if stopReason == "rate_limited" {
+		snapshot.Status = output.StatusError
+		snapshot.DownloadBPS, snapshot.UploadBPS = nil, nil
+	}
 	r.instrumentation.Snapshot(snapshot)
 }
 

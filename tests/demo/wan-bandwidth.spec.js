@@ -1,6 +1,15 @@
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
 
+const providerLinks = [
+  ['Speedtest by Ookla', 'https://www.speedtest.net/'],
+  ['FAST.com (Netflix)', 'https://fast.com/'],
+  ['HowFastly (Fastly Compute)', 'https://speed.edgecompute.app/'],
+  ['Apple Network Quality', 'https://developer.apple.com/videos/play/wwdc2021/10239/?time=178'],
+  ['M-Lab Speed Test (NDT)', 'https://speed.measurementlab.net/'],
+  ['Cloudflare Speed Test', 'https://speed.cloudflare.com/'],
+]
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`WAN bandwidth tab lists every provider at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
@@ -21,23 +30,38 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
 
     const table = page.getByRole('region', { name: 'Provider results' })
-    for (const name of ['Download', 'Upload', 'Ping', 'Jitter', 'Last test', 'Next test', 'History']) {
-      await expect(table.getByRole('columnheader', { name })).toBeVisible()
-    }
+    await expect(table.getByRole('columnheader')).toHaveText([
+      'Provider', 'Download', 'Upload', 'Ping', 'Jitter', 'Last test', 'Next test', 'Run', 'History',
+    ])
     const rows = table.locator('tbody tr')
     await expect(rows).toHaveCount(6)
-    await expect(rows.locator('.bw-name')).toHaveText(['ookla', 'fast', 'mlab', 'cloudflare', 'fastly', 'waveform'])
-    await expect(rows.nth(0).getByRole('rowheader')).toContainText('ookla')
+    for (const [index, [name, href]] of providerLinks.entries()) {
+      const link = rows.nth(index).getByRole('rowheader').getByRole('link', { name, exact: true })
+      await expect(link).toHaveAttribute('href', href)
+      await expect(link).toHaveAttribute('target', '_blank')
+      await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    }
+    for (const [index, [name]] of providerLinks.entries()) {
+      const run = rows.nth(index).getByRole('cell').nth(6).getByRole('button', { name: `Run now ${name}`, exact: true })
+      await expect(run).toBeVisible()
+      if (index === 4) await expect(run).toBeDisabled()
+      else await expect(run).toBeEnabled()
+    }
+    await expect(rows.nth(4).getByRole('cell').nth(6)).toContainText('Available 15:20 UTC')
+    await expect(table.locator('.status-icon')).toHaveCount(0)
+    for (const label of ['Complete', 'Partial', 'Pending', 'Scheduled', 'Failed']) {
+      await expect(table.getByText(label, { exact: true })).toHaveCount(0)
+    }
+    await expect(page.getByText('Run now starts that test on the router immediately', { exact: false })).toBeVisible()
+    await expect(rows.nth(3)).not.toContainText('networkQuality in Terminal')
     await expect(rows.nth(0)).toContainText('918 Mb/s')
     await expect(rows.nth(0)).toContainText('0.350 ms')
     await expect(rows.nth(0).getByRole('cell').nth(4)).toHaveText('09:00 UTC')
     await expect(rows.nth(0).getByRole('cell').nth(5)).toHaveText('in 0:42:00')
-    await expect(rows.nth(1).getByRole('rowheader')).toContainText('fast')
     await expect(rows.nth(1).getByRole('cell').nth(1)).toHaveText('—')
-    await expect(rows.nth(3)).toContainText('Partial')
-    await expect(rows.nth(3)).toContainText('local byte budget')
+    await expect(rows.nth(5)).toContainText('local byte budget')
     await expect(table.locator('svg.btop-spark')).toHaveCount(6)
-    await expect(rows.nth(0).locator('svg.btop-spark')).toHaveAccessibleName('ookla bandwidth history, 48 runs')
+    await expect(rows.nth(0).locator('svg.btop-spark')).toHaveAccessibleName('Speedtest by Ookla bandwidth history, 48 runs')
     await expect(page.getByText('Run at 14:00 UTC')).toBeVisible()
     await expect(page.locator('#wan-vitals, vy-chart')).toHaveCount(0)
 
@@ -48,8 +72,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 
 test('WAN bandwidth tab shows failed and unavailable scenarios', async ({ page }) => {
   await page.goto('/internet?tab=bandwidth&scenario=warning')
-  const failed = page.locator('tbody tr', { hasText: 'waveform' })
-  await expect(failed).toContainText('Failed')
+  const failed = page.locator('tbody tr', { hasText: 'Waveform Bufferbloat Test' })
+  await expect(failed.getByRole('link')).toHaveAttribute('href', 'https://www.waveform.com/tools/bufferbloat')
   await expect(failed).toContainText('maximum total payload bytes reached · 1.40 GiB transferred · last result 13:00 UTC')
   await expect(failed.getByRole('cell').nth(0)).toHaveText('934 Mb/s')
   await expect(failed.getByRole('cell').nth(1)).toHaveText('897 Mb/s')
@@ -59,6 +83,42 @@ test('WAN bandwidth tab shows failed and unavailable scenarios', async ({ page }
   await expect(page.getByText('This fixture source is unavailable.')).toBeVisible()
   await expect(page.locator('svg.btop-spark')).toHaveCount(0)
 })
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`provider status detail wraps without widening the table at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/internet?scenario=normal')
+    if (viewport.width < 640) {
+      await page.getByText('View: Vitals', { exact: true }).click()
+    }
+    const subpages = page.getByRole('navigation', { name: 'Section views' })
+    await subpages.getByRole('link', { name: 'Bandwidth', exact: true }).click()
+
+    const table = page.locator('#wan-bandwidth table')
+    const detail = page.locator('#wan-bandwidth .bw-detail').nth(5)
+    const before = await table.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      providerColumn: el.querySelector('tbody th').getBoundingClientRect().width,
+    }))
+
+    await detail.evaluate((el) => {
+      el.textContent = 'cloudflare run ended with stop reason rate limited · 15.1 MiB transferred'
+    })
+
+    const after = await table.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      providerColumn: el.querySelector('tbody th').getBoundingClientRect().width,
+    }))
+    const wrappedLines = await detail.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length
+    })
+    expect(after.width).toBe(before.width)
+    expect(after.providerColumn).toBe(before.providerColumn)
+    expect(wrappedLines).toBeGreaterThan(1)
+  })
+}
 
 test('WAN bandwidth countdown to the next test ticks every second', async ({ page }) => {
   await page.clock.install({ time: new Date('2029-12-31T23:59:00Z') })
@@ -77,4 +137,46 @@ test('WAN bandwidth countdown to the next test ticks every second', async ({ pag
   await expect(next).toHaveText('in 2:01')
   await page.clock.runFor(130 * 1000)
   await expect(next).toHaveText('due now')
+})
+
+test('Run now asks vyview to start that provider and reports refusals', async ({ page }) => {
+  const requests = []
+  let reply = { status: 202, body: { provider: 'cloudflare', status: 'started' } }
+  await page.route('**/api/speedtest/run', async (route) => {
+    const request = route.request()
+    requests.push({ method: request.method(), headers: request.headers(), body: request.postDataJSON() })
+    await route.fulfill({ status: reply.status, contentType: 'application/json', body: JSON.stringify(reply.body) })
+  })
+  await page.goto('/internet?tab=bandwidth&scenario=normal')
+  const status = page.locator('[data-speedtest-status]')
+  const run = page.getByRole('button', { name: 'Run now Cloudflare Speed Test', exact: true })
+  const font = (el) => { const s = getComputedStyle(el); return `${s.fontSize} ${s.fontWeight}` }
+  expect(await run.evaluate(font)).toBe(await page.locator('.rail nav .nav-sub a').first().evaluate(font))
+  const ready = page.locator('button[data-speedtest-run]:enabled')
+  const readyCount = await ready.count()
+  await run.click()
+  await expect(status).toHaveText('Cloudflare Speed Test is measuring now. Results appear here when it finishes.')
+  const measuring = page.getByRole('button', { name: 'Measuring Cloudflare Speed Test', exact: true })
+  await expect(measuring).toBeDisabled()
+  await expect(ready).toHaveCount(0)
+  const busy = page.getByRole('button', { name: /^Another test is running / })
+  await expect(busy).toHaveCount(readyCount - 1)
+  for (const button of await busy.all()) await expect(button).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Another test is running Speedtest by Ookla', exact: true })).toBeVisible()
+  await expect(page.locator('#wan-bandwidth .bw-run-note', { hasText: 'Another test is running' })).toHaveCount(0)
+  expect(requests).toHaveLength(1)
+  expect(requests[0].method).toBe('POST')
+  expect(requests[0].body).toEqual({ provider: 'cloudflare' })
+  expect(requests[0].headers['x-vyview-action']).toBe('speedtest')
+  expect(requests[0].headers['content-type']).toBe('application/json')
+
+  reply = { status: 409, body: { error: 'Another speed test is running. Try again when it ends.' } }
+  await page.reload()
+  const ookla = page.getByRole('button', { name: 'Run now Speedtest by Ookla', exact: true })
+  await ookla.click()
+  await expect(status).toHaveText('Another speed test is running. Try again when it ends.')
+  await expect(ookla).toBeEnabled()
+  await expect(ready).toHaveCount(readyCount)
+  await expect(page.getByRole('button', { name: /^Another test is running / })).toHaveCount(0)
+  expect(requests[1].body).toEqual({ provider: 'ookla' })
 })

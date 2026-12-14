@@ -40,6 +40,9 @@ type Provider struct {
 	// MinInterval is the least time between this provider's runs, for
 	// services that limit automated tests; zero runs it on every schedule.
 	MinInterval time.Duration
+	// LimitGroup names the server whose rate limit the provider shares; a
+	// Retry-After holds every provider in the group. Empty uses Endpoint's host.
+	LimitGroup string
 	// Run measures and reports snapshots to sink until it returns.
 	Run func(ctx context.Context, sink output.Sink) error
 }
@@ -52,21 +55,21 @@ func All() []Provider {
 		{Name: "fast", Timeout: DefaultTimeout, Endpoint: "api.fast.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fast.Measure(ctx, fast.Options{Extended: true, ClientVersion: version}, sink)
 		}},
-		// M-Lab's acceptable use policy allows automated clients at most four
-		// tests a day; Locate answers more frequent runs with HTTP 429.
-		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", MinInterval: 6 * time.Hour, Run: func(ctx context.Context, sink output.Sink) error {
-			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)
-		}},
-		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_500_000_000, MaxDuration: 90 * time.Second}, sink)
-		}},
 		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return fastly.Measure(ctx, fastly.Options{ClientVersion: version}, sink)
 		}},
 		{Name: "apple", Timeout: DefaultTimeout, Endpoint: "mensura.cdn-apple.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return apple.Measure(ctx, apple.Options{ClientVersion: version}, sink)
 		}},
-		{Name: "waveform", Timeout: DefaultTimeout, Endpoint: "latency-c0.waveform.com:443", Run: func(ctx context.Context, sink output.Sink) error {
+		// M-Lab's acceptable use policy allows automated clients at most four
+		// tests a day; Locate answers more frequent runs with HTTP 429.
+		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", MinInterval: 6 * time.Hour, Run: func(ctx context.Context, sink output.Sink) error {
+			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)
+		}},
+		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
+			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 16_000_000_000, MaxDuration: 90 * time.Second}, sink)
+		}},
+		{Name: "waveform", Timeout: DefaultTimeout, Endpoint: "latency-c0.waveform.com:443", LimitGroup: "speed.cloudflare.com", Run: func(ctx context.Context, sink output.Sink) error {
 			return waveform.Measure(ctx, waveform.Options{MaxDuration: 2 * time.Minute}, sink)
 		}},
 	}

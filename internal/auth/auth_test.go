@@ -83,7 +83,7 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	if sessCookie.MaxAge != int(absoluteTimeout.Seconds()) {
 		t.Fatal("session cookie must persist until the absolute session deadline")
 	}
-	for _, path := range []string{"/api/ai/models", "/api/ai/review"} {
+	for _, path := range []string{"/api/ai/models", "/api/ai/review", "/api/speedtest/run"} {
 		for _, token := range []string{"", sessCSRF} {
 			req := httptest.NewRequest("POST", path, nil)
 			req.AddCookie(sessCookie)

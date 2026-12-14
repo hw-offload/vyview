@@ -44,6 +44,7 @@ const manifest = {
   'icon-bridge': 'connect',
   'icon-shield': 'security',
   'icon-refresh': 'renew',
+  'icon-play': 'play--outline',
   'icon-update': 'upgrade',
   'icon-sidebar-collapse': 'side-panel--close',
   'icon-sidebar-expand': 'side-panel--open',

@@ -34,7 +34,7 @@ var (
 		{ID: "containers", Title: "Containers", Columns: []string{"Image", "State", "Network", "Source"}},
 		{ID: "ha", Title: "IPsec & VRRP", Columns: []string{"Type", "Interface / Peer", "Detail"}},
 	}
-	bandwidthHeader = demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "Last test", "Next test", "History"}}
+	bandwidthHeader = demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "Last test", "Next test", "Run", "History"}}
 )
 
 func wanSections(probes []demo.Section, hasWAN bool) []demo.Section {

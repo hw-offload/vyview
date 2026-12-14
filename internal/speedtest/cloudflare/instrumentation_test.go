@@ -8,6 +8,29 @@ import (
 	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
+func TestRateLimitedRunDoesNotPublishWarmupAsBandwidth(t *testing.T) {
+	recorder := &recordingInstrumentation{}
+	runner := &Runner{
+		instrumentation: recorder,
+		result: &Result{
+			Status: output.StatusPartial,
+			Stop:   Stop{Reason: "rate_limited"},
+			Samples: []Sample{{
+				Direction: Download, Bytes: 1_000_000, ObservedBytes: 1_000_000,
+				DurationMS: floatPointer(20), PayloadBPS: floatPointer(400_000_000),
+			}},
+		},
+	}
+	runner.snapshotInstrumentation(output.PhaseError)
+	final := recorder.snapshots[len(recorder.snapshots)-1]
+	if final.Status != output.StatusError || final.DownloadBPS != nil || final.UploadBPS != nil || final.StopReason != "rate_limited" {
+		t.Fatalf("rate-limited warmup must not be a bandwidth result: %+v", final)
+	}
+	if err := terminalResultError(*runner.result); err == nil {
+		t.Fatal("rate limiting must return an explicit error")
+	}
+}
+
 func TestTerminalInstrumentationUsesSummaryNotLastTransfer(t *testing.T) {
 	recorder := &recordingInstrumentation{}
 	runner := &Runner{

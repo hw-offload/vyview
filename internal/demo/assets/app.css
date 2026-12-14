@@ -2845,6 +2845,17 @@ footer {
 .bw-name {
   font-size: var(--type-node);
   font-weight: 700;
+  text-underline-offset: 0.15em;
+}
+
+a.bw-name:hover {
+  color: var(--accent);
+}
+
+#wan-bandwidth .iface-name-line {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  white-space: normal;
 }
 
 /* Fixed-width digits keep the ticking countdown from jittering the column. */
@@ -2870,6 +2881,50 @@ footer {
   color: var(--muted);
   margin-top: 2px;
   padding-left: 22px;
+}
+
+.bw-detail {
+  padding-left: 0;
+  width: 18rem;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bw-run {
+  white-space: nowrap;
+}
+
+.bw-run-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: var(--type-caption);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.bw-run-button .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.bw-run-button:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.bw-run-note {
+  padding-left: 0;
+}
+
+.bw-run-status:empty {
+  display: none;
 }
 
 .sl-badge {
