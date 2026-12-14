@@ -8,6 +8,35 @@ import (
 	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
+func TestTerminalInstrumentationUsesSummaryNotLastTransfer(t *testing.T) {
+	recorder := &recordingInstrumentation{}
+	runner := &Runner{
+		instrumentation: recorder,
+		result:          &Result{Status: output.StatusComplete, Stop: Stop{Reason: "schedule_complete"}},
+	}
+	for i, bps := range []float64{1e9, 2e9, 3e9, 1e8} {
+		runner.result.Samples = append(runner.result.Samples, Sample{
+			Direction: Download, Bytes: 25_000_000, ObservedBytes: 25_000_000,
+			DurationMS: floatPointer(200), PayloadBPS: floatPointer(bps),
+			BrowserLikeAdjustedBPS: floatPointer(bps * 1.005),
+		})
+		runner.result.Samples = append(runner.result.Samples, Sample{
+			Direction: Latency, PingMS: floatPointer(float64(10 + i)),
+		})
+	}
+	runner.result.Samples = append(runner.result.Samples,
+		Sample{Direction: Download, Loaded: true, PingMS: floatPointer(500)},
+		Sample{Direction: Upload, DurationMS: floatPointer(0.1), PayloadBPS: floatPointer(99e9)},
+	)
+	runner.snapshotInstrumentation(output.PhaseComplete)
+	final := recorder.snapshots[len(recorder.snapshots)-1]
+	assertMetric(t, "payload download p90", final.DownloadBPS, 2.7e9)
+	assertMetric(t, "idle median latency", final.LatencyMS, 11.5)
+	if final.UploadBPS != nil {
+		t.Fatal("sub-10ms transfer must not become the terminal upload rate")
+	}
+}
+
 type recordingInstrumentation struct {
 	snapshots []output.Instrumentation
 }

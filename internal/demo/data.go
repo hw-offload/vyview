@@ -126,7 +126,7 @@ func ChartPathWithMax(points []Point, rx bool, ceiling int) string {
 			values[i] = point.RX
 		}
 	}
-	return pathForValues(values, ceiling)
+	return mirroredPath(values, ceiling, !rx)
 }
 
 func pathForValues(values []int, ceiling int) string {

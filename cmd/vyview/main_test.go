@@ -6,11 +6,14 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/wan"
 )
 
@@ -50,8 +53,7 @@ func TestRejectsDemoModeBeforeStartup(t *testing.T) {
 	}
 }
 
-// Speed tests are on unless turned off; each run then waits for an internet connection.
-func TestLiveModeSchedulesSpeedTestsByDefault(t *testing.T) {
+func TestLiveModeDisablesSpeedTests(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("live mode samples Linux netlink and /proc")
 	}
@@ -59,7 +61,6 @@ func TestLiveModeSchedulesSpeedTestsByDefault(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{nil, "WAN speed tests: ookla,fast,fastly,cloudflare,mlab in rotation, one every 1h0m0s, first in 5m0s; each run waits for an internet connection"},
 		{[]string{"-mode", "live", "-speedtest=false"}, "WAN speed tests: off (-speedtest=false)"},
 		{[]string{"-speedtest-interval", "0"}, "WAN speed tests: off (-speedtest-interval 0)"},
 	} {
@@ -112,5 +113,48 @@ func TestSpeedPointKeepsUsableProviderRates(t *testing.T) {
 	}
 	if p := got.Providers[1]; p.Name != "fast" || p.DownBps != 8e8 || !math.IsNaN(p.UpBps) || !math.IsNaN(p.LatencyMs) || !math.IsNaN(p.JitterMs) {
 		t.Fatalf("a direction the provider did not measure must be NaN: %+v", p)
+	}
+}
+
+func TestStartSpeedTestsUsesStoredBandwidthForInitialSchedule(t *testing.T) {
+	t.Setenv("GOMEMLIMIT", "96MiB")
+	for _, tc := range []struct {
+		name  string
+		rates []float64
+		delay time.Duration
+	}{
+		{"empty ring", nil, 0},
+		{"latency only", []float64{math.NaN()}, 0},
+		{"stored bandwidth", []float64{9e8}, 5 * time.Minute},
+		{"older bandwidth behind latency", []float64{9e8, math.NaN()}, 5 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf, err := storage.Open(storage.Options{Path: filepath.Join(t.TempDir(), "vyview.ring"),
+				Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rf.Close()
+			writer := ring.NewStore(10)
+			writer.AttachStorage(rf, "")
+			for i, rate := range tc.rates {
+				writer.RecordSpeedtest(ring.SpeedPoint{At: time.Now().Add(time.Duration(i-3) * time.Minute),
+					DownBps: rate, UpBps: math.NaN(), LatencyMs: 5})
+			}
+			if err := writer.FlushStorage(); err != nil {
+				t.Fatal(err)
+			}
+			restored := ring.NewStore(10)
+			restored.AttachStorage(rf, "")
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel() // Configure startup without contacting public providers.
+			tester := startSpeedTests(ctx, restored, true, time.Hour, "")
+			if tester == nil {
+				t.Fatal("enabled speed tests did not start")
+			}
+			if tester.FirstDelay != tc.delay || tester.InitialSweep != (tc.delay == 0) {
+				t.Fatalf("startup delay = %s, initial sweep = %t; want delay %s", tester.FirstDelay, tester.InitialSweep, tc.delay)
+			}
+		})
 	}
 }

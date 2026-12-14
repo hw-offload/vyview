@@ -649,9 +649,15 @@ func newHTTPClient(cfg Config) (*http.Client, error) {
 		protocols.SetHTTP2(true)
 	}
 	transport := &http.Transport{
-		DisableCompression:     true,
-		Protocols:              protocols,
-		TLSClientConfig:        tlsConfig,
+		DisableCompression: true,
+		Protocols:          protocols,
+		TLSClientConfig:    tlsConfig,
+		// 32 MiB of stream credit covers a 5 Gb/s, 50 ms bandwidth-delay
+		// product; Go's 4 MiB default otherwise limits the measurement.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerConnection: 64 << 20,
+			MaxReceiveBufferPerStream:     32 << 20,
+		},
 		MaxIdleConns:           max(4, cfg.Parallel+1),
 		MaxIdleConnsPerHost:    max(2, cfg.Parallel+1),
 		MaxConnsPerHost:        max(2, cfg.Parallel+1),

@@ -811,8 +811,8 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Mode:      "btop",
 			WindowSec: windowSec,
 			Series: []ColumnarMeta{
-				{Label: "TX", Color: "--chart-6"},
-				{Label: "RX", Color: "--chart-15"},
+				{Label: "TX", Color: "--chart-tx"},
+				{Label: "RX", Color: "--chart-rx"},
 			},
 			Timestamps: tsOut,
 			Values:     [][]float64{txOut, rxOut},

@@ -26,6 +26,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
     const rows = table.locator('tbody tr')
     await expect(rows).toHaveCount(6)
+    await expect(rows.locator('.bw-name')).toHaveText(['ookla', 'fast', 'mlab', 'cloudflare', 'fastly', 'waveform'])
     await expect(rows.nth(0).getByRole('rowheader')).toContainText('ookla')
     await expect(rows.nth(0)).toContainText('918 Mb/s')
     await expect(rows.nth(0)).toContainText('0.350 ms')

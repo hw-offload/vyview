@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,6 +157,37 @@ func TestMeasureFailsWhenLoadConnectionErrors(t *testing.T) {
 	}
 }
 
+func TestDirectionUsesElapsedTimeWhenSamplingIsDelayed(t *testing.T) {
+	const rate = 8 << 20
+	f := newFixture(t, rate, http.StatusOK)
+	opts := f.options()
+	opts.MaxDirection, opts.interval = 10*time.Second, time.Second
+	s := &session{opts: opts, urls: urls{Small: f.srv.URL + "/small", Large: f.srv.URL + "/large"}}
+	type sample struct {
+		at    time.Time
+		bytes uint64
+	}
+	var samples []sample
+	_, err := s.direction(context.Background(), false, func(bps float64, _ int, bytes uint64) {
+		at := time.Now()
+		if len(samples) >= mad {
+			prior := samples[len(samples)-mad]
+			want := float64(bytes-prior.bytes) * 8 / at.Sub(prior.at).Seconds()
+			if math.Abs(bps-want) > want/10 {
+				t.Errorf("delayed sampling = %.0f bps, measured %.0f +/-10%%", bps, want)
+			}
+		}
+		samples = append(samples, sample{at, bytes})
+		time.Sleep(1500 * time.Millisecond)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) <= mad {
+		t.Fatal("not enough samples to validate the delayed measurement window")
+	}
+}
+
 func TestMeasureRejectsNonHTTPSTestURLs(t *testing.T) {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"urls":{"small_https_download_url":"http://x/s","large_https_download_url":"https://x/l","https_upload_url":"https://x/u"}}`))
@@ -167,6 +199,52 @@ func TestMeasureRejectsNonHTTPSTestURLs(t *testing.T) {
 	err := Measure(context.Background(), opts, output.NewRecorder("apple"))
 	if err == nil || !strings.Contains(err.Error(), "invalid test URL") {
 		t.Fatalf("err = %v, want invalid test URL", err)
+	}
+}
+
+func TestLoadRejectsPrematureUploadSuccess(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	s := &session{urls: urls{Upload: srv.URL}}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var total atomic.Uint64
+	err := s.load(ctx, srv.Client(), true, &total)
+	if err == nil || !strings.Contains(err.Error(), "upload ended") {
+		t.Fatalf("premature upload response = %v, want explicit measurement error", err)
+	}
+}
+
+func TestMeasureRejectsRedirectAndInvalidLatencyBody(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newFixture(t, 64<<20, http.StatusOK)
+			var redirected atomic.Bool
+			f.srv.Config.Handler.(*http.ServeMux).HandleFunc("/bad-small", func(w http.ResponseWriter, r *http.Request) {
+				if status == http.StatusFound {
+					w.Header().Set("Location", "/redirected")
+					w.WriteHeader(status)
+					return
+				}
+				w.Write([]byte("not a one-byte latency object"))
+			})
+			f.srv.Config.Handler.(*http.ServeMux).HandleFunc("/redirected", func(w http.ResponseWriter, r *http.Request) {
+				redirected.Store(true)
+				w.Write([]byte{0})
+			})
+			s := &session{opts: f.options(), urls: urls{Small: f.srv.URL + "/bad-small"}}
+			transport := s.transport()
+			defer transport.CloseIdleConnections()
+			_, err := s.small(context.Background(), s.client(transport))
+			if err == nil || redirected.Load() {
+				t.Fatalf("invalid latency probe: err=%v followed redirect=%t", err, redirected.Load())
+			}
+		})
 	}
 }
 

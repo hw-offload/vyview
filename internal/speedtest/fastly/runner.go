@@ -91,7 +91,7 @@ func (r *runner) run(ctx context.Context) *runState {
 	defer cancel()
 	defer func() {
 		r.state.finalize(ctx, runStarted)
-		r.instrumentation.finish(r.state.result.Status, r.state.result.Stop.Reason)
+		r.instrumentation.finishResult(r.state.result)
 	}()
 
 	r.instrumentation.setPhase(shared.PhaseMetadata)

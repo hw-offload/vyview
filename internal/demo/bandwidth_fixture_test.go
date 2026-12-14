@@ -16,9 +16,9 @@ func demoBandwidth(scenario string) (Section, string) {
 	providers := []demoProvider{
 		{"ookla", "Complete", "1.49 GiB transferred", 918, 889, 4.2, 0.35},
 		{"fast", "Complete", "381.5 MiB transferred · download only", 903, 0, 7.9, 0},
-		{"fastly", "Complete", "322.3 MiB transferred", 717, 866, 2.9, 0.42},
-		{"cloudflare", "Partial", "stopped: local byte budget · 301.4 MiB transferred", 912, 602, 11.0, 1.3},
 		{"mlab", "Complete", "2.14 GiB transferred", 925, 884, 5.3, 0},
+		{"cloudflare", "Partial", "stopped: local byte budget · 301.4 MiB transferred", 912, 602, 11.0, 1.3},
+		{"fastly", "Complete", "322.3 MiB transferred", 717, 866, 2.9, 0.42},
 		{"waveform", "Complete", "3.82 GiB transferred", 934, 897, 6.1, 0.9},
 	}
 	if scenario == "warning" {
