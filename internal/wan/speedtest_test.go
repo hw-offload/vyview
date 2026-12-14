@@ -5,14 +5,172 @@ import (
 	"errors"
 	"math"
 	"net"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/speedtest"
 	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
+
+func TestSpeedTesterInitialSweepCooldownAndRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		names := []string{"ookla", "fast", "mlab", "cloudflare", "fastly", "apple"}
+		providers := speedtest.Defaults()
+		var mu sync.Mutex
+		var starts []string
+		var completed []SpeedRun
+		snapshot := func() ([]string, []SpeedRun) {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(starts), slices.Clone(completed)
+		}
+		for i := range providers {
+			name := providers[i].Name
+			providers[i].Run = func(ctx context.Context, sink output.Sink) error {
+				mu.Lock()
+				starts = append(starts, name)
+				mu.Unlock()
+				time.Sleep(10 * time.Second)
+				if name == "fast" {
+					return errors.New("provider unavailable")
+				}
+				return fastlyComplete(ctx, sink)
+			}
+		}
+		tester := NewSpeedTester(providers, time.Hour)
+		tester.FirstDelay, tester.InitialSweep, tester.Online = 0, true, nil
+		tester.OnRun = func(r SpeedRun) {
+			mu.Lock()
+			completed = append(completed, r)
+			mu.Unlock()
+		}
+		start := time.Now()
+		go tester.Run(ctx)
+		for i, name := range names {
+			synctest.Wait()
+			started, _ := snapshot()
+			if len(started) != i+1 || started[i] != name || tester.Status().Running != name {
+				t.Fatalf("initial run %d: started %v, state %+v", i, started, tester.Status())
+			}
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+			_, runs := snapshot()
+			if len(runs) != i+1 {
+				t.Fatalf("completed %d runs, want %d", len(runs), i+1)
+			}
+			if i == 0 && !runs[0].At.Equal(start) {
+				t.Fatalf("first run started at %s, want immediately at %s", runs[0].At, start)
+			}
+			if i > 0 && runs[i].At.Sub(runs[i-1].Done) != 2*time.Minute {
+				t.Fatalf("cooldown = %s, want 2m", runs[i].At.Sub(runs[i-1].Done))
+			}
+			gap, nextName := 2*time.Minute, "ookla"
+			if i < len(names)-1 {
+				nextName = names[i+1]
+			} else {
+				gap = time.Hour
+			}
+			st := tester.Status()
+			wantNext := runs[i].Done.Add(gap)
+			if !st.Next.Equal(wantNext) || !st.Upcoming[nextName].Equal(wantNext) || st.Initializing != (i < len(names)-1) {
+				t.Fatalf("next run after %s: %+v, want %s at %s", name, st, nextName, wantNext)
+			}
+			if tester.KickFirstRun() {
+				t.Fatal("opening Vitals must not bypass the cooldown")
+			}
+			time.Sleep(gap - time.Second)
+			synctest.Wait()
+			started, _ = snapshot()
+			if len(started) != i+1 {
+				t.Fatalf("provider started before cooldown elapsed: %v", started)
+			}
+			time.Sleep(time.Second)
+		}
+		synctest.Wait()
+		started, runs := snapshot()
+		if len(started) != len(names)+1 || started[len(names)] != "ookla" || runs[1].Results[0].Status != "error" {
+			t.Fatalf("failed provider must advance and normal rotation resume: started %v, runs %+v", started, runs)
+		}
+		if due := tester.Status().Due["mlab"]; due.Before(runs[2].At.Add(6 * time.Hour)) {
+			t.Fatalf("initial sweep bypassed M-Lab's minimum interval: %s", due)
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		_, runs = snapshot()
+		if next := tester.Status().Next; !next.Equal(runs[len(names)].At.Add(time.Hour)) {
+			t.Fatalf("normal cadence changed: next %s after run %+v", next, runs[len(names)])
+		}
+	})
+}
+
+func TestSpeedTesterSeedsNewAppleWithRetainedHistory(t *testing.T) {
+	providers := speedtest.Defaults()
+	for i := range providers {
+		providers[i].Run = fastlyComplete
+	}
+	tester := NewSpeedTester(providers, time.Hour)
+	for _, p := range providers {
+		if p.Name != "apple" {
+			tester.RanAt(p.Name, time.Now().Add(-time.Hour))
+		}
+	}
+	run := tester.RunOnce(context.Background())
+	if len(run.Results) != 1 || run.Results[0].Provider != "apple" {
+		t.Fatalf("new provider must get the first slot without resetting history: %+v", run)
+	}
+	if next := tester.RunOnce(context.Background()); len(next.Results) != 1 || next.Results[0].Provider != "ookla" {
+		t.Fatalf("rotation must resume after seeding Apple: %+v", next)
+	}
+}
+
+func TestSpeedTesterInitialSweepWaitsOfflineAndCancelsCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var calls atomic.Int32
+		run := func(ctx context.Context, sink output.Sink) error {
+			calls.Add(1)
+			return fastlyComplete(ctx, sink)
+		}
+		tester := NewSpeedTester([]speedtest.Provider{{Name: "first", Run: run}, {Name: "second", Run: run}}, time.Hour)
+		tester.FirstDelay, tester.InitialSweep = 0, true
+		var online atomic.Bool
+		tester.Online = func(context.Context) error {
+			if !online.Load() {
+				return errors.New("offline")
+			}
+			return nil
+		}
+		go tester.Run(ctx)
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if calls.Load() != 0 || tester.Status().Offline == "" || tester.KickFirstRun() {
+			t.Fatal("initial sweep must wait for internet")
+		}
+		online.Store(true)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if calls.Load() != 1 || tester.Status().Latest.Results[0].Provider != "first" {
+			t.Fatal("internet recovery must start the first provider")
+		}
+		time.Sleep(time.Minute)
+		cancel()
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if calls.Load() != 1 {
+			t.Fatal("canceled cooldown started another provider")
+		}
+	})
+}
 
 func f64(v float64) *float64 { return &v }
 func u64(v uint64) *uint64   { return &v }

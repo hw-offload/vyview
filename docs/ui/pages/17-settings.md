@@ -6,9 +6,9 @@
 
 ## Layout & Key Views
 
-Preferences belonging strictly to vyview itself (never VyOS router configuration), organized into **separate labelled radio / segmented control groups** (WCAG 2.2 AA, consistent capitalization — never mixing independent settings inside one tab bar):
+Preferences belonging strictly to vyview itself (never VyOS router configuration), organized into **separate labelled controls** (WCAG 2.2 AA, consistent capitalization — never mixing independent settings inside one tab bar):
 
-- **Appearance:** Theme (`Dark` / `Light` / `System`), Density (`Comfortable` / `Compact` / `Wall`), Reduced motion toggle.
+- **Appearance:** Theme is a labelled dropdown (`Dark` / `Light` / `System`), applied on selection; System follows the device's appearance. Without JavaScript, an Apply theme button submits the preference. Density (`Comfortable` / `Compact` / `Wall`), Reduced motion toggle.
 - **Tools:** Link to [AI Diagnostics](19-ai-diagnostics.md) when it is available. Navigation only; it changes nothing on the router.
 - **Display & Formatting:**
   - **Units:** Rates in bits/s vs. bytes/s, traffic in SI vs. IEC, temperature in `°C` vs. `°F`
@@ -17,7 +17,8 @@ Preferences belonging strictly to vyview itself (never VyOS router configuration
 - **Checks (Read-Only Summary):** Scheduled and active checks configured in vyview's runtime configuration, never editable in the GUI. For each check: what it tests, target, schedule, last run, next run, and last result. Covers reachability probe targets, speedtest, public-IP echo, DNSSEC, external exposure scan with its expected-ports allowlist, and RBL lookups, plus plan speed and verdict thresholds in plain words. Checks that send traffic off the router state their destination. Bandwidth tests run by default once an internet connection is detected; the other checks are disabled unless configured.
 - **Operational Visibility (Read-Only Summary):**
   - **Warning Thresholds** displayed in plain words (configured outside the GUI)
-  - **Data Retention:** Active `vyview.ring` profile, tier spans, fill `%`, storage path (`eMMC` vs. USB), and Superblock A/B status
+  - **Data Retention:** Active `vyview.ring` profile, tier spans, fill `%`, storage path (`eMMC` vs. USB), and Superblock A/B status.
+  - **History Data:** A Settings card with the `vyview.ring` path, profile and size, and the span of each tier. Under **Clear history** it shows a copyable `install.sh --reset-data --data-dir '<dir>'` command for the running datastore ([install guide §9.1](../../install.md#91-clear-history)), explains that clearing removes every retained metric and that the initial bandwidth sweep follows when tests are on. There is no clear button: the dashboard stays read-only. When the installer copy is missing, because vyview was not installed by `install.sh`, the card shows the manual steps instead of a command. Without a datastore the card says history is kept in memory only, with the reason when `vyview.ring` could not be opened, and shows no command.
   - **Integrations Status:** Prometheus `/metrics` endpoint status (enabled/disabled) and **MCP access status** (disabled / read-only / opt-in write via `commit-confirm`)
 
 ---

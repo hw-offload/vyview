@@ -95,6 +95,17 @@ func (r *Runner) snapshotInstrumentationState(phase, status, stopReason string) 
 			break
 		}
 	}
+	if status == output.StatusComplete || status == output.StatusPartial {
+		summary, _ := summarize(r.result.Samples, !r.cfg.UploadOnly, !r.cfg.DownloadOnly, 0)
+		snapshot.DownloadBPS, snapshot.UploadBPS = nil, nil
+		if summary.Download != nil {
+			snapshot.DownloadBPS = summary.Download.PayloadP90BPS
+		}
+		if summary.Upload != nil {
+			snapshot.UploadBPS = summary.Upload.PayloadP90BPS
+		}
+		snapshot.LatencyMS = summary.Latency.P50MS
+	}
 	r.instrumentation.Snapshot(snapshot)
 }
 

@@ -1,12 +1,61 @@
 package fastly
 
 import (
+	"context"
+	"io"
 	"math"
 	"sync"
 	"testing"
+	"time"
 
 	shared "github.com/mihakralj/vyview/internal/speedtest/output"
 )
+
+func TestRunTerminalInstrumentationUsesComputedSummaries(t *testing.T) {
+	for _, limited := range []bool{false, true} {
+		t.Run(map[bool]string{false: "complete", true: "partial byte budget"}[limited], func(t *testing.T) {
+			service := newMockService(t)
+			cfg := smallServiceConfig(service)
+			cfg.Download[0].Iterations = 3
+			cfg.Upload[0].Iterations = 3
+			cfg.LatencySamples = 3
+			cfg.MaxTotalBytes = 600_000
+			if limited {
+				cfg.MaxTotalBytes = 400_000
+				cfg.LatencySamples = 1
+			}
+			recorder := &recordingFastlyInstrumenter{}
+			writer, err := shared.New("human", io.Discard, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := newRunner(cfg, testProtocolClient(service), newEventOutput(writer), "test", "native", time.Now())
+			run.instrumentation = newRunInstrumentation(cfg, recorder)
+			state := run.run(context.Background())
+			if limited && state.result.Stop.Reason != "byte_budget" {
+				t.Fatalf("stop = %#v", state.result.Stop)
+			}
+			if !limited && state.runErr != nil {
+				t.Fatal(state.runErr)
+			}
+			snapshots, _, _, _ := recorder.state()
+			last := snapshots[len(snapshots)-1]
+			assertRate := func(name string, got *float64, summary *DirectionSummary) {
+				t.Helper()
+				if summary == nil || summary.P90 == nil || got == nil || *got != *summary.P90*1_000_000 {
+					t.Fatalf("%s terminal rate %v does not match summary %#v", name, got, summary)
+				}
+			}
+			assertRate("download", last.DownloadBPS, state.result.Download)
+			assertRate("upload", last.UploadBPS, state.result.Upload)
+			latency := state.result.Latency
+			if latency == nil || last.LatencyMS == nil || *last.LatencyMS != latency.Median ||
+				last.JitterMS == nil || *last.JitterMS != latency.Jitter {
+				t.Fatalf("terminal latency/jitter %v/%v does not match idle summary %#v", last.LatencyMS, last.JitterMS, latency)
+			}
+		})
+	}
+}
 
 type recordingFastlyInstrumenter struct {
 	mu                 sync.Mutex
@@ -135,6 +184,7 @@ func TestRunInstrumentationPreservesLastValidMetricsOnFailure(t *testing.T) {
 	dashboard.ping(LatencySample{LatencyMS: &nan}, false)
 	dashboard.transfer(TransferSample{Direction: "download", Status: "failed", ActualBytes: 10, Mbps: nil})
 	dashboard.transfer(TransferSample{Direction: "upload", Status: "failed", ActualBytes: 20, Mbps: &nan})
+	dashboard.finishResult(&Result{Status: "failed", Stop: Stop{Reason: "byte_budget"}})
 
 	snapshots, _, _, _ := recorder.state()
 	last := snapshots[len(snapshots)-1]

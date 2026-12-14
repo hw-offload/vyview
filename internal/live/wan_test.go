@@ -278,7 +278,7 @@ func TestInternetBandwidthTabListsEveryProvider(t *testing.T) {
 		t.Fatalf("ookla = %+v", ookla)
 	}
 	if len(ookla.Spark) != 3 || len(ookla.SparkTX) != 3 || ookla.Spark[2] != 9e8 || ookla.SparkTX[0] != 2e8 {
-		t.Fatalf("ookla history must chart download (below) and upload (above): %v / %v", ookla.Spark, ookla.SparkTX)
+		t.Fatalf("ookla history must chart download (above) and upload (below): %v / %v", ookla.Spark, ookla.SparkTX)
 	}
 	if ookla.RXLabel != "max 900 Mb/s" || ookla.TXLabel != "max 200 Mb/s" {
 		t.Fatalf("labels = %q / %q", ookla.RXLabel, ookla.TXLabel)

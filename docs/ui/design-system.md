@@ -39,16 +39,16 @@ This is Carbon-aligned custom UI, not a claim that the prototype implements or c
 
 ### Chart Series Palette (16 Carbon-Palette Slots)
 
-Sixteen categorical tokens cover dense router charts. Browser tests require each line to reach `3:1` against canvas and both panel surfaces, and semantic text to reach `4.5:1`, in both themes under normal vision and full-protanopia simulation (Machado 2009, linear RGB). This is a contrast check, **not** proof that sixteen hues are mutually distinguishable. Use labels, matching legend line patterns, direct readouts, and data alternatives; never ask an operator to distinguish series by hue alone.
+Sixteen categorical tokens cover dense router charts. Browser tests require each line to reach `3:1` against canvas and both panel surfaces, and semantic text to reach `4.5:1`, in both themes under normal vision and full-protanopia simulation (Machado 2009, linear RGB). This is a contrast check, **not** proof that sixteen hues are mutually distinguishable. Use labels, matching solid legend samples, direct readouts, and data alternatives; never ask an operator to distinguish series by hue alone.
 
 | Token | Hue Name | Dark (`#111A2E` surf.) | Light (`#FFFFFF` surf.) | Primary Usage & Complementary Pairing |
 | --- | --- | --- | --- | --- |
 | `--chart-1` | Cyan | `#22D3EE` | `#0891B2` | Series 1 · Hardware offload (`HW`) |
 | `--chart-2` | Violet | `#A78BFA` | `#7C3AED` | Series 2 |
 | `--chart-3` | Amber | `#F59E0B` | `#B45309` | Series 3 |
-| `--chart-4` | Emerald | `#34D399` | `#059669` | Series 4 |
+| `--chart-4` | Emerald | `#34D399` | `#059669` | TX / Upload |
 | `--chart-5` | Pink | `#F472B6` | `#DB2777` | Series 5 |
-| `--chart-6` | Blue | `#60A5FA` | `#2563EB` | TX / Upload, dashed |
+| `--chart-6` | Blue | `#60A5FA` | `#2563EB` | RX / Download |
 | `--chart-7` | Rose | `#FB7185` | `#E11D48` | Series 7, not a status signal |
 | `--chart-8` | Yellow | `#FACC15` | `#A16207` | Series 8 |
 | `--chart-9` | Orange | `#FB923C` | `#C2410C` | Software slow path (`SW`) |
@@ -57,19 +57,21 @@ Sixteen categorical tokens cover dense router charts. Browser tests require each
 | `--chart-12` | Lime | `#A3E635` | `#4D7C0F` | Series 12, not a status signal |
 | `--chart-13` | Fuchsia | `#E879F9` | `#A21CAF` | Series 13 |
 | `--chart-14` | Sky | `#38BDF8` | `#0369A1` | Series 14 |
-| `--chart-15` | Coral | `#F87171` | `#B91C1C` | RX / Download, not a status signal |
+| `--chart-15` | Coral | `#F87171` | `#B91C1C` | Series 15, not a status signal |
 | `--chart-16` | Ochre | `#D4A373` | `#92400E` | Series 16 |
 
 **Series Assignment & Color-Blind Safety Rules:**
 - Entities receive deterministic hash-assigned slots with collision resolution so the same interface, VLAN, or client keeps the same color across charts on a page.
-- Receive (`RX` / Download) always takes `--chart-15` (coral); transmit (`TX` / Upload) takes `--chart-6` (blue) with a dashed stroke (`6 4`). The pair stays separable under protanopia, which the cyan/violet pair did not.
-- Multi-line overlays use a repeated solid/dashed/dotted pattern vocabulary with identical line samples in legends. Limit simultaneous lines when these cues no longer separate them clearly; hue count is not a readability budget.
-- Area and firewall-zone shading derive translucent fills via `color-mix(in srgb, var(--chart-N) 14%, transparent)` paired with `1 px` `var(--chart-N)` borders.
+- Receive (`RX` / `DL` / Download) always takes `--chart-rx` (blue, `--chart-6`); transmit (`TX` / `UL` / Upload) takes `--chart-tx` (green, `--chart-4`). Mirrored charts and sparklines place receive above the centerline and transmit below it, with positive rate labels.
+- All data-series strokes and their legend samples are solid. Use readable labels, mirrored position, provider marker shapes, or small multiples rather than dash patterns to distinguish series; hue count is not a readability budget. Dashed thresholds and decorative gridlines remain distinct from measured series.
+- Each line has a very subtle same-hue area toward zero, including single-series charts. Canvas fills fade from at most `12%` opacity to transparent at zero; compact and static SVG fills use `6%` opacity. Mirrored fills close at the centerline, never at the opposite plot edge. Firewall-zone shading uses `color-mix(in srgb, var(--chart-N) 14%, transparent)` with `1 px` `var(--chart-N)` borders.
 
 ### Functional & Structural Chart Tokens
 
 | Token | Dark | Light | Role |
 | --- | --- | --- | --- |
+| `--chart-rx` | `var(--chart-6)` | `var(--chart-6)` | Receive / download, above zero |
+| `--chart-tx` | `var(--chart-4)` | `var(--chart-4)` | Transmit / upload, below zero |
 | `--chart-other` | `#8B95A5` | `#64748B` | Neutral `"Other"` aggregate bucket |
 | `--chart-hw` | `#22D3EE` | `#0891B2` | Hardware-offloaded fast path (Plane A) |
 | `--chart-sw` | `#FB923C` | `#C2410C` | Software / CPU slow path (Plane B) |
@@ -155,8 +157,8 @@ Chart selection and data-integrity rules are defined in [Dashboard Features](das
 - **Theme-specific validation:** Test chart marks against the actual canvas and panel in both light and dark themes. Non-text marks and boundaries meet `3:1` contrast where WCAG SC 1.4.11 applies; chart text meets the text contrast requirements in the palette contract. Color is never the only status or series cue.
 - **Sequential data:** Use the existing `--heat-*` ramp for supported utilization heatmaps, keeping lightness ordered within each theme. Do not use rainbow/jet scales. Heatmap color supports pattern detection; provide a label or exact value where operators need precise lookup.
 - **Typography:** Apply tabular numerals to changing KPI values, axis ticks, tooltip values, and numeric table columns. Keep units in the axis or column heading where practical rather than repeating them in every cell.
-- **Line craft:** Use a visible stroke at the rendered size in both themes. A subtle single-series fill is optional; avoid fills that hide the line or imply more data than was measured. Do not add permanent point markers to dense series unless they carry needed meaning.
-- **Mixed units:** When one chart must carry two units, stack them as lanes in one plot rather than overlaying two y scales: the speed-test chart puts bandwidth above its zero line (ticks left) and latency in a lower lane on its own scale (ticks right), each lane labelled. Individual measurements on such a chart are markers with a per-source shape and color, filled or hollow per reading, never color alone.
+- **Line craft:** Use solid visible strokes with very subtle same-hue fills in both themes, including single-series charts and sparklines. Connect measured points linearly, leave missing values as gaps, and never smooth past or overshoot measured values. Do not add permanent point markers to dense series unless they carry needed meaning.
+- **Mixed units:** Prefer separate charts rather than overlaying two y scales. Speed tests use one mirrored bandwidth chart (blue download above zero, green upload below zero) and a separate ping/jitter chart in milliseconds, both above the provider table. Individual measurements retain per-source marker shapes and filled/hollow distinctions; bandwidth markers use the direction's blue/green color, while latency markers retain provider colors.
 - **Bar craft:** Keep endpoints clear and use restrained corner rounding. Bar spacing and stroke widths are tuned to the viewport and mark count; research examples are starting points, not fixed Carbon tokens.
 - **Layout:** Preserve the existing Carbon-aligned spacing, density, and page hierarchy. Research values such as fixed card radii, chart heights, gutters, or a universal widget count do not override the shared layout tokens or a page's task-specific requirements.
 

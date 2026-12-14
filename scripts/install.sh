@@ -11,6 +11,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
 #   sudo bash scripts/install.sh --no-speedtest          # without the hourly bandwidth tests
+#   sudo bash scripts/install.sh --reset-data            # clear history: start over with an empty vyview.ring
 #   sudo bash scripts/install.sh --uninstall
 
 set -euo pipefail
@@ -26,6 +27,7 @@ PERSIST_UPGRADE=1
 SKIP_NGINX=0
 UPDATE_CHECK=1
 UNINSTALL=0
+RESET_DATA=0
 SPEEDTEST="${VYVIEW_SPEEDTEST:-1}"
 SPEEDTEST_PROVIDERS="${VYVIEW_SPEEDTEST_PROVIDERS:-}"
 SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
@@ -65,13 +67,16 @@ Options:
   --speedtest         Run the bandwidth tests (the default); fails if the selected
                       vyview release has none
   --speedtest-providers <list>
-                      Comma-separated providers: ookla, fast, fastly, cloudflare,
-                      mlab, waveform (default: all but waveform)
+                      Comma-separated providers: ookla, fast, mlab, cloudflare,
+                      fastly, apple, waveform (default: all but waveform)
   --speedtest-interval <dur>
                       Bandwidth test interval, e.g. 1h or 6h (default: 1h)
   --no-update-check   Do not poll GitHub for newer vyview releases
   --no-persist        Do not install /config/user-data upgrade survival hook
   --skip-nginx        Do not modify VyOS service https Nginx configuration
+  --reset-data        Clear retained history and install nothing: stop vyview, move
+                      vyview.ring aside as vyview.ring.<UTC time>.bak, and restart
+                      with an empty ring (pass the same --data-dir as at install)
   --uninstall         Remove vyview services, binary, Nginx snippet, and boot hook
   -h, --help          Show this help
 EOF
@@ -102,12 +107,17 @@ while [ $# -gt 0 ]; do
     --no-persist) PERSIST_UPGRADE=0; shift ;;
     --skip-nginx) SKIP_NGINX=1; shift ;;
     --uninstall)  UNINSTALL=1; shift ;;
+    --reset-data) RESET_DATA=1; shift ;;
     -h|--help)    usage; exit 0 ;;
     *)            die "Unknown option: $1 (use --help)" ;;
   esac
 done
 
-if [ "$UNINSTALL" -eq 0 ]; then
+if [ "$UNINSTALL" -eq 1 ] && [ "$RESET_DATA" -eq 1 ]; then
+  die "--reset-data cannot be combined with --uninstall"
+fi
+
+if [ "$UNINSTALL" -eq 0 ] && [ "$RESET_DATA" -eq 0 ]; then
   if [ -n "${VYVIEW_NETSPEED:-}" ]; then
     warn "VYVIEW_NETSPEED is deprecated and ignored: the bandwidth tests are built into vyview and run by default."
   fi
@@ -120,8 +130,8 @@ if [ "$UNINSTALL" -eq 0 ]; then
     IFS=, read -ra _providers <<<"${SPEEDTEST_PROVIDERS},"
     for _p in "${_providers[@]}"; do
       case "$_p" in
-        ookla|fast|fastly|cloudflare|mlab|waveform) ;;
-        *) die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (unknown provider '${_p}'; expected ookla, fast, fastly, cloudflare, mlab, waveform)" ;;
+        ookla|fast|fastly|cloudflare|mlab|apple|waveform) ;;
+        *) die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (unknown provider '${_p}'; expected ookla, fast, mlab, cloudflare, fastly, apple, waveform)" ;;
       esac
     done
   fi
@@ -218,6 +228,53 @@ do_uninstall() {
 
 if [ "$UNINSTALL" -eq 1 ]; then
   do_uninstall
+fi
+
+# The ring is moved aside rather than deleted so the old history stays recoverable.
+# A process that still holds it open would keep writing to the moved file, so the
+# reset refuses while any does.
+ring_holders() {
+  local fd pids=""
+  for fd in /proc/[0-9]*/fd/*; do
+    if [ "$fd" -ef "$1" ]; then
+      fd="${fd#/proc/}"
+      pids="${pids:+$pids }${fd%%/*}"
+    fi
+  done
+  printf '%s' "$pids"
+}
+
+do_reset_data() {
+  local ddir ring backup
+  local was_active=0
+  ddir="$(detect_data_dir)"
+  ring="$ddir/vyview.ring"
+  [ -f "$ring" ] || die "No datastore at $ring (pass the same --data-dir as at install)."
+  backup="$ring.$(date -u +%Y%m%dT%H%M%SZ).bak"
+  [ ! -e "$backup" ] || die "Backup $backup already exists; try again in a second."
+  if systemctl is-active --quiet vyview.service; then
+    was_active=1
+    systemctl stop vyview.service
+  fi
+  local holders
+  holders="$(ring_holders "$ring")"
+  if [ -n "$holders" ]; then
+    [ "$was_active" -eq 0 ] || systemctl start vyview.service
+    die "$ring is still open by PID(s) $holders, which vyview.service does not manage. Stop the service that runs them and try again."
+  fi
+  mv -- "$ring" "$backup"
+  log "Moved $ring to $backup. Delete it when no longer needed."
+  if [ "$was_active" -eq 1 ]; then
+    systemctl start vyview.service
+    log "vyview restarted with an empty datastore: all retained metrics are cleared."
+  else
+    log "vyview.service is not running; it creates an empty datastore on its next start."
+  fi
+  exit 0
+}
+
+if [ "$RESET_DATA" -eq 1 ]; then
+  do_reset_data
 fi
 
 TMPDIR="$(mktemp -d)"
@@ -741,7 +798,7 @@ main() {
     log "Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
     if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
-      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,cloudflare,mlab} every ${SPEEDTEST_INTERVAL:-1h} once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
+      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,mlab,cloudflare,fastly,apple}; empty history starts an immediate sweep with 2m cooldowns, then one provider every ${SPEEDTEST_INTERVAL:-1h}, once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
     fi
   else
     warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30"

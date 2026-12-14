@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -21,7 +22,74 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"golang.org/x/net/http2"
 )
+
+func TestHTTP2AdvertisesMultiGigabitReceiveCredit(t *testing.T) {
+	window := make(chan uint32, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.EnableHTTP2 = true
+	server.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		"h2": func(_ *http.Server, c *tls.Conn, _ http.Handler) {
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(5 * time.Second))
+			preface := make([]byte, len(http2.ClientPreface))
+			if _, err := io.ReadFull(c, preface); err != nil {
+				t.Error(err)
+				return
+			}
+			framer := http2.NewFramer(c, c)
+			for {
+				frame, err := framer.ReadFrame()
+				if err != nil {
+					return
+				}
+				switch f := frame.(type) {
+				case *http2.SettingsFrame:
+					if !f.IsAck() {
+						if size, ok := f.Value(http2.SettingInitialWindowSize); ok {
+							window <- size
+						}
+						framer.WriteSettings()
+						framer.WriteSettingsAck()
+					}
+				case *http2.HeadersFrame:
+					framer.WriteHeaders(http2.HeadersFrameParam{
+						StreamID: f.StreamID, EndHeaders: true, EndStream: true,
+						BlockFragment: []byte{0x88}, // HPACK :status 200.
+					})
+					return
+				}
+			}
+		},
+	}
+	server.StartTLS()
+	defer server.Close()
+	cfg := DefaultConfig()
+	client, err := newHTTPClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
+	defer client.CloseIdleConnections()
+	resp, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	// A 5 Gb/s stream at 50 ms RTT needs at least this bandwidth-delay product.
+	const bdp = 5_000_000_000 / 8 / 20
+	select {
+	case size := <-window:
+		if size < bdp {
+			t.Fatalf("HTTP/2 stream credit = %d bytes; need >= %d for 5 Gb/s at 50 ms RTT", size, bdp)
+		}
+	default:
+		t.Fatal("client did not advertise stream receive credit")
+	}
+}
 
 type observedRequest struct {
 	Method        string

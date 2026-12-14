@@ -748,6 +748,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 			Description: "Appearance preferences for this browser view.",
 			Source:      "Local preferences",
 			Sections:    []demo.Section{{ID: "display", Title: "Display"}},
+			DataStore:   p.dataStore(),
 		}, nil
 	default:
 		return demo.Page{}, demo.ErrNotFound

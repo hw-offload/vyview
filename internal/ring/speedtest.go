@@ -55,6 +55,24 @@ func (p *ProviderSpeed) field(name string) *float64 {
 	}
 }
 
+// HasSpeedMeasurements reports whether any retained run measured bandwidth.
+// Failed runs and latency-only samples do not seed bandwidth history.
+func (s *Store) HasSpeedMeasurements() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.speed {
+		if speedValue(p.DownBps, "bps") || speedValue(p.UpBps, "bps") {
+			return true
+		}
+		for _, provider := range p.Providers {
+			if speedValue(provider.DownBps, "bps") || speedValue(provider.UpBps, "bps") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NullableSeries is the /api/series shape for sparse metrics: JSON null marks a gap.
 type NullableSeries struct {
 	Metric     string         `json:"metric"`
@@ -123,10 +141,10 @@ type speedField struct {
 }
 
 var speedFields = []speedField{
-	{"download", "Download", "bps", "", "--chart-15", nil, false, func(p ProviderSpeed) float64 { return p.DownBps }},
-	{"upload", "Upload", "bps", "", "--chart-6", []float64{6, 4}, true, func(p ProviderSpeed) float64 { return p.UpBps }},
+	{"download", "Download", "bps", "", "--chart-rx", nil, false, func(p ProviderSpeed) float64 { return p.DownBps }},
+	{"upload", "Upload", "bps", "", "--chart-tx", nil, true, func(p ProviderSpeed) float64 { return p.UpBps }},
 	{"ping", "Ping", "ms", "ms", "--chart-10", nil, false, func(p ProviderSpeed) float64 { return p.LatencyMs }},
-	{"jitter", "Jitter", "ms", "ms", "--chart-11", []float64{2, 3}, true, func(p ProviderSpeed) float64 { return p.JitterMs }},
+	{"jitter", "Jitter", "ms", "ms", "--chart-11", nil, true, func(p ProviderSpeed) float64 { return p.JitterMs }},
 }
 
 // speedMarks gives each known provider a fixed color and shape, so a dot

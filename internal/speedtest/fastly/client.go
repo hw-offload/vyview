@@ -117,6 +117,14 @@ func newTransport(cfg Config) (http.RoundTripper, error) {
 		MaxResponseHeaderBytes: 64 << 10,
 		TLSClientConfig:        tlsConfig,
 		Protocols:              protocols,
+		// The default 4 MiB stream window caps a serial download near
+		// 1.3 Gbit/s at 25 ms RTT. Allow a 10 Gbit/s bandwidth-delay
+		// product without changing the HowFastly payloads or concurrency,
+		// and bound aggregate buffered data across the loaded ping stream.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream:     32 << 20,
+			MaxReceiveBufferPerConnection: 32 << 20,
+		},
 	}
 	return transport, nil
 }

@@ -11,7 +11,11 @@ import (
 
 func TestSelect(t *testing.T) {
 	defaults, err := Select("")
-	if err != nil || len(defaults) != 5 || defaults[0].Name != "ookla" || defaults[4].Name != "mlab" {
+	var names []string
+	for _, p := range defaults {
+		names = append(names, p.Name)
+	}
+	if err != nil || strings.Join(names, ",") != "ookla,fast,mlab,cloudflare,fastly,apple" {
 		t.Fatalf("default providers = %+v (%v)", defaults, err)
 	}
 	for _, p := range All() {
