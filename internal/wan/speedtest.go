@@ -35,7 +35,7 @@ type SpeedResult struct {
 
 // Usable reports whether the result carries a measurement worth charting.
 func (r SpeedResult) Usable() bool {
-	return (r.Status == "complete" || r.Status == "partial") && (r.DownBps > 0 || r.UpBps > 0)
+	return r.StopReason != "rate_limited" && (r.Status == "complete" || r.Status == "partial") && (r.DownBps > 0 || r.UpBps > 0)
 }
 
 // SpeedRun is one scheduled slot: the one provider measured in it.
@@ -126,10 +126,32 @@ type SpeedStatus struct {
 	Last         map[string]time.Time // last attempt per provider, measured or restored
 	Upcoming     map[string]time.Time // projected next run per provider
 	Initializing bool                 // attempting each provider once to seed empty history
+	// RunNow holds, per provider, why an on-demand run cannot start now; nil
+	// when it can. It is nil when the scheduler is not running.
+	RunNow map[string]error
 }
 
-// InitialCooldown leaves the link idle between attempts in the initial sweep.
+// InitialCooldown leaves the link idle between attempts in the initial sweep,
+// and between any run and an on-demand run.
 const InitialCooldown = 2 * time.Minute
+
+// Reasons RunNow refuses a run.
+var (
+	ErrSpeedTestsOff    = errors.New("speed tests are off")
+	ErrUnknownProvider  = errors.New("unknown speed-test provider")
+	ErrSpeedTestBusy    = errors.New("another speed test is running")
+	ErrSpeedTestOffline = errors.New("waiting for an internet connection")
+)
+
+// WaitError reports that a run may not start before Until.
+type WaitError struct {
+	Reason string
+	Until  time.Time
+}
+
+func (e *WaitError) Error() string {
+	return e.Reason + " until " + e.Until.UTC().Format("15:04:05") + " UTC"
+}
 
 // Internet checks before a run: the whole check, and each connection attempt.
 const (
@@ -155,8 +177,11 @@ type SpeedTester struct {
 	mu      sync.Mutex
 	status  SpeedStatus
 	kick    chan struct{}
+	manual  chan string
 	looping bool
 	initial []speedtest.Provider // remaining providers in the initial sweep
+	// onDemand marks Running as a Run now request, which takes no rotation slot.
+	onDemand bool
 }
 
 // NewSpeedTester schedules providers, the defaults when empty, every interval.
@@ -234,7 +259,58 @@ func (t *SpeedTester) Status() SpeedStatus {
 	st.Recent = maps.Clone(t.status.Recent)
 	st.Last = maps.Clone(t.status.Last)
 	st.Upcoming = t.upcoming()
+	if t.looping {
+		now := time.Now()
+		st.RunNow = make(map[string]error, len(t.Providers))
+		for _, p := range t.Providers {
+			st.RunNow[p.Name] = t.runBlocked(p.Name, now)
+		}
+	}
 	return st
+}
+
+// runBlocked returns why provider name cannot start on demand at now, or nil.
+// It enforces one run at a time, the provider's MinInterval, and a server's
+// Retry-After. Scheduled runs keep their own gap after a manual one. t.mu is held.
+func (t *SpeedTester) runBlocked(name string, now time.Time) error {
+	if !t.looping || len(t.Providers) == 0 {
+		return ErrSpeedTestsOff
+	}
+	if !slices.ContainsFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name }) {
+		return ErrUnknownProvider
+	}
+	if t.status.Running != "" || len(t.manual) > 0 {
+		return ErrSpeedTestBusy
+	}
+	if t.status.Offline != "" {
+		return ErrSpeedTestOffline
+	}
+	if due := t.status.Due[name]; now.Before(due) {
+		return &WaitError{Reason: name + " limits how often it may run", Until: due}
+	}
+	return nil
+}
+
+// RunNow asks the scheduler to measure provider name immediately, outside the
+// rotation: scheduled slots and the rotation order stay as they were. It
+// returns why the run cannot start, or nil once it is queued; the run itself
+// still waits for a successful internet check.
+func (t *SpeedTester) RunNow(name string) error {
+	if t == nil {
+		return ErrSpeedTestsOff
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.runBlocked(name, time.Now()); err != nil {
+		return err
+	}
+	select {
+	case t.manual <- name:
+		t.status.Running, t.onDemand = name, true
+		return nil
+	default:
+		return ErrSpeedTestBusy
+	}
 }
 
 // RanAt records that provider name was attempted at. The rotation runs the
@@ -298,24 +374,41 @@ func (t *SpeedTester) upcoming() map[string]time.Time {
 	}
 	slot := t.status.Next
 	initial := slices.Clone(t.initial)
-	if t.status.Running != "" {
+	// step mirrors Run: cooldowns inside the sweep, then Interval boundaries.
+	step := func(slot time.Time, sweepSlot bool) time.Time {
+		switch {
+		case len(initial) > 0:
+			return slot.Add(InitialCooldown)
+		case sweepSlot:
+			return SlotAt(slot.Add(InitialCooldown), t.Interval)
+		default:
+			return SlotAt(slot.Add(time.Nanosecond), t.Interval)
+		}
+	}
+	if t.status.Running != "" && t.onDemand {
+		// A manual run during the sweep counts as that provider's sweep run.
+		running := func(p speedtest.Provider) bool { return p.Name == t.status.Running }
+		if slices.ContainsFunc(initial, running) {
+			if initial = slices.DeleteFunc(initial, running); len(initial) == 0 {
+				slot = SlotAt(later(slot, time.Now().Add(InitialCooldown)), t.Interval)
+			}
+		}
+	} else if t.status.Running != "" {
 		// The current slot is taken; Next moves on once the run ends.
+		sweepSlot := len(initial) > 0
 		initial = slices.DeleteFunc(initial, func(p speedtest.Provider) bool { return p.Name == t.status.Running })
 		if now := time.Now(); slot.Before(now) {
 			slot = now
 		}
 		last[t.status.Running] = slot
-		gap := t.Interval
-		if len(initial) > 0 {
-			gap = InitialCooldown
-		}
-		slot = slot.Add(gap)
+		slot = step(slot, sweepSlot)
 	}
 	out := make(map[string]time.Time, len(t.Providers))
 	for n := 0; n < 4*len(t.Providers) && len(out) < len(t.Providers); n++ {
 		providers := t.Providers
 		order := last
-		if len(initial) > 0 {
+		sweepSlot := len(initial) > 0
+		if sweepSlot {
 			providers = initial
 			order = nil
 		}
@@ -328,29 +421,26 @@ func (t *SpeedTester) upcoming() map[string]time.Time {
 			if p.MinInterval > 0 {
 				due[p.Name] = slot.Add(p.MinInterval)
 			}
-			if len(initial) > 0 {
+			if sweepSlot {
 				initial = slices.Delete(initial, i, i+1)
 			}
 		}
-		gap := t.Interval
-		if len(initial) > 0 {
-			gap = InitialCooldown
-		}
-		slot = slot.Add(gap)
+		slot = step(slot, sweepSlot)
 	}
 	return out
 }
 
-// KickFirstRun starts the scheduled first run now if Run is waiting for it.
-// It never adds a run: once any run has finished or one is measuring, it does
-// nothing, and while the last internet check failed it leaves the retries to Run.
+// KickFirstRun starts the initial sweep now if Run is waiting for it. It never
+// adds a run: with retained history (no sweep), once any run has finished or
+// one is measuring, it does nothing, so the hourly grid is never moved; while
+// the last internet check failed it leaves the retries to Run.
 func (t *SpeedTester) KickFirstRun() bool {
 	if t == nil {
 		return false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.looping || t.status.HasRun || t.status.Running != "" || t.status.Offline != "" || len(t.Providers) == 0 {
+	if !t.looping || len(t.initial) == 0 || t.status.HasRun || t.status.Running != "" || t.status.Offline != "" || len(t.Providers) == 0 {
 		return false
 	}
 	i := pick(t.Providers, t.status.Last, t.status.Due, time.Now())
@@ -367,23 +457,27 @@ func (t *SpeedTester) KickFirstRun() bool {
 }
 
 // Run waits FirstDelay, or until KickFirstRun, then measures until ctx ends.
-// InitialSweep uses a completion-to-start cooldown before the regular Interval.
-// A due run waits for an internet connection, checking every Retry; the schedule
-// then continues from the delayed run.
+// InitialSweep uses a completion-to-start cooldown between providers. After
+// the first measurements, scheduled runs start on Interval boundaries (the top
+// of each hour by default): the first boundary at least InitialCooldown after
+// the sweep, then every Interval. A due run waits for an internet connection,
+// checking every Retry, and the schedule resumes at the next boundary. Run now
+// requests never move a slot.
 func (t *SpeedTester) Run(ctx context.Context) {
 	if t == nil || t.Interval <= 0 || ctx.Err() != nil {
 		return
 	}
 	kick := make(chan struct{}, 1)
+	manual := make(chan string, 1)
 	t.mu.Lock()
-	t.kick, t.looping = kick, true
+	t.kick, t.manual, t.looping = kick, manual, true
 	if t.InitialSweep {
 		t.initial = slices.Clone(t.Providers)
 	}
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
-		t.looping, t.status.Running = false, ""
+		t.looping, t.status.Running, t.onDemand = false, "", false
 		t.mu.Unlock()
 	}()
 	next := time.Now().Add(t.FirstDelay)
@@ -403,6 +497,19 @@ func (t *SpeedTester) Run(ctx context.Context) {
 				continue
 			}
 			next = time.Now()
+		case name := <-manual:
+			timer.Stop()
+			sweeping := t.Status().Initializing
+			t.runManual(ctx, name)
+			if ctx.Err() != nil {
+				return
+			}
+			if sweeping && !t.Status().Initializing {
+				// The manual run was the last provider the sweep still needed.
+				next = t.notBeforeDue(SlotAt(later(next, time.Now().Add(InitialCooldown)), t.Interval))
+				log.Printf("WAN speed tests: initial sweep finished; one every %s from %s", t.Interval, next.UTC().Format("15:04 UTC"))
+			}
+			continue
 		}
 		if !t.online(ctx) {
 			if ctx.Err() != nil {
@@ -414,19 +521,19 @@ func (t *SpeedTester) Run(ctx context.Context) {
 		initial := t.Status().Initializing
 		run := t.RunOnce(ctx)
 		if initial && len(run.Results) > 0 {
-			gap := t.Interval
 			if t.Status().Initializing {
-				gap = InitialCooldown
-			} else {
-				log.Printf("WAN speed tests: initial sweep finished; resuming one every %s", t.Interval)
+				next = t.notBeforeDue(run.Done.Add(InitialCooldown))
+				continue
 			}
-			next = run.Done.Add(gap)
+			next = t.notBeforeDue(SlotAt(run.Done.Add(InitialCooldown), t.Interval))
+			log.Printf("WAN speed tests: initial sweep finished; one every %s from %s", t.Interval, next.UTC().Format("15:04 UTC"))
 			continue
 		}
-		next = next.Add(t.Interval)
-		if now := time.Now(); next.Before(now) {
-			next = now.Add(t.Interval)
+		next = SlotAt(next.Add(time.Nanosecond), t.Interval)
+		if now := time.Now(); !next.After(now) {
+			next = SlotAt(now, t.Interval)
 		}
+		next = t.notBeforeDue(next)
 	}
 }
 
@@ -447,7 +554,7 @@ func (t *SpeedTester) online(ctx context.Context) bool {
 	was := t.status.Offline
 	t.status.Offline = reason
 	if reason != "" {
-		t.status.Running = ""
+		t.status.Running, t.onDemand = "", false
 	}
 	t.mu.Unlock()
 	switch {
@@ -464,6 +571,88 @@ func (t *SpeedTester) retry() time.Duration {
 		return t.Retry
 	}
 	return time.Minute
+}
+
+type retryAfterError interface {
+	RetryAfterUntil(time.Time) (time.Time, bool)
+}
+
+func retryAfterUntil(err error, now time.Time) (time.Time, bool) {
+	var retry retryAfterError
+	if !errors.As(err, &retry) {
+		return time.Time{}, false
+	}
+	return retry.RetryAfterUntil(now)
+}
+
+// holdUntil keeps p, and every provider sharing its limitGroup, from
+// running before until, as a server's Retry-After asks. Other providers keep
+// their turns. t.mu is held.
+func (t *SpeedTester) holdUntil(p speedtest.Provider, until time.Time) {
+	group := limitGroup(p)
+	for _, q := range t.Providers {
+		if q.Name != p.Name && (group == "" || limitGroup(q) != group) {
+			continue
+		}
+		if t.status.Due == nil {
+			t.status.Due = map[string]time.Time{}
+		}
+		if until.After(t.status.Due[q.Name]) {
+			t.status.Due[q.Name] = until
+		}
+	}
+}
+
+func limitGroup(p speedtest.Provider) string {
+	if p.LimitGroup != "" {
+		return p.LimitGroup
+	}
+	if host, _, err := net.SplitHostPort(p.Endpoint); err == nil {
+		return host
+	}
+	return p.Endpoint
+}
+
+// notBeforeDue moves next to the first slot at which a provider may run when
+// every provider that could take it is still held by its MinInterval or a
+// Retry-After. During the initial sweep that is the earliest due time itself.
+func (t *SpeedTester) notBeforeDue(next time.Time) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	providers := t.Providers
+	order := t.status.Last
+	if len(t.initial) > 0 {
+		providers, order = t.initial, nil
+	}
+	if len(providers) == 0 || pick(providers, order, t.status.Due, next) >= 0 {
+		return next
+	}
+	var earliest time.Time
+	for _, p := range providers {
+		if due := t.status.Due[p.Name]; earliest.IsZero() || due.Before(earliest) {
+			earliest = due
+		}
+	}
+	if !earliest.After(next) {
+		return next
+	}
+	if len(t.initial) > 0 {
+		return earliest
+	}
+	return SlotAt(earliest, t.Interval)
+}
+
+// SlotAt returns the first Interval boundary at or after at. Boundaries count
+// from the zero time, so an hourly interval lands on the top of each UTC hour.
+func SlotAt(at time.Time, interval time.Duration) time.Time {
+	if interval <= 0 {
+		return at
+	}
+	slot := at.Truncate(interval)
+	if slot.Before(at) {
+		slot = slot.Add(interval)
+	}
+	return slot
 }
 
 // RunOnce measures the provider whose turn it is and reports the run to
@@ -485,10 +674,49 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 		return run
 	}
 	p := providers[i]
-	t.status.Running = p.Name
+	t.status.Running, t.onDemand = p.Name, false
 	t.ranAt(p.Name, started)
 	t.mu.Unlock()
+	return t.measure(ctx, p, run)
+}
 
+// runManual measures a provider queued by RunNow once the internet check
+// passes. It records the provider's MinInterval but not its turn in the
+// rotation, so the schedule is unchanged. During the initial sweep it counts
+// as that provider's sweep run, so the provider is not measured twice.
+func (t *SpeedTester) runManual(ctx context.Context, name string) {
+	if !t.online(ctx) {
+		return
+	}
+	run := SpeedRun{At: time.Now().UTC()}
+	t.mu.Lock()
+	i := slices.IndexFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name })
+	// A scheduled run may have taken the slot while this request was queued.
+	blocked := i < 0 || ctx.Err() != nil || run.At.Before(t.status.Due[name])
+	if blocked {
+		t.status.Running, t.onDemand = "", false
+		t.mu.Unlock()
+		log.Printf("WAN speed tests: on-demand %s run dropped; its provider limits no longer allow it", name)
+		return
+	}
+	p := t.Providers[i]
+	t.status.Running, t.onDemand = p.Name, true
+	if slices.ContainsFunc(t.initial, func(q speedtest.Provider) bool { return q.Name == p.Name }) {
+		t.ranAt(p.Name, run.At)
+	}
+	if p.MinInterval > 0 {
+		if t.status.Due == nil {
+			t.status.Due = map[string]time.Time{}
+		}
+		t.status.Due[p.Name] = run.At.Add(p.MinInterval + rand.N(p.MinInterval/2+1))
+	}
+	t.mu.Unlock()
+	log.Printf("WAN speed tests: on-demand %s run started", p.Name)
+	t.measure(ctx, p, run)
+}
+
+// measure runs p, records its result and reports the run to OnRun.
+func (t *SpeedTester) measure(ctx context.Context, p speedtest.Provider, run SpeedRun) SpeedRun {
 	timeout := p.Timeout
 	if timeout <= 0 {
 		timeout = speedtest.DefaultTimeout
@@ -503,15 +731,19 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	if timedOut && !res.Usable() {
 		res.Detail = "Timed out after " + timeout.String()
 	}
+	retryUntil, hasRetry := retryAfterUntil(err, time.Now())
 	run.Results = append(run.Results, res)
 	run.Done = time.Now().UTC()
 
 	t.mu.Lock()
+	if hasRetry {
+		t.holdUntil(p, retryUntil)
+	}
 	if t.status.Recent == nil {
 		t.status.Recent = map[string]SpeedResult{}
 	}
 	t.status.Recent[p.Name] = res
-	t.status.Running = ""
+	t.status.Running, t.onDemand = "", false
 	t.status.HasRun = true
 	t.status.Latest = run
 	t.initial = slices.DeleteFunc(t.initial, func(p speedtest.Provider) bool { return p.Name == res.Provider })
@@ -520,4 +752,11 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 		t.OnRun(run)
 	}
 	return run
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }

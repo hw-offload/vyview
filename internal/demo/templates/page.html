@@ -70,7 +70,7 @@
           <nav class="range" aria-label="Chart range">{{range .Options}}<a href="{{.Href}}" {{if .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
         </div>
         <h3 id="bandwidth-chart-title">Upload / Download</h3>
-        <p class="muted">Upload above zero · Download below zero</p>
+        <p class="muted">Download above zero · Upload below zero</p>
         <vy-chart id="bandwidth-chart" role="group" aria-labelledby="bandwidth-chart-title" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="speed" data-unit="bps" data-height="220">
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
@@ -84,7 +84,9 @@
           <h2 id="bandwidth-title">Bandwidth by provider</h2><span class="source">{{len .Records}} providers</span>
         </div>
         {{with .TabNote}}<p class="muted" role="status">{{.}}</p>{{end}}
-        {{if .Records}}<div class="table-wrap iface-table-wrap" tabindex="0" role="region" aria-label="Provider results">
+        {{if .Records}}<p class="muted">Run now starts that test on the router immediately; the rotation keeps its schedule. Provider links open a browser test that runs on your device.</p>
+        <p class="bw-run-status" role="status" aria-live="polite" data-speedtest-status data-csrf="{{.LogoutCSRF}}"></p>
+        <div class="table-wrap iface-table-wrap" tabindex="0" role="region" aria-label="Provider results">
           <table class="iface-table">
             <thead>
               <tr>
@@ -92,25 +94,28 @@
               </tr>
             </thead>
             <tbody>
-              {{range .Records}}
+              {{range .Records}}{{$provider := .BandwidthProvider}}
               <tr class="iface-row depth-0">
                 <th scope="row" class="tree-cell tree-depth-0">
                   <div class="tree-box">
                     <div class="iface-name-line">
-                      <span class="mono bw-name">{{.Name}}</span>
-                      {{$state := `unknown`}}{{if eq .Status `Complete`}}{{$state = `ok`}}{{else if eq .Status `Partial`}}{{$state = `info`}}{{else if eq .Status `Failed`}}{{$state = `warning`}}{{end}}
-                      <span class="iface-type-label">- {{template "status-icon" $state}} {{.Status}}</span>
+                      {{if $provider.URL}}<a class="bw-name" href="{{$provider.URL}}" target="_blank" rel="noopener noreferrer">{{$provider.Name}}</a>{{else}}<span class="bw-name">{{$provider.Name}}</span>{{end}}
                     </div>
-                    {{with .Detail}}<div class="iface-sub">{{.}}</div>{{end}}
+                    {{with .Detail}}<div class="iface-sub bw-detail">{{.}}</div>{{end}}
                   </div>
                 </th>
                 {{range .Values}}<td class="mono">{{.}}</td>{{end}}
                 <td class="mono bw-when">{{if .LastISO}}<time datetime="{{.LastISO}}">{{.LastTest}}</time>{{else if .LastTest}}{{.LastTest}}{{else}}<span class="muted">Never</span>{{end}}</td>
                 <td class="mono bw-when">{{if .NextISO}}<time datetime="{{.NextISO}}" data-countdown>{{.NextIn}}</time>{{else if .NextIn}}{{.NextIn}}{{else}}<span class="muted">—</span>{{end}}</td>
+                <td class="bw-run">{{if eq .RunState `ready`}}<button type="button" class="bw-run-button" data-speedtest-run="{{.ID}}"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Run now<span class="sr-only"> {{$provider.Name}}</span></button>
+                  {{- else if eq .RunState `measuring`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-refresh"></use></svg>Measuring<span class="sr-only"> {{$provider.Name}}</span></button>
+                  {{- else if eq .RunState `busy`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Another test is running<span class="sr-only"> {{$provider.Name}}</span></button>
+                  {{- else if eq .RunState `blocked`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Run now<span class="sr-only"> {{$provider.Name}}</span></button><div class="iface-sub bw-run-note">{{.RunNote}}</div>
+                  {{- else}}<span class="muted">—</span>{{end}}</td>
                 <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}">
                   {{if .TXLine}}
                   <div class="btop-tp">
-                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{.Name}} bandwidth history, {{len .Spark}} {{if eq (len .Spark) 1}}run{{else}}runs{{end}}">
+                    <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{$provider.Name}} bandwidth history, {{len .Spark}} {{if eq (len .Spark) 1}}run{{else}}runs{{end}}">
                       <line class="btop-centerline" x1="0" y1="20" x2="120" y2="20" vector-effect="non-scaling-stroke"></line>
                       <path class="btop-tx-area" d="{{.TXArea}}"></path>
                       <path class="btop-tx-line" d="{{.TXLine}}" vector-effect="non-scaling-stroke"></path>

@@ -63,6 +63,47 @@ document.addEventListener('click', async (event) => {
   }
 })
 
+function setRunLabel(button, icon, label) {
+  button.querySelector('use')?.setAttribute('href', icon)
+  const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
+  if (text) text.textContent = label
+}
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-speedtest-run]')
+  if (!button || button.disabled) return
+  const status = document.querySelector('[data-speedtest-status]')
+  const provider = button.dataset.speedtestRun
+  const name = button.querySelector('.sr-only')?.textContent.trim() || provider
+  // Show the run as started at once; the next live re-render brings the server's state.
+  const others = [...document.querySelectorAll('button[data-speedtest-run]')].filter((other) => other !== button && !other.disabled)
+  button.disabled = true
+  setRunLabel(button, '#icon-refresh', 'Measuring')
+  for (const other of others) {
+    other.disabled = true
+    setRunLabel(other, '#icon-play', 'Another test is running')
+  }
+  if (status) status.textContent = `Starting ${name}…`
+  try {
+    const response = await fetch('/api/speedtest/run', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Vyview-Action': 'speedtest', 'X-CSRF-Token': status?.dataset.csrf || '' },
+      body: JSON.stringify({ provider }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`)
+    if (status) status.textContent = `${name} is measuring now. Results appear here when it finishes.`
+  } catch (error) {
+    for (const other of [button, ...others]) {
+      if (!other.isConnected) continue
+      other.disabled = false
+      setRunLabel(other, '#icon-play', 'Run now')
+    }
+    if (status) status.textContent = error instanceof Error && error.message ? error.message : 'Unable to start the speed test.'
+  }
+})
+
 let configQuery = ''
 let openBeforeFind = null
 function refreshConfigFind() {
@@ -339,6 +380,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
             cur.dataset.range === next.dataset.range) {
           continue
         }
+        // The speed-test status line belongs to the last Run now click, not to the server render.
+        if (cur.hasAttribute('data-speedtest-status')) continue
         // Async sections own their content after the first fetch; a re-render only has the placeholder.
         if (cur.dataset.asyncSrc && cur.dataset.asyncSrc === next.dataset.asyncSrc) continue
         // Preserve active form inputs so typing or column toggles never reset.

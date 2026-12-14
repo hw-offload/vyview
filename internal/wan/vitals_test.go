@@ -104,7 +104,7 @@ func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
 			<-release
 			return fastlyComplete(ctx, sink)
 		}}}, time.Hour)
-	tester.FirstDelay = 2 * time.Hour
+	tester.FirstDelay, tester.InitialSweep = 2*time.Hour, true
 	tester.OnRun = func(r SpeedRun) { ran <- r }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -127,11 +127,12 @@ func TestServiceVitalsStartsFirstSpeedRunNow(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("first run did not finish")
 	}
-	waitUntil(t, "next run scheduled from the opened run", func() bool {
-		return tester.Status().Next.Before(opened.Add(time.Hour + time.Second))
+	slot := SlotAt(opened.Add(time.Nanosecond), time.Hour)
+	waitUntil(t, "next run scheduled on the hour after the opened run", func() bool {
+		return !tester.Status().Next.After(slot)
 	})
-	if next := tester.Status().Next; next.Before(opened.Add(time.Hour - time.Second)) {
-		t.Fatalf("next run %s, want one interval after %s", next, opened)
+	if next := tester.Status().Next; !next.Equal(slot) && !next.Equal(slot.Add(time.Hour)) {
+		t.Fatalf("next run %s, want the top of the hour after %s", next, opened)
 	}
 	if v := svc.Vitals(context.Background()); !v.Speed.HasRun || v.Speed.Running != "" {
 		t.Fatalf("after the first run = %+v", v.Speed)

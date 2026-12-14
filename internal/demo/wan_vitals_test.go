@@ -77,7 +77,7 @@ func TestWANBandwidthTabShowsEveryProvider(t *testing.T) {
 	}
 
 	body := get("/internet?tab=bandwidth&scenario=normal")
-	for _, want := range []string{"ookla", "fast", "fastly", "cloudflare", "mlab", "waveform", "Download", "Upload", "Ping", "Jitter", "918 Mb/s", "0.350 ms", "Run at 14:00 UTC"} {
+	for _, want := range []string{"Speedtest by Ookla", "FAST.com", "HowFastly", "Cloudflare Speed Test", "M-Lab Speed Test", "Apple Network Quality", "Download", "Upload", "Ping", "Jitter", "918 Mb/s", "0.350 ms", "Run at 14:00 UTC"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("bandwidth tab missing %q", want)
 		}
@@ -89,8 +89,8 @@ func TestWANBandwidthTabShowsEveryProvider(t *testing.T) {
 		t.Error("bandwidth tab must not carry the vitals region or the old history chart")
 	}
 
-	if body := get("/internet?tab=bandwidth&scenario=warning"); !strings.Contains(body, "Failed") || !strings.Contains(body, "maximum total payload bytes reached") {
-		t.Error("warning scenario must show the failed provider and its cause")
+	if body := get("/internet?tab=bandwidth&scenario=warning"); !strings.Contains(body, "maximum total payload bytes reached") {
+		t.Error("warning scenario must show the failed provider's cause")
 	}
 	body = get("/internet?tab=bandwidth&scenario=unavailable")
 	if !strings.Contains(body, "This fixture source is unavailable.") || strings.Contains(body, `class="btop-spark"`) {
@@ -106,7 +106,7 @@ func (bandwidthChartProvider) Page(ctx context.Context, path, rangeID, scenario 
 	page, err := (Fixtures{}).Page(ctx, path, "24h", "normal")
 	if path == "/internet" {
 		page.Series = map[string]*Series{"bandwidth": {
-			Title: "Speed tests · 24 h mean and every test", Metric: "wan:speedtest",
+			Title: "Speed tests · JMA(10) average and every test", Metric: "wan:speedtest",
 			Unit: "bps", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"},
 		}}
 	}

@@ -67,8 +67,8 @@ Options:
   --speedtest         Run the bandwidth tests (the default); fails if the selected
                       vyview release has none
   --speedtest-providers <list>
-                      Comma-separated providers: ookla, fast, mlab, cloudflare,
-                      fastly, apple, waveform (default: all but waveform)
+                      Comma-separated providers: ookla, fast, fastly, apple,
+                      mlab, cloudflare, waveform (default: all but waveform)
   --speedtest-interval <dur>
                       Bandwidth test interval, e.g. 1h or 6h (default: 1h)
   --no-update-check   Do not poll GitHub for newer vyview releases
@@ -131,7 +131,7 @@ if [ "$UNINSTALL" -eq 0 ] && [ "$RESET_DATA" -eq 0 ]; then
     for _p in "${_providers[@]}"; do
       case "$_p" in
         ookla|fast|fastly|cloudflare|mlab|apple|waveform) ;;
-        *) die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (unknown provider '${_p}'; expected ookla, fast, mlab, cloudflare, fastly, apple, waveform)" ;;
+        *) die "Invalid --speedtest-providers: $SPEEDTEST_PROVIDERS (unknown provider '${_p}'; expected ookla, fast, fastly, apple, mlab, cloudflare, waveform)" ;;
       esac
     done
   fi
@@ -798,7 +798,7 @@ main() {
     log "Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active."
     log "Open https://<router-ip>/ and sign in with your VyOS credentials."
     if [ "$SPEEDTEST_BUILTIN" -eq 1 ] && [ "$SPEEDTEST" -eq 1 ]; then
-      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,mlab,cloudflare,fastly,apple}; empty history starts an immediate sweep with 2m cooldowns, then one provider every ${SPEEDTEST_INTERVAL:-1h}, once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
+      log "Bandwidth tests: ${SPEEDTEST_PROVIDERS:-ookla,fast,fastly,apple,mlab,cloudflare}; empty history starts an immediate sweep with 2m cooldowns, then one provider every ${SPEEDTEST_INTERVAL:-1h} on the hour, once an internet connection is detected; each full run moves several GB. Re-run the installer with --no-speedtest to turn them off."
     fi
   else
     warn "One or more services failed to start. Check: sudo journalctl -u vyview -u vyview-probe -u vyview-podman -n 30"
