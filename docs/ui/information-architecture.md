@@ -30,6 +30,7 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 - **Width:** The widest root label, `configuration`, sets the expanded rail width. Root icons and labels have 16 px outer side gaps. Collapsed, the rail is one 64 px icon column plus its 1 px border; root icons keep their x position. Long child labels wrap instead of widening the rail.
 - **Icons and disclosure:** Every rail node has a named Carbon icon. Child rows are at least 40 px tall (44 px for coarse pointers) and hang from one slim branch guide 8 px from the rail's left edge, in both expanded and collapsed modes. The selected child's indicator is centred on that guide. A third level indents another 12 px. In the collapsed rail, activating a branch reveals its smaller icons centred below the root without widening the rail or leaving the page. Activating it again closes it. Leaf icons remain ordinary links.
 - **Single-view roots:** A root with only one view links straight to that view and has no child row (for example `container` opens the containers page). Its subviews, if any, appear directly under the root.
+- **Interfaces:** The `interfaces` root opens `/interfaces`, not the saved-tree index. Its children are `topology` first, then detected interfaces by name (including VLANs and tunnel interfaces), each linking to `/interfaces/<name>`. Each interface is a leaf: its available details are sections on one page, not nested rail links. Saved configuration alone does not create interface links; kernel-internal interfaces remain hidden as in the inventory.
 - **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `log`, and `more`. The current page's **View:** disclosure opens the same vertical list of named subviews and works without JavaScript. More lists operational views, configuration, and dashboard tools. It links to a standalone view index when JavaScript is off.
 - **Settings:** The `settings` item is docked directly below `configuration` in the rail and listed in the mobile menu. Its **Tools** card links AI Diagnostics, which has no rail entry of its own. The rail keeps `settings` highlighted while AI Diagnostics is open.
 
@@ -108,7 +109,7 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `wan` | Status, quality, usage, outages, public address, scheduled speed tests, and exposure checks; [WAN](pages/20-internet.md) currently uses `/internet` |
 | `hosts` | Device lookup and talkers; [Traffic & Clients](pages/04-traffic-clients.md) currently uses `/clients` |
 | `log` | Curated events, journal and audit views; [Logs & Events](pages/13-logs-events.md) currently uses `/logs` and `/events` |
-| `interfaces` | Interface state, counters, neighbors, ports, optics, supported tunnel interfaces, and `map` for topology; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), [VPN](pages/07-vpn.md), and [Topology](pages/16-topology.md) |
+| `interfaces` | Opens the interface inventory; children list `topology`, then detected interfaces with their own detail pages. Interface state, counters, neighbors, ports, optics, and supported tunnels; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), [VPN](pages/07-vpn.md), and [Topology](pages/16-topology.md) |
 | `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
 | `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
 | `container` | Podman containers, their networks and published ports, shown when `container` is configured or Podman reports containers, with a page per container; [Containers](pages/21-containers.md) |
@@ -119,7 +120,7 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `configuration` | Expandable [saved configuration tree](pages/12-configuration.md), redacted set commands, diff, and commit history. |
 | `settings` | UI preferences and read-only integration status; [Settings](pages/17-settings.md), separate from the VyOS configuration tree |
 
-This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, and `Topology` to `interfaces › map`. [AI Diagnostics](pages/19-ai-diagnostics.md) stays under `settings › Tools`. These are operational navigation paths, not fabricated configuration subtrees.
+This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, and `Topology` to `interfaces › topology`. [AI Diagnostics](pages/19-ai-diagnostics.md) stays under `settings › Tools`. These are operational navigation paths, not fabricated configuration subtrees.
 
 ### Target Navigation Catalogue
 

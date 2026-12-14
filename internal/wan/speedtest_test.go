@@ -89,22 +89,57 @@ func TestSpeedTesterRunsProvidersInProcess(t *testing.T) {
 	}
 	var recorded []SpeedRun
 	tester.OnRun = func(r SpeedRun) { recorded = append(recorded, r) }
-	run := tester.RunOnce(context.Background())
+	first := tester.RunOnce(context.Background())
+	second := tester.RunOnce(context.Background())
 	if strings.Join(ran, ",") != "fastly,waveform" {
-		t.Fatalf("ran = %v", ran)
+		t.Fatalf("each run measures one provider, in turn: ran %v", ran)
 	}
-	if len(run.Results) != 2 || !run.Results[0].Usable() || run.Results[1].Usable() || run.At.IsZero() || run.Results[0].At.IsZero() {
-		t.Fatalf("run = %+v", run)
+	if len(first.Results) != 1 || !first.Results[0].Usable() || first.At.IsZero() || first.Results[0].At.IsZero() {
+		t.Fatalf("first run = %+v", first)
 	}
-	if run.Results[0].Provider != "fastly" || run.Results[1].Detail != "uplink phase: maximum total payload bytes reached" {
-		t.Fatalf("results = %+v", run.Results)
+	if len(second.Results) != 1 || second.Results[0].Usable() || second.Results[0].Detail != "uplink phase: maximum total payload bytes reached" {
+		t.Fatalf("second run = %+v", second)
 	}
-	if len(recorded) != 1 {
+	if len(recorded) != 2 {
 		t.Fatalf("OnRun calls = %d", len(recorded))
 	}
 	st := tester.Status()
-	if !st.HasRun || st.Running != "" || len(st.Latest.Results) != 2 {
+	if !st.HasRun || st.Running != "" || len(st.Recent) != 2 || st.Recent["fastly"].Provider != "fastly" || st.Last["waveform"].IsZero() {
 		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestSpeedTesterRotatesOneProviderPerSlot(t *testing.T) {
+	var ran []string
+	record := func(name string) func(context.Context, output.Sink) error {
+		return func(ctx context.Context, sink output.Sink) error {
+			ran = append(ran, name)
+			return fastlyComplete(ctx, sink)
+		}
+	}
+	tester := NewSpeedTester([]speedtest.Provider{
+		{Name: "a", Run: record("a")},
+		{Name: "b", Run: record("b")},
+		{Name: "c", Run: record("c")},
+	}, time.Hour)
+	tester.RanAt("b", time.Now().Add(-48*time.Hour))
+	for range 4 {
+		tester.RunOnce(context.Background())
+	}
+	if strings.Join(ran, ",") != "a,c,b,a" {
+		t.Fatalf("never-run providers go first, then the one waiting longest: ran %v", ran)
+	}
+
+	next := time.Now().Add(10 * time.Minute)
+	tester.mu.Lock()
+	tester.status.Next = next
+	tester.mu.Unlock()
+	up := tester.Status().Upcoming
+	want := map[string]time.Time{"c": next, "b": next.Add(time.Hour), "a": next.Add(2 * time.Hour)}
+	for name, at := range want {
+		if !up[name].Equal(at) {
+			t.Fatalf("upcoming %s = %v, want %v (all: %v)", name, up[name], at, up)
+		}
 	}
 }
 
@@ -188,5 +223,47 @@ func TestSpeedTesterTimesOutProvider(t *testing.T) {
 	run := tester.RunOnce(context.Background())
 	if len(run.Results) != 1 || run.Results[0].Status != "error" || run.Results[0].Detail != "Timed out after 20ms" {
 		t.Fatalf("run = %+v", run)
+	}
+}
+
+func TestSpeedTesterSpacesProvidersWithMinInterval(t *testing.T) {
+	var ran []string
+	record := func(name string) func(context.Context, output.Sink) error {
+		return func(ctx context.Context, sink output.Sink) error {
+			ran = append(ran, name)
+			return fastlyComplete(ctx, sink)
+		}
+	}
+	tester := NewSpeedTester([]speedtest.Provider{
+		{Name: "ookla", Run: record("ookla")},
+		{Name: "mlab", MinInterval: time.Hour, Run: record("mlab")},
+	}, time.Minute)
+	var recorded []SpeedRun
+	tester.OnRun = func(r SpeedRun) { recorded = append(recorded, r) }
+
+	start := time.Now()
+	for range 3 {
+		tester.RunOnce(context.Background())
+	}
+	if strings.Join(ran, ",") != "ookla,mlab,ookla" {
+		t.Fatalf("mlab must wait MinInterval between runs: ran %v", ran)
+	}
+	due := tester.Status().Due["mlab"]
+	if due.Before(start.Add(time.Hour)) || due.After(time.Now().Add(3*time.Hour/2)) {
+		t.Fatalf("mlab due %v, want MinInterval plus up to half of it after %v", due, start)
+	}
+
+	ran = nil
+	only := NewSpeedTester([]speedtest.Provider{tester.Providers[1]}, time.Minute)
+	only.OnRun = func(r SpeedRun) { recorded = append(recorded, r) }
+	only.RanAt("mlab", time.Now().Add(-time.Minute))
+	n := len(recorded)
+	if run := only.RunOnce(context.Background()); len(run.Results) != 0 || len(recorded) != n || len(ran) != 0 {
+		t.Fatalf("a run restored from history must count toward MinInterval: ran %v, run %+v", ran, run)
+	}
+	only.RanAt("mlab", time.Now().Add(-2*time.Hour))
+	only.RunOnce(context.Background())
+	if strings.Join(ran, ",") != "mlab" {
+		t.Fatalf("mlab past its MinInterval runs: ran %v", ran)
 	}
 }

@@ -247,17 +247,22 @@ func TestInternetBandwidthTabListsEveryProvider(t *testing.T) {
 	if page.TabNotes["bandwidth"] == "" {
 		t.Fatal("the tab must say when the first run happens")
 	}
+	if c := page.Series["bandwidth"]; c == nil || c.Metric != "wan:speedtest" || c.Mode != "speed" || len(c.Ranges) == 0 || c.Ranges[0] != "24h" {
+		t.Fatalf("the Bandwidth tab carries the joint speed-test chart, 24 h and longer: %+v", c)
+	}
 
-	var run wan.SpeedRun
-	tester.OnRun = func(r wan.SpeedRun) { run = r }
-	tester.RunOnce(context.Background())
+	var runs []wan.SpeedRun
+	tester.OnRun = func(r wan.SpeedRun) { runs = append(runs, r) }
+	for range 3 {
+		tester.RunOnce(context.Background())
+	}
 	base := time.Now().UTC().Add(-2 * time.Hour)
 	for i := 0; i < 3; i++ {
 		store.RecordSpeedtest(ring.SpeedPoint{At: base.Add(time.Duration(i) * time.Hour), DownBps: 9e8, UpBps: 8e8, LatencyMs: 5,
 			Providers: []ring.ProviderSpeed{{Name: "ookla", DownBps: float64(i+1) * 3e8, UpBps: 2e8}}})
 	}
-	if len(run.Results) != 3 {
-		t.Fatalf("run = %+v", run)
+	if len(runs) != 3 || len(runs[2].Results) != 1 || runs[2].Results[0].Provider != "mlab" {
+		t.Fatalf("each run measures one provider in turn: %+v", runs)
 	}
 
 	page, err = p.Page(context.Background(), "/internet", "live", "")
@@ -298,6 +303,9 @@ func TestInternetBandwidthTabWhenSpeedTestsAreOff(t *testing.T) {
 	if len(page.Sections) < 2 || page.Sections[1].ID != "bandwidth" || len(page.Sections[1].Records) != 0 ||
 		!strings.HasPrefix(page.TabNotes["bandwidth"], "Speed tests are turned off") {
 		t.Fatalf("bandwidth tab without a tester: %+v", page.Sections)
+	}
+	if c := page.Series["bandwidth"]; c != nil {
+		t.Fatalf("no speed-test chart while speed tests are off: %+v", c)
 	}
 }
 
@@ -361,6 +369,7 @@ func TestBandwidthFallsBackToStoredRuns(t *testing.T) {
 	}
 
 	tester.RunOnce(context.Background())
+	tester.RunOnce(context.Background())
 	page, err = p.Page(context.Background(), "/internet", "live", "")
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +384,7 @@ func TestBandwidthFallsBackToStoredRuns(t *testing.T) {
 	}
 }
 
-func TestBandwidthShowsEachProviderAsItFinishes(t *testing.T) {
+func TestBandwidthShowsTheProviderMeasuringNow(t *testing.T) {
 	store := ring.NewStore(10)
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
 	store.RecordSpeedtest(ring.SpeedPoint{At: at, DownBps: 9e8, UpBps: 3e8, Providers: []ring.ProviderSpeed{
@@ -400,6 +409,7 @@ func TestBandwidthShowsEachProviderAsItFinishes(t *testing.T) {
 	p := NewProvider(store)
 	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
 
+	tester.RunOnce(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); tester.RunOnce(context.Background()) }()
 	<-measuring
@@ -411,10 +421,7 @@ func TestBandwidthShowsEachProviderAsItFinishes(t *testing.T) {
 	}
 	rows := page.Sections[1].Records
 	if r := rows[0]; r.Status != "Complete" || strings.Join(r.Values, "|") != "950 Mb/s|400 Mb/s|3.00 ms|—" {
-		t.Fatalf("a provider finished in the running run shows its result at once: %+v", r)
-	}
-	if r := rows[0]; len(r.Spark) != 2 || r.Spark[1] != 950000000 || r.RXLabel != "max 950 Mb/s" {
-		t.Fatalf("the running run's result joins the history chart: %+v", r)
+		t.Fatalf("the previous slot's result shows while the next provider measures: %+v", r)
 	}
 	if r := rows[1]; r.Status != "Measuring" {
 		t.Fatalf("the provider measuring now = %+v", r)
@@ -431,5 +438,60 @@ func TestRunAtDatesEarlierDays(t *testing.T) {
 	}
 	if got := runAt(now.Add(time.Minute), now); got != "00:31 UTC" {
 		t.Fatalf("same-day run = %q", got)
+	}
+}
+
+func TestBandwidthShowsWhenASpacedProviderRunsNext(t *testing.T) {
+	store := ring.NewStore(10)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	store.RecordSpeedtest(ring.SpeedPoint{At: at, Providers: []ring.ProviderSpeed{{Name: "mlab", DownBps: 5e9, UpBps: 4e9, LatencyMs: 3, JitterMs: math.NaN()}}})
+	tester := wan.NewSpeedTester([]speedtest.Provider{
+		{Name: "mlab", MinInterval: 6 * time.Hour, Run: func(context.Context, output.Sink) error { return errors.New("must not run") }},
+	}, time.Hour)
+	tester.RanAt("mlab", at)
+	tester.RunOnce(context.Background())
+	p := NewProvider(store)
+	p.WAN = &wan.Service{Root: fstest.MapFS{}, Speed: tester, TTL: time.Minute}
+
+	page, err := p.Page(context.Background(), "/internet", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := page.Sections[1].Records[0]
+	if r.Status != "Scheduled" || r.LastTest != runAt(at, time.Now()) ||
+		strings.Join(r.Values, "|") != "5.00 Gb/s|4.00 Gb/s|3.00 ms|—" {
+		t.Fatalf("a provider waiting out its MinInterval shows when it runs next: %+v", r)
+	}
+}
+
+func TestBandwidthShowsLastTestAndCountdownToNext(t *testing.T) {
+	now := time.Now()
+	last := now.Add(-3 * time.Hour).UTC().Truncate(time.Minute)
+	next := now.Add(2*time.Hour + 5*time.Minute + 30*time.Second)
+	st := wan.SpeedStatus{Enabled: true, Providers: []string{"ookla", "fast", "mlab"}, Running: "fast",
+		Last:     map[string]time.Time{"ookla": last},
+		Upcoming: map[string]time.Time{"ookla": next, "fast": now.Add(-time.Second)}}
+	rows := bandwidthSection(st, nil).Records
+	if r := rows[0]; r.LastTest != runAt(last, now) || r.LastISO != last.Format(time.RFC3339) ||
+		r.NextISO != next.UTC().Format(time.RFC3339) || r.NextIn != "in 2:05:30" && r.NextIn != "in 2:05:29" {
+		t.Fatalf("ookla last/next = %q %q / %q %q", r.LastTest, r.LastISO, r.NextIn, r.NextISO)
+	}
+	if r := rows[1]; r.LastTest != "" || r.NextIn != "due now" {
+		t.Fatalf("a never-tested provider whose slot has come = %q / %q", r.LastTest, r.NextIn)
+	}
+	if r := rows[2]; r.NextIn != "" || r.NextISO != "" {
+		t.Fatalf("a provider with no projected run shows no countdown: %q", r.NextIn)
+	}
+}
+
+func TestCountdown(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Minute: "due now", 0: "due now", 59 * time.Second: "in 0:59",
+		42*time.Minute + 13*time.Second: "in 42:13", 3*time.Hour + 2*time.Minute + 3*time.Second: "in 3:02:03",
+		1500 * time.Millisecond: "in 0:01",
+	} {
+		if got := countdown(d); got != want {
+			t.Errorf("countdown(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

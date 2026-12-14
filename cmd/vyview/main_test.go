@@ -59,7 +59,7 @@ func TestLiveModeSchedulesSpeedTestsByDefault(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{nil, "WAN speed tests: ookla,fast,fastly,cloudflare,mlab,waveform every 1h0m0s, first run in 5m0s; each run waits for an internet connection"},
+		{nil, "WAN speed tests: ookla,fast,fastly,cloudflare,mlab in rotation, one every 1h0m0s, first in 5m0s; each run waits for an internet connection"},
 		{[]string{"-mode", "live", "-speedtest=false"}, "WAN speed tests: off (-speedtest=false)"},
 		{[]string{"-speedtest-interval", "0"}, "WAN speed tests: off (-speedtest-interval 0)"},
 	} {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"math"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"sort"
@@ -36,7 +38,7 @@ func (r SpeedResult) Usable() bool {
 	return (r.Status == "complete" || r.Status == "partial") && (r.DownBps > 0 || r.UpBps > 0)
 }
 
-// SpeedRun is one pass over all configured providers.
+// SpeedRun is one scheduled slot: the one provider measured in it.
 type SpeedRun struct {
 	At      time.Time // start
 	Done    time.Time
@@ -117,9 +119,12 @@ type SpeedStatus struct {
 	Running   string // provider currently measuring
 	Offline   string // why the last internet check failed; empty once one succeeds
 	Latest    SpeedRun
-	Current   []SpeedResult // results of the run in progress, in run order
-	Next      time.Time     // next run, or the next internet check while Offline
+	Recent    map[string]SpeedResult // newest result per provider measured by this process
+	Next      time.Time              // next run, or the next internet check while Offline
 	Interval  time.Duration
+	Due       map[string]time.Time // earliest next run of providers with a MinInterval
+	Last      map[string]time.Time // last attempt per provider, measured or restored
+	Upcoming  map[string]time.Time // projected next run per provider
 }
 
 // Internet checks before a run: the whole check, and each connection attempt.
@@ -128,8 +133,9 @@ const (
 	onlineDialTimeout  = 5 * time.Second
 )
 
-// SpeedTester runs the in-process providers sequentially on a fixed schedule.
-// A due run starts only once Online succeeds.
+// SpeedTester runs one in-process provider per Interval, rotating through
+// them so tests never overlap and each gets an even share of the day. A due
+// run starts only once Online succeeds.
 type SpeedTester struct {
 	Providers  []speedtest.Provider
 	Interval   time.Duration
@@ -146,11 +152,11 @@ type SpeedTester struct {
 	looping bool
 }
 
-// NewSpeedTester schedules providers, all of them when empty, every interval.
+// NewSpeedTester schedules providers, the defaults when empty, every interval.
 // A run waits until one of the providers' endpoints accepts a TCP connection.
 func NewSpeedTester(providers []speedtest.Provider, interval time.Duration) *SpeedTester {
 	if len(providers) == 0 {
-		providers = speedtest.All()
+		providers = speedtest.Defaults()
 	}
 	var endpoints []string
 	for _, p := range providers {
@@ -216,8 +222,92 @@ func (t *SpeedTester) Status() SpeedStatus {
 	}
 	st.Interval = t.Interval
 	st.Latest.Results = append([]SpeedResult(nil), t.status.Latest.Results...)
-	st.Current = append([]SpeedResult(nil), t.status.Current...)
+	st.Due = maps.Clone(t.status.Due)
+	st.Recent = maps.Clone(t.status.Recent)
+	st.Last = maps.Clone(t.status.Last)
+	st.Upcoming = t.upcoming()
 	return st
+}
+
+// RanAt records that provider name was attempted at. The rotation runs the
+// provider waiting longest next, and a provider with a MinInterval next runs
+// after it plus up to half of it again, at random.
+func (t *SpeedTester) RanAt(name string, at time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ranAt(name, at)
+}
+
+func (t *SpeedTester) ranAt(name string, at time.Time) {
+	i := slices.IndexFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name })
+	if i < 0 {
+		return
+	}
+	if t.status.Last == nil {
+		t.status.Last = map[string]time.Time{}
+	}
+	if at.After(t.status.Last[name]) {
+		t.status.Last[name] = at
+	}
+	gap := t.Providers[i].MinInterval
+	if gap <= 0 {
+		return
+	}
+	if t.status.Due == nil {
+		t.status.Due = map[string]time.Time{}
+	}
+	t.status.Due[name] = at.Add(gap + rand.N(gap/2+1))
+}
+
+// pick returns the index of the provider to run at now: of those past their
+// MinInterval, the one whose last attempt is oldest, in configured order on a
+// tie. It returns -1 when none is due.
+func pick(providers []speedtest.Provider, last, due map[string]time.Time, now time.Time) int {
+	best := -1
+	for i, p := range providers {
+		if now.Before(due[p.Name]) {
+			continue
+		}
+		if best < 0 || last[p.Name].Before(last[providers[best].Name]) {
+			best = i
+		}
+	}
+	return best
+}
+
+// upcoming projects the rotation forward from the next slot and returns when
+// each provider runs next. A MinInterval is projected at its minimum.
+func (t *SpeedTester) upcoming() map[string]time.Time {
+	if len(t.Providers) == 0 || t.Interval <= 0 || t.status.Next.IsZero() {
+		return nil
+	}
+	last, due := maps.Clone(t.status.Last), maps.Clone(t.status.Due)
+	if last == nil {
+		last = map[string]time.Time{}
+	}
+	if due == nil {
+		due = map[string]time.Time{}
+	}
+	slot := t.status.Next
+	if t.status.Running != "" {
+		// The current slot is taken; Next moves on once the run ends.
+		slot = slot.Add(t.Interval)
+	}
+	out := make(map[string]time.Time, len(t.Providers))
+	for n := 0; n < 4*len(t.Providers) && len(out) < len(t.Providers); n++ {
+		if i := pick(t.Providers, last, due, slot); i >= 0 {
+			p := t.Providers[i]
+			if _, ok := out[p.Name]; !ok {
+				out[p.Name] = slot
+			}
+			last[p.Name] = slot
+			if p.MinInterval > 0 {
+				due[p.Name] = slot.Add(p.MinInterval)
+			}
+		}
+		slot = slot.Add(t.Interval)
+	}
+	return out
 }
 
 // KickFirstRun starts the scheduled first run now if Run is waiting for it.
@@ -232,9 +322,13 @@ func (t *SpeedTester) KickFirstRun() bool {
 	if !t.looping || t.status.HasRun || t.status.Running != "" || t.status.Offline != "" || len(t.Providers) == 0 {
 		return false
 	}
+	i := pick(t.Providers, t.status.Last, t.status.Due, time.Now())
+	if i < 0 {
+		return false
+	}
 	select {
 	case t.kick <- struct{}{}:
-		t.status.Running = t.Providers[0].Name
+		t.status.Running = t.Providers[i].Name
 		return true
 	default:
 		return false
@@ -326,47 +420,48 @@ func (t *SpeedTester) retry() time.Duration {
 	return time.Minute
 }
 
-// RunOnce measures each provider in turn, publishing each result in Current
-// as it finishes, and reports the run to OnRun.
+// RunOnce measures the provider whose turn it is and reports the run to
+// OnRun. With no provider due it measures nothing and reports no run.
 func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	run := SpeedRun{At: time.Now().UTC()}
+	started := time.Now()
 	t.mu.Lock()
-	t.status.Current = nil
-	t.mu.Unlock()
-	for _, p := range t.Providers {
-		if ctx.Err() != nil {
-			break
-		}
-		t.mu.Lock()
-		t.status.Running = p.Name
+	i := pick(t.Providers, t.status.Last, t.status.Due, started)
+	if i < 0 || ctx.Err() != nil {
+		t.status.Running = ""
 		t.mu.Unlock()
-
-		timeout := p.Timeout
-		if timeout <= 0 {
-			timeout = speedtest.DefaultTimeout
-		}
-		pctx, cancel := context.WithTimeout(ctx, timeout)
-		final, ok, err := p.Measure(pctx)
-		timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
-		cancel()
-
-		res := speedResult(p.Name, final, ok, err)
-		res.At = time.Now().UTC()
-		if timedOut && !res.Usable() {
-			res.Detail = "Timed out after " + timeout.String()
-		}
-		run.Results = append(run.Results, res)
-		t.mu.Lock()
-		t.status.Current = append(t.status.Current, res)
-		t.mu.Unlock()
+		return run
 	}
+	p := t.Providers[i]
+	t.status.Running = p.Name
+	t.ranAt(p.Name, started)
+	t.mu.Unlock()
+
+	timeout := p.Timeout
+	if timeout <= 0 {
+		timeout = speedtest.DefaultTimeout
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	final, ok, err := p.Measure(pctx)
+	timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
+	cancel()
+
+	res := speedResult(p.Name, final, ok, err)
+	res.At = time.Now().UTC()
+	if timedOut && !res.Usable() {
+		res.Detail = "Timed out after " + timeout.String()
+	}
+	run.Results = append(run.Results, res)
 	run.Done = time.Now().UTC()
 
 	t.mu.Lock()
+	if t.status.Recent == nil {
+		t.status.Recent = map[string]SpeedResult{}
+	}
+	t.status.Recent[p.Name] = res
 	t.status.Running = ""
 	t.status.HasRun = true
 	t.status.Latest = run
-	t.status.Current = nil
 	t.mu.Unlock()
 	if t.OnRun != nil {
 		t.OnRun(run)

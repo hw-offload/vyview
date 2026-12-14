@@ -48,6 +48,8 @@ type Instrumentation struct {
 	UploadBPS     *float64  `json:"upload_bps,omitempty"`
 	LatencyMS     *float64  `json:"latency_ms,omitempty"`
 	JitterMS      *float64  `json:"jitter_ms,omitempty"`
+	DownloadRPM   *float64  `json:"download_rpm,omitempty"`
+	UploadRPM     *float64  `json:"upload_rpm,omitempty"`
 	DownloadBytes *uint64   `json:"download_bytes,omitempty"`
 	UploadBytes   *uint64   `json:"upload_bytes,omitempty"`
 	Workers       *int      `json:"workers,omitempty"`
@@ -114,6 +116,8 @@ func cloneInstrumentation(src Instrumentation) Instrumentation {
 	dst.UploadBPS = cloneFiniteFloat(src.UploadBPS)
 	dst.LatencyMS = cloneFiniteFloat(src.LatencyMS)
 	dst.JitterMS = cloneFiniteFloat(src.JitterMS)
+	dst.DownloadRPM = cloneFiniteFloat(src.DownloadRPM)
+	dst.UploadRPM = cloneFiniteFloat(src.UploadRPM)
 	dst.DownloadBytes = cloneUint64(src.DownloadBytes)
 	dst.UploadBytes = cloneUint64(src.UploadBytes)
 	dst.Workers = cloneInt(src.Workers)

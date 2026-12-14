@@ -9,7 +9,7 @@ type demoProvider struct {
 
 // demoBandwidth returns illustrative per-provider results for the WAN Bandwidth tab.
 func demoBandwidth(scenario string) (Section, string) {
-	sec := Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "History"}}
+	sec := Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "Last test", "Next test", "History"}}
 	if scenario == "unavailable" {
 		return sec, "This fixture source is unavailable."
 	}
@@ -27,12 +27,14 @@ func demoBandwidth(scenario string) (Section, string) {
 	}
 	for i, p := range providers {
 		values := []string{mbps(p.down), mbps(p.up), ms(p.ping), ms(p.jitter)}
-		rec := Record{ID: p.name, Name: p.name, Status: p.status, Detail: p.detail, Values: values}
+		// One provider per hour: ookla ran at 09:00 UTC, waveform at 14:00 UTC.
+		rec := Record{ID: p.name, Name: p.name, Status: p.status, Detail: p.detail, Values: values,
+			LastTest: fmt.Sprintf("%02d:00 UTC", 9+i), NextIn: fmt.Sprintf("in %d:42:00", i)}
 		rec.Spark, rec.SparkTX = demoHistory(p.down, p.up, i)
 		rec.RXLabel, rec.TXLabel = "max "+mbps(maxOf(rec.Spark)), "max "+mbps(maxOf(rec.SparkTX))
 		sec.Records = append(sec.Records, rec)
 	}
-	return sec, "Run at 14:00 UTC · next 15:00 UTC · hourly"
+	return sec, "Run at 14:00 UTC · next 15:00 UTC · one provider per hour"
 }
 
 var demoWobble = []int{0, -4, -1, -9, -5, -2, -12, -6, -3, -8, -6, -1, -2, -4, -7, -9}

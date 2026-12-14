@@ -344,6 +344,18 @@ func speedKPIs(s wan.SpeedStatus, stored *ring.SpeedPoint) (down, up demo.KPI) {
 }
 
 // runAt names a run's time, with the date when it was not today (UTC).
+// countdown is the time left until a scheduled test, as app.js ticks it.
+func countdown(d time.Duration) string {
+	if d <= 0 {
+		return "due now"
+	}
+	sec := int(d / time.Second)
+	if h := sec / 3600; h > 0 {
+		return fmt.Sprintf("in %d:%02d:%02d", h, sec/60%60, sec%60)
+	}
+	return fmt.Sprintf("in %d:%02d", sec/60, sec%60)
+}
+
 func runAt(t, now time.Time) string {
 	t, now = t.UTC(), now.UTC()
 	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
@@ -423,14 +435,6 @@ const bandwidthPoints = 96
 // or when its latest run failed, the row shows the last result kept in the ring.
 func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
 	sec := bandwidthHeader
-	latest := map[string]wan.SpeedResult{}
-	for _, r := range s.Latest.Results {
-		latest[r.Provider] = r
-	}
-	current := map[string]bool{}
-	for _, r := range s.Current {
-		latest[r.Provider], current[r.Provider] = r, true
-	}
 	now := time.Now()
 	for _, name := range s.Providers {
 		rec := demo.Record{ID: name, Name: name, Status: "Pending", Detail: "No result yet",
@@ -439,13 +443,19 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 			rec.Status, rec.Detail = "Measuring", "Measuring now"
 		}
 		hist := history[name]
-		r, measured := latest[name]
+		r, measured := s.Recent[name]
 		if measured {
 			rec.Status, rec.Detail = speedOutcome(r)
 		}
-		if current[name] && r.Usable() {
-			hist = append(hist[:len(hist):len(hist)], ring.SpeedSample{At: r.At, DownBps: r.DownBps, UpBps: r.UpBps})
-			hist = hist[max(0, len(hist)-bandwidthPoints):]
+		last := s.Last[name]
+		if n := len(hist); n > 0 && hist[n-1].At.After(last) {
+			last = hist[n-1].At
+		}
+		if !last.IsZero() {
+			rec.LastTest, rec.LastISO = runAt(last, now), last.UTC().Format(time.RFC3339)
+		}
+		if next, ok := s.Upcoming[name]; ok {
+			rec.NextIn, rec.NextISO = countdown(next.Sub(now)), next.UTC().Format(time.RFC3339)
 		}
 		switch {
 		case measured && r.Usable():
@@ -458,6 +468,9 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 			} else {
 				rec.Detail = "Last result " + runAt(last.At, now)
 			}
+		}
+		if s.Due[name].After(now) && !measured && s.Running != name {
+			rec.Status = "Scheduled"
 		}
 		var peakDown, peakUp float64
 		for _, h := range hist {

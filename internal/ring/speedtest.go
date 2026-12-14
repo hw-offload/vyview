@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/storage"
@@ -111,84 +112,147 @@ func (s *Store) RecordSpeedtest(p SpeedPoint) {
 	}
 }
 
-// SpeedtestSeries returns upload (above zero) and download (below zero) medians for
-// rangeID, never narrower than one day so hourly runs stay visible in short ranges.
+// speedField is one measured quantity of a speed test: its 24 h mean is a
+// curve, each provider's value a dot. Download and ping dots are filled,
+// upload and jitter dots hollow.
+type speedField struct {
+	name, label, unit, scale, color string
+	dash                            []float64
+	hollow                          bool
+	get                             func(ProviderSpeed) float64
+}
+
+var speedFields = []speedField{
+	{"download", "Download", "bps", "", "--chart-15", nil, false, func(p ProviderSpeed) float64 { return p.DownBps }},
+	{"upload", "Upload", "bps", "", "--chart-6", []float64{6, 4}, true, func(p ProviderSpeed) float64 { return p.UpBps }},
+	{"ping", "Ping", "ms", "ms", "--chart-10", nil, false, func(p ProviderSpeed) float64 { return p.LatencyMs }},
+	{"jitter", "Jitter", "ms", "ms", "--chart-11", []float64{2, 3}, true, func(p ProviderSpeed) float64 { return p.JitterMs }},
+}
+
+// speedMarks gives each known provider a fixed color and shape, so a dot
+// keeps its identity across ranges and is never told apart by color alone.
+var speedMarks = []struct{ name, color, shape string }{
+	{"ookla", "--chart-1", "circle"},
+	{"fast", "--chart-2", "square"},
+	{"apple", "--chart-4", "diamond"},
+	{"fastly", "--chart-3", "triangle"},
+	{"cloudflare", "--chart-5", "triangle-down"},
+	{"mlab", "--chart-12", "plus"},
+	{"waveform", "--chart-16", "cross"},
+}
+
+// speedValue reports whether v is a measured value: rates must be positive,
+// latencies non-negative.
+func speedValue(v float64, unit string) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && (v > 0 || (unit == "ms" && v == 0))
+}
+
+// SpeedtestSeries is the joint speed-test chart for at least the last 24 h:
+// one row per test, the trailing 24 h mean of download, upload, ping and
+// jitter across all providers, and each provider's own values as dots.
 func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
-	dur := rangeDuration(rangeID)
-	if dur < minSpeedWindow {
-		dur = minSpeedWindow
-	}
+	dur := max(rangeDuration(rangeID), minSpeedWindow)
 	now := time.Now().UTC()
 	since := now.Add(-dur)
 
 	s.mu.RLock()
-	rf := s.persist
-	ram := make([]SpeedPoint, 0, len(s.speed))
+	var pts []SpeedPoint
 	for _, p := range s.speed {
-		if !p.At.Before(since) {
-			ram = append(ram, p)
+		if p.At.After(since.Add(-minSpeedWindow)) && !p.At.After(now) {
+			pts = append(pts, p)
 		}
 	}
 	s.mu.RUnlock()
 
-	type row struct{ up, down *float64 }
-	rows := map[int64]*row{}
-	get := func(sec int64) *row {
-		r := rows[sec]
-		if r == nil {
-			r = &row{}
-			rows[sec] = r
-		}
-		return r
+	out := NullableSeries{
+		Metric:     speedMetric,
+		Range:      rangeID,
+		Unit:       "bps",
+		Mode:       "speed",
+		WindowSec:  int(dur.Seconds()),
+		EmptyText:  "No speed tests in this range yet",
+		Timestamps: []float64{},
 	}
-	if rf != nil {
-		cutoff := now.Add(time.Minute)
-		if len(ram) > 0 {
-			cutoff = ram[0].At.Truncate(time.Minute)
-		}
-		persisted := rf.ReadRange([]string{speedDownKey, speedUpKey}, since, now, 0)
-		for _, pt := range persisted[speedUpKey] {
-			if pt.Timestamp.Before(cutoff) {
-				v := float64(pt.Avg)
-				get(pt.Timestamp.Unix()).up = &v
-			}
-		}
-		for _, pt := range persisted[speedDownKey] {
-			if pt.Timestamp.Before(cutoff) {
-				v := float64(pt.Avg)
-				get(pt.Timestamp.Unix()).down = &v
-			}
-		}
+	first := slices.IndexFunc(pts, func(p SpeedPoint) bool { return !p.At.Before(since) })
+	if first < 0 {
+		first = len(pts)
 	}
-	for _, p := range ram {
-		r := get(p.At.Unix())
-		r.up, r.down = finitePtr(p.UpBps), finitePtr(p.DownBps)
+	rows := pts[first:]
+	for _, p := range rows {
+		out.Timestamps = append(out.Timestamps, float64(p.At.Unix()))
 	}
 
-	out := NullableSeries{
-		Metric:    speedMetric,
-		Range:     rangeID,
-		Unit:      "bps",
-		Mode:      "btop",
-		WindowSec: int(dur.Seconds()),
-		Points:    true,
-		EmptyText: "No speed tests in this range yet",
-		Series: []ColumnarMeta{
-			{Label: "Upload", Color: "--chart-6"},
-			{Label: "Download", Color: "--chart-15"},
-		},
-		Timestamps: []float64{},
-		Values:     [][]*float64{{}, {}},
+	for _, f := range speedFields {
+		out.Series = append(out.Series, ColumnarMeta{Label: f.label + " mean", Color: f.color, Unit: f.unit, Scale: f.scale, Headline: true, Dash: f.dash})
+		col := make([]*float64, len(rows))
+		// Trailing window (t-24h, t] over pts, advanced with two cursors.
+		var sum float64
+		var n, lo, next int
+		for i := range rows {
+			hi := first + i
+			for ; next <= hi; next++ {
+				for _, ps := range pts[next].Providers {
+					if v := f.get(ps); speedValue(v, f.unit) {
+						sum, n = sum+v, n+1
+					}
+				}
+			}
+			for ; !pts[lo].At.After(pts[hi].At.Add(-minSpeedWindow)); lo++ {
+				for _, ps := range pts[lo].Providers {
+					if v := f.get(ps); speedValue(v, f.unit) {
+						sum, n = sum-v, n-1
+					}
+				}
+			}
+			if n > 0 {
+				mean := sum / float64(n)
+				col[i] = &mean
+			}
+		}
+		out.Values = append(out.Values, col)
 	}
-	secs := make([]int64, 0, len(rows))
-	for sec := range rows {
-		secs = append(secs, sec)
+
+	var names []string
+	for _, p := range rows {
+		for _, ps := range p.Providers {
+			if !slices.Contains(names, ps.Name) {
+				names = append(names, ps.Name)
+			}
+		}
 	}
-	sort.Slice(secs, func(i, j int) bool { return secs[i] < secs[j] })
-	for _, sec := range secs {
-		out.Timestamps = append(out.Timestamps, float64(sec))
-		out.Values[0] = append(out.Values[0], rows[sec].up)
-		out.Values[1] = append(out.Values[1], rows[sec].down)
+	rank := func(name string) int {
+		if i := slices.IndexFunc(speedMarks, func(m struct{ name, color, shape string }) bool { return m.name == name }); i >= 0 {
+			return i
+		}
+		return len(speedMarks)
+	}
+	slices.SortStableFunc(names, func(a, b string) int {
+		if d := rank(a) - rank(b); d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	for k, name := range names {
+		mark := speedMarks[k%len(speedMarks)]
+		if i := rank(name); i < len(speedMarks) {
+			mark = speedMarks[i]
+		}
+		for _, f := range speedFields {
+			col := make([]*float64, len(rows))
+			any := false
+			for i, p := range rows {
+				for _, ps := range p.Providers {
+					if v := f.get(ps); ps.Name == name && speedValue(v, f.unit) {
+						col[i], any = &v, true
+					}
+				}
+			}
+			if any {
+				out.Series = append(out.Series, ColumnarMeta{Label: name + " " + f.name, Color: mark.color, Unit: f.unit, Scale: f.scale,
+					Style: "markers", Shape: mark.shape, Hollow: f.hollow, Legend: name})
+				out.Values = append(out.Values, col)
+			}
+		}
 	}
 	return out
 }
@@ -299,11 +363,4 @@ func (s *Store) ProviderSpeedHistory(providers []string, limit int) map[string][
 		out[name] = newest
 	}
 	return out
-}
-
-func finitePtr(v float64) *float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return nil
-	}
-	return &v
 }

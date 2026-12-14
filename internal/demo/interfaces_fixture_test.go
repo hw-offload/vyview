@@ -291,7 +291,6 @@ func interfaceDetail(name, rangeID string) (Page, bool) {
 
 		detail := &InterfaceDetail{
 			State: item.Status + " (" + item.SL + ")", Mode: mode, Driver: "fsl_dpaa_eth", MAC: item.MAC,
-			HasOptics: isSFP,
 			Metrics: []KPI{
 				{"RX", rxVal, "p95 " + p95RX, "ok"},
 				{"TX", txVal, "p95 " + p95TX, "ok"},
@@ -300,40 +299,42 @@ func interfaceDetail(name, rangeID string) (Page, bool) {
 				{"Drops", dropVal, dropDetail, dropStatus},
 				{"Link flaps", "1", "last 24 hours", "warning"},
 			},
-			Counters: []InterfaceCounter{
-				{"rx_packets", "9,811,204,551", "+1.47 G", rxPkts, []int{3, 5, 6, 4, 8, 4, 5}, ""},
-				{"rx_bytes", "13.36 TB", "+2.01 GB", rxVal, []int{2, 3, 4, 7, 8, 5, 4}, ""},
-				{"rx_fcs_err", errVal, "+" + errVal, "—", []int{0, 0, 0, 0, 2, 0, 0}, ""},
-				{"tx_packets", "4,102,667,980", "+0.66 G", "31.1 k/s", []int{1, 2, 3, 4, 3, 2, 3}, ""},
-				{"rx_dropped", dropVal, "+" + dropVal, "0", []int{0, 0, 0, 0, 0, 0, 0}, ""},
-				{"bp_count[0]", "498", "—", "—", []int{4, 4, 5, 5, 5, 5, 5}, ""},
-			},
 			Packets: fixtureSamples(rangeID, []int{18, 30, 25, 45, 70, 50, 36, 82, 22}),
 			Errors:  fixtureSamples(rangeID, []int{0, 0, 0, 2, 0, 0, 0, 0, 2}),
 		}
 		if isSFP {
-			detail.Optics = []OpticalReading{
-				{"TX power", "-2.41 dBm", "dBm", "OK", -2.41, -10, -7.3, 0, 2, -3},
-				{"RX power", "-5.86 dBm", "dBm", "OK", -5.86, -14, -9.9, 0, 2, -5},
-				{"Temperature", "47.2 °C", "°C", "OK", 47.2, -10, -5, 75, 85, 35},
-				{"Supply", "3.29 V", "V", "OK", 3.29, 3, 3.13, 3.47, 3.6, 3.3},
-				{"Laser bias", "6.8 mA", "mA", "OK", 6.8, 1, 2, 12, 14, 7},
+			detail.Optics = map[string]OpticalReading{
+				"tx-power": {"dBm", -2.41, -10, -7.3, 0, 2, -3},
+				"rx-power": {"dBm", -5.86, -14, -9.9, 0, 2, -5},
+				"temp":     {"°C", 47.2, -10, -5, 75, 85, 35},
+				"supply":   {"V", 3.29, 3, 3.13, 3.47, 3.6, 3.3},
+				"bias":     {"mA", 6.8, 1, 2, 12, 14, 7},
 			}
 		}
 		page.InterfaceDetail = detail
 
+		counters := []Record{
+			row("rx-packets", "rx_packets", "OK", "Received packets since boot.", "", "9,811,204,551", "+1.47 G", rxPkts),
+			row("rx-bytes", "rx_bytes", "OK", "Received bytes since boot.", "", "13.36 TB", "+2.01 GB", rxVal),
+			row("fcs", "rx_fcs_err", errStatus, "Example receive frame check errors.", "", errVal, "+"+errVal, "—"),
+			row("tx-packets", "tx_packets", "OK", "Transmitted packets since boot.", "", "4,102,667,980", "+0.66 G", "31.1 k/s"),
+			row("rx-dropped", "rx_dropped", dropStatus, "Example receive drops.", "", dropVal, "+"+dropVal, "0"),
+			row("bman", "bp_count[0]", "OK", "Example driver-specific buffer pool count.", "/dataplane", "498", "—", "—"),
+		}
+		for i, trend := range [][]int{
+			{3, 5, 6, 4, 8, 4, 5}, {2, 3, 4, 7, 8, 5, 4}, {0, 0, 0, 0, 2, 0, 0},
+			{1, 2, 3, 4, 3, 2, 3}, {0, 0, 0, 0, 0, 0, 0}, {4, 4, 5, 5, 5, 5, 5},
+		} {
+			counters[i].Spark = trend
+		}
 		sections := []Section{
 			{"overview", "Overview", []string{"RX", "TX", "Speed", "VRF"}, []Record{
 				row("rate", "Throughput snapshot", item.Status, item.Detail, "/interfaces", rxVal, txVal, mode, item.VRF),
 			}},
-			{"counters", "Counters", []string{"Value", "Delta", "Rate"}, []Record{
-				row("rx-packets", "rx_packets", "OK", "Received packets since boot.", "", "9,811,204,551", "+1.47 G", rxPkts),
-				row("fcs", "rx_fcs_err", "Warning", "Example receive frame check errors.", "", errVal, "+"+errVal, "—"),
-				row("bman", "bp_count[0]", "OK", "Example driver-specific buffer pool count.", "/dataplane", "498", "—", "—"),
-			}},
+			{"counters", "Counters", []string{"Value", "Delta", "Rate"}, counters},
 		}
 		if isSFP {
-			sections = append(sections, Section{"optics", "Optics", []string{"Reading", "Operating range"}, []Record{
+			sections = append(sections, Section{"optics", "Optics · SFP+ DOM", []string{"Reading", "Operating range"}, []Record{
 				row("rx-power", "Receive power", "OK", "Optical module diagnostic sample.", "", "-5.86 dBm", "-9.9 to 0 dBm"),
 				row("tx-power", "Transmit power", "OK", "Optical transmit power.", "", "-2.41 dBm", "-7.3 to 0 dBm"),
 				row("temp", "Module temperature", "OK", "Example module temperature.", "", "47.2 °C", "-5 to 75 °C"),

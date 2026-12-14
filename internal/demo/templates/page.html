@@ -64,6 +64,8 @@
                   </div>
                 </th>
                 {{range .Values}}<td class="mono">{{.}}</td>{{end}}
+                <td class="mono bw-when">{{if .LastISO}}<time datetime="{{.LastISO}}">{{.LastTest}}</time>{{else if .LastTest}}{{.LastTest}}{{else}}<span class="muted">Never</span>{{end}}</td>
+                <td class="mono bw-when">{{if .NextISO}}<time datetime="{{.NextISO}}" data-countdown>{{.NextIn}}</time>{{else if .NextIn}}{{.NextIn}}{{else}}<span class="muted">—</span>{{end}}</td>
                 <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}">
                   {{if .TXLine}}
                   <div class="btop-tp">
@@ -95,7 +97,7 @@
               `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
-      {{if and .InterfaceDetail (eq .TabID `overview`)}}<section aria-label="Interface summary">
+      {{if and .SingleInterface .InterfaceDetail .InterfaceDetail.Metrics}}<section aria-label="Interface summary">
         <div class="kpi-grid interface-kpis">{{range .InterfaceDetail.Metrics}}<article
             class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
@@ -112,7 +114,7 @@
               .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
         </div>
         {{if and $.Shell.Live .Metric}}
-        <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="220">
+        <vy-chart id="page-chart" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="{{.Mode}}" data-unit="{{.Unit}}" data-height="{{if eq .Mode `speed`}}320{{else}}220{{end}}">
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
         {{else}}
@@ -167,77 +169,61 @@
           </table>
         </div>
       </section>{{end}}
-      {{if and .InterfaceDetail (eq .TabID `overview`)}}
-      <div class="interface-panels">
-        {{if .InterfaceDetail.HasOptics}}
-        <section class="card" aria-labelledby="optics-title">
-          <div class="card-heading">
-            <h2 id="optics-title">Optics · SFP+ DOM</h2><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}}</span>
-          </div>
-          {{range .InterfaceDetail.Optics}}<div class="optics-row">
-            <div><strong>{{.Name}}</strong><span>{{.Value}} · {{.Status}}</span></div><meter min="{{.AlarmLow}}"
-              max="{{.AlarmHigh}}" low="{{.WarningLow}}" high="{{.WarningHigh}}" optimum="{{.Optimum}}"
-              value="{{.Reading}}" aria-label="{{.Name}} measured in {{.Unit}}"></meter><small>Warning limits:
-              {{.WarningLow}} to {{.WarningHigh}} {{.Unit}} · alarm limits: {{.AlarmLow}} to {{.AlarmHigh}}
-              {{.Unit}}</small>
-          </div>{{end}}
-          <a href="{{range .Tabs}}{{if eq .Title `Optics`}}{{.Href}}{{end}}{{end}}">View optics details</a>
-        </section>
-        {{end}}
-        {{if or .PacketPath .ErrorPath}}
-        <div class="interface-trends">
-          <section class="card">
+      {{if .SingleInterface}}
+      {{if or .PacketPath .ErrorPath}}
+      <div class="interface-trends">
+          {{if .PacketPath}}<section class="card">
             <h2>Packets/s · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
               aria-label="Receive packet trend">
               <path class="chart-rx" d="{{.PacketPath}}"></path>
             </svg>
-          </section>
-          <section class="card">
+          </section>{{end}}
+          {{if .ErrorPath}}<section class="card">
             <h2>Errors &amp; drops · {{if .Shell.Live}}live trend{{else}}example trend{{end}}</h2><svg class="chart small-chart" viewBox="0 0 800 220" role="img"
               aria-label="Error trend">
               <path class="error-chart" d="{{.ErrorPath}}"></path>
             </svg>
             {{if not .Shell.Live}}<p class="muted">Example error spike · not live</p>{{end}}
-          </section>
-        </div>
-        {{end}}
-        <section class="card">
-          <h2>Addresses &amp; neighbors</h2>
-          <p class="muted">{{if .Shell.Live}}Live · kernel addressing{{else}}Fixture · example addressing{{end}}</p>{{range .Sections}}{{if eq .ID `addresses`}}<ul
-            class="address-list">{{range .Records}}<li><strong>{{.Name}}</strong> <span class="mono">{{index .Values
-                0}}</span> · {{.Status}}</li>{{end}}</ul>{{end}}{{end}}<a
-            href="{{range .Tabs}}{{if eq .Title `Addresses`}}{{.Href}}{{end}}{{end}}">View addresses</a>
-        </section>
+          </section>{{end}}
       </div>
-      <section class="card analytics" aria-labelledby="driver-title">
+      {{end}}
+      <div class="card-stack">
+      {{range .InterfaceSections}}<section class="card interface-section" id="{{.ID}}" aria-labelledby="{{.ID}}-title">
         <div class="card-heading">
-          <h2 id="driver-title">{{if .Shell.Live}}Interface counters{{else}}Driver counters · fixture{{end}}</h2><span class="source">{{if .Shell.Live}}Live{{else}}Example snapshot{{end}}</span>
+          <h2 id="{{.ID}}-title">{{.Title}}</h2>
         </div>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Driver counters">
+        {{if and (eq .ID `optics`) $.InterfaceDetail $.InterfaceDetail.Optics}}
+        {{range .Records}}{{$name := .Name}}<div class="optics-row">
+          <div><a href="{{.Href}}">{{$name}}</a><span>{{index .Values 0}} · {{.Status}}</span></div>
+          {{with index $.InterfaceDetail.Optics .ID}}<meter min="{{.AlarmLow}}"
+            max="{{.AlarmHigh}}" low="{{.WarningLow}}" high="{{.WarningHigh}}" optimum="{{.Optimum}}"
+            value="{{.Reading}}" aria-label="{{$name}} measured in {{.Unit}}"></meter><small>Warning limits:
+            {{.WarningLow}} to {{.WarningHigh}} {{.Unit}} · alarm limits: {{.AlarmLow}} to {{.AlarmHigh}}
+            {{.Unit}}</small>{{end}}
+        </div>{{end}}
+        {{else}}
+        <div class="table-wrap" tabindex="0" role="group" aria-labelledby="{{.ID}}-title">
           <table>
             <thead>
               <tr>
-                <th>Counter</th>
-                <th>Value</th>
-                <th>Delta</th>
-                <th>Rate</th>
-                <th>Trend</th>
+                <th scope="col">Name</th>
+                <th scope="col">Status</th>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}{{if .HasTrends}}<th scope="col">Trend</th>{{end}}
               </tr>
             </thead>
             <tbody>
-              {{range .InterfaceDetail.Counters}}<tr>
-                <th scope="row" class="mono">{{.Name}}</th>
-                <td>{{.Value}}</td>
-                <td>{{.Delta}}</td>
-                <td>{{.Rate}}</td>
-                <td><svg class="spark" viewBox="0 0 800 220" role="img" aria-label="{{.Name}} trend">
-                    <path class="chart-rx" d="{{.Path}}"></path>
-                  </svg></td>
-              </tr>{{end}}
+              {{if .HasTrends}}{{range .Records}}<tr>
+                <th scope="row"><a href="{{.Href}}">{{.Name}}</a></th>
+                <td>{{.Status}}</td>{{range .Values}}<td class="mono">{{.}}</td>{{end}}
+                <td>{{if .SparkPath}}<svg class="spark" viewBox="0 0 800 220" role="img" aria-label="{{.Name}} trend">
+                    <path class="chart-rx" d="{{.SparkPath}}"></path>
+                  </svg>{{end}}</td>
+              </tr>{{end}}{{else}}{{template "record-rows" .Records}}{{end}}
             </tbody>
           </table>
         </div>
-      </section>
+        {{end}}
+      </section>{{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No current interface readings.{{end}}</p>{{end}}
+      </div>
       {{end}}
       {{with .Heatmap}}
       <section class="card analytics" aria-labelledby="heatmap-title">
@@ -404,7 +390,7 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else}}Records{{end}}</h2>

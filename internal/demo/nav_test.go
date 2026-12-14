@@ -65,6 +65,52 @@ func TestNavigationLabelsAreLowercaseAndConntrackNATAreSeparate(t *testing.T) {
 	}
 }
 
+func TestInterfacesNavigationUsesDetectedInterfaces(t *testing.T) {
+	meta := ShellMeta{
+		Live: true, RuntimeRoots: map[string]bool{"interfaces": true},
+		Interfaces: map[string]bool{"tailscale0": true, "eth2.1": true, "eth2": true, "eth0": true, "gone0": false},
+	}
+	for _, route := range []string{"/", "/interfaces", "/interfaces/eth2.1", "/topology"} {
+		s := shellWithMeta(route, "", "", "live", "", meta)
+		var entry NavSection
+		for _, section := range s.Rail {
+			if section.Title == "interfaces" {
+				entry = section
+				break
+			}
+		}
+		if entry.Href != "/interfaces" || entry.Primary != (route == "/interfaces") {
+			t.Errorf("%s: interfaces root = %+v", route, entry)
+		}
+		var titles []string
+		for _, item := range entry.Items {
+			titles = append(titles, item.Title)
+			want := "/interfaces/" + item.Title
+			if item.Title == "topology" {
+				want = "/topology"
+			}
+			if item.Href != want || item.Current != (route == want) {
+				t.Errorf("%s: child = %+v, want href %s", route, item, want)
+			}
+		}
+		if !slices.Equal(titles, []string{"topology", "eth0", "eth2", "eth2.1", "tailscale0"}) {
+			t.Errorf("%s: interface children = %v", route, titles)
+		}
+		if route != "/" && !entry.Open {
+			t.Errorf("%s: interfaces branch is closed", route)
+		}
+	}
+	meta.HiddenPaths = map[string]bool{"/topology": true}
+	meta.Interfaces = nil
+	meta.Config = fixtureTree
+	s := shellWithMeta("/interfaces", "", "", "live", "", meta)
+	for _, entry := range s.Rail {
+		if entry.Title == "interfaces" && len(entry.Items) != 0 {
+			t.Errorf("unavailable interfaces must not be inferred from saved configuration: %+v", entry.Items)
+		}
+	}
+}
+
 func TestSavedBranchLinksAndScopedCommands(t *testing.T) {
 	h, err := Handler()
 	if err != nil {

@@ -19,23 +19,46 @@ type PhysicalPort struct {
 
 type InterfaceDetail struct {
 	State, Mode, Driver, MAC string
-	HasOptics                bool
 	Metrics                  []KPI
-	Optics                   []OpticalReading
-	Counters                 []InterfaceCounter
+	Optics                   map[string]OpticalReading // reported thresholds by optics record ID
 	Packets, Errors          []int
 }
 
 type OpticalReading struct {
-	Name, Value, Unit, Status       string
+	Unit                            string
 	Reading, AlarmLow, WarningLow   float64
 	WarningHigh, AlarmHigh, Optimum float64
 }
 
-type InterfaceCounter struct {
-	Name, Value, Delta, Rate string
-	Trend                    []int
-	Path                     string
+func (v *PageView) addInterfaceSections(link func(string, ...string) string) {
+	if detail := v.InterfaceDetail; detail != nil {
+		v.PacketPath = sparkline(detail.Packets)
+		v.ErrorPath = sparkline(detail.Errors)
+	}
+	for _, section := range v.Sections {
+		view := InterfaceSectionView{ID: section.ID, Title: section.Title, Columns: section.Columns}
+		for _, record := range section.Records {
+			if v.Selected == nil && v.SelectedID == record.ID {
+				v.Selected = &record
+				if record.Related != "" {
+					v.Related = link(record.Related)
+				}
+				v.Close = link(v.Path)
+				if section.ID != "overview" || v.InterfaceDetail == nil {
+					v.Close += "#" + section.ID
+				}
+			}
+			path := sparkline(record.Spark)
+			view.HasTrends = view.HasTrends || path != ""
+			view.Records = append(view.Records, RecordView{
+				Record: record, SparkPath: path, Href: link(v.Path, "sel", record.ID) + "#details",
+			})
+		}
+		// The rich summary already displays the overview readings.
+		if len(view.Records) > 0 && (section.ID != "overview" || v.InterfaceDetail == nil) {
+			v.InterfaceSections = append(v.InterfaceSections, view)
+		}
+	}
 }
 
 func mirroredPath(values []int, ceiling int, lower bool) string {

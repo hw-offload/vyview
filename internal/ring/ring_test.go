@@ -219,73 +219,72 @@ func TestTotalInterfacesSumNoDoubleCount(t *testing.T) {
 	}
 }
 
-func TestSpeedtestSeriesKeepsGapsAndSurvivesRestart(t *testing.T) {
-	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
-	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := NewStore(60)
-	store.AttachStorage(rf, "")
-
+func TestSpeedtestSeriesJoinsProviderTestsAndTrailingDayMeans(t *testing.T) {
+	store := NewStore(10)
+	nan := math.NaN()
 	now := time.Now().UTC().Truncate(time.Minute)
-	first := now.Add(-2 * time.Hour)
-	second := now.Add(-time.Hour)
-	store.RecordSpeedtest(SpeedPoint{At: first, DownBps: 9e8, UpBps: math.NaN(), LatencyMs: 4})
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
-	}
-	store.RecordSpeedtest(SpeedPoint{At: second, DownBps: 8e8, UpBps: 3e8, LatencyMs: 5})
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
-	}
+	at := func(h int) time.Time { return now.Add(time.Duration(h) * time.Hour) }
+	// Before the 24 h window: feeds the first means, but is not drawn as a dot.
+	store.RecordSpeedtest(SpeedPoint{At: at(-30), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 2e9, UpBps: 1e9, LatencyMs: 6, JitterMs: 1}}})
+	store.RecordSpeedtest(SpeedPoint{At: at(-20), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 4e9, UpBps: 3e9, LatencyMs: 4, JitterMs: 0.5}}})
+	store.RecordSpeedtest(SpeedPoint{At: at(-2), Providers: []ProviderSpeed{{Name: "fast", DownBps: 5e9, UpBps: nan, LatencyMs: 8, JitterMs: nan}}})
 
-	// The 5-minute live range still shows at least a day of hourly speed tests.
 	col := store.SpeedtestSeries("live")
-	if col.Metric != "wan:speedtest" || col.WindowSec != 86400 || len(col.Timestamps) != 2 || len(col.Values) != 2 {
-		t.Fatalf("RAM series = %+v", col)
+	if col.Metric != "wan:speedtest" || col.Mode != "speed" || col.WindowSec != 86400 {
+		t.Fatalf("series = %+v", col)
 	}
-	if col.Values[0][0] != nil || col.Values[1][0] == nil || *col.Values[1][0] != 9e8 || *col.Values[0][1] != 3e8 {
-		t.Fatalf("upload gap must stay null, values = %v / %v", col.Values[0], col.Values[1])
+	if len(col.Timestamps) != 2 || col.Timestamps[0] != float64(at(-20).Unix()) || col.Timestamps[1] != float64(at(-2).Unix()) {
+		t.Fatalf("one row per test in the window: %v", col.Timestamps)
 	}
-	if !col.Points {
-		t.Fatal("sparse hourly series must ask the chart to draw points")
+	idx := map[string]int{}
+	for i, m := range col.Series {
+		idx[m.Label] = i
 	}
-	if err := rf.Close(); err != nil {
-		t.Fatal(err)
+	val := func(label string, row int) *float64 {
+		i, ok := idx[label]
+		if !ok {
+			t.Fatalf("no series %q in %+v", label, col.Series)
+		}
+		return col.Values[i][row]
 	}
-
-	rf2, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
-	if err != nil {
-		t.Fatal(err)
+	for label, want := range map[string][2]float64{
+		"Download mean": {3e9, 4.5e9}, // (2+4)/2, then (4+5)/2: the -30 h test has aged out
+		"Upload mean":   {2e9, 3e9},   // fast reported no upload
+		"Ping mean":     {5, 6},
+		"Jitter mean":   {0.75, 0.5},
+	} {
+		for row := range 2 {
+			if v := val(label, row); v == nil || math.Abs(*v-want[row]) > 1e-6 {
+				t.Fatalf("%s row %d = %v, want %v", label, row, v, want[row])
+			}
+		}
 	}
-	defer rf2.Close()
-	store2 := NewStore(60)
-	store2.AttachStorage(rf2, "")
-	third := now
-	store2.RecordSpeedtest(SpeedPoint{At: third, DownBps: 7e8, UpBps: 2e8, LatencyMs: 6})
-	col = store2.SpeedtestSeries("24h")
-	if len(col.Timestamps) != 3 {
-		t.Fatalf("persisted + RAM points = %d, want 3: %+v", len(col.Timestamps), col.Timestamps)
+	if v := val("ookla download", 0); v == nil || *v != 4e9 || val("ookla download", 1) != nil {
+		t.Fatalf("a provider's dot sits only on its own test row")
 	}
-	if col.Timestamps[0] != float64(first.Unix()) || col.Timestamps[2] != float64(third.Unix()) {
-		t.Fatalf("timestamps = %v", col.Timestamps)
+	if v := val("fast ping", 1); v == nil || *v != 8 {
+		t.Fatalf("fast ping = %v", v)
 	}
-	if col.Values[0][0] != nil || *col.Values[1][1] != 8e8 || *col.Values[1][2] != 7e8 {
-		t.Fatalf("merged values = %v / %v", col.Values[0], col.Values[1])
+	if _, ok := idx["fast upload"]; ok {
+		t.Fatal("a provider series with no value in the window is omitted")
+	}
+	ookla, ping := col.Series[idx["ookla upload"]], col.Series[idx["Ping mean"]]
+	if ookla.Style != "markers" || ookla.Legend != "ookla" || ookla.Shape == "" || !ookla.Hollow || ookla.Unit != "bps" {
+		t.Fatalf("upload dot meta = %+v", ookla)
+	}
+	if ping.Scale != "ms" || ping.Unit != "ms" || !ping.Headline || ping.Style != "" {
+		t.Fatalf("ping mean meta = %+v", ping)
+	}
+	if col.Series[idx["ookla download"]].Shape == col.Series[idx["fast download"]].Shape {
+		t.Fatal("providers must differ by shape, not color alone")
 	}
 }
 
-func TestSpeedtestSeriesWithoutStorage(t *testing.T) {
+func TestSpeedtestSeriesWithoutTests(t *testing.T) {
 	store := NewStore(10)
-	if col := store.SpeedtestSeries("7d"); col.WindowSec != 7*86400 || len(col.Timestamps) != 0 || len(col.Values) != 2 {
+	col := store.SpeedtestSeries("7d")
+	if col.WindowSec != 7*86400 || len(col.Timestamps) != 0 || len(col.Values) != 4 || col.EmptyText == "" {
 		t.Fatalf("empty series = %+v", col)
-	}
-	old := time.Now().UTC().Add(-48 * time.Hour)
-	store.RecordSpeedtest(SpeedPoint{At: old, DownBps: 1, UpBps: 1, LatencyMs: 1})
-	store.RecordSpeedtest(SpeedPoint{At: time.Now().UTC(), DownBps: 2, UpBps: 2, LatencyMs: 1})
-	if col := store.SpeedtestSeries("24h"); len(col.Timestamps) != 1 || *col.Values[1][0] != 2 {
-		t.Fatalf("24h window kept %d points", len(col.Timestamps))
 	}
 }
 
@@ -374,5 +373,31 @@ func TestLoadSpeedHistoryRestoresEveryProviderMetric(t *testing.T) {
 	}
 	if len(hist["mlab"]) != 0 {
 		t.Fatalf("a provider with nothing stored has no history: %+v", hist["mlab"])
+	}
+}
+
+func TestTemperatureSeriesCarriesHottestSensorWarningPoint(t *testing.T) {
+	store := NewStore(60)
+	crit := 95.0
+	t0 := time.Now().UTC().Add(-2 * time.Second)
+	sys := system.Snapshot{Thermals: []system.ThermalSensor{
+		{Name: "cool", TempC: 40},
+		{Name: "hot", TempC: 70, CritC: &crit},
+	}}
+	store.Record(t0, sys, collect.InterfaceSnapshot{})
+	store.Record(t0.Add(time.Second), sys, collect.InterfaceSnapshot{})
+
+	col, ok := store.QueryColumnar("sys:temp", "live")
+	if !ok || len(col.Thresholds) != 1 || col.Thresholds[0].Value != 85 {
+		t.Fatalf("thresholds = %#v, want hottest sensor's warning point 85 °C", col.Thresholds)
+	}
+
+	sys.Thermals = []system.ThermalSensor{{Name: "no crit", TempC: 50}}
+	store.Record(t0.Add(2*time.Second), sys, collect.InterfaceSnapshot{})
+	if col, _ := store.QueryColumnar("sys:temp", "live"); len(col.Thresholds) != 1 || col.Thresholds[0].Value != 80 {
+		t.Fatalf("thresholds = %#v, want the 80 °C default without a critical point", col.Thresholds)
+	}
+	if col, _ := store.QueryColumnar("sys:power", "live"); len(col.Thresholds) != 0 {
+		t.Fatalf("power thresholds = %#v, want none", col.Thresholds)
 	}
 }

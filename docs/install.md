@@ -33,7 +33,7 @@ flowchart LR
 | Network | Outbound HTTPS to GitHub: `raw.githubusercontent.com` for the installer, `github.com` and its release download hosts for the binary and `SHA256SUMS`, and `api.github.com` when `--token` is used. A local install from copied files needs no network access ([§10](#10-build-from-source-and-install-a-local-binary)). |
 | Tools | `curl` to download, `sha256sum` for the checksum check, and `python3` only with `--token`. |
 | WAN vitals | The **WAN → Vitals** tab sends outbound HTTPS to `api.ipify.org`/`api6.ipify.org`, `4.ident.me`/`6.ident.me` or `ipv4.seeip.org`/`ipv6.seeip.org`, and one DNS query to each upstream resolver, when the tab is opened and at most once a minute. |
-| Bandwidth tests | On by default. Once an internet connection is detected, the web service runs six bandwidth providers every hour; each full run saturates the WAN link for a few minutes and moves several GB. Turn them off with `--no-speedtest` or reduce them ([§12](#12-bandwidth-tests)). |
+| Bandwidth tests | On by default. Once an internet connection is detected, the web service runs five bandwidth providers every hour (`mlab` at most every six to nine hours); each full run saturates the WAN link for a few minutes and moves several GB. Turn them off with `--no-speedtest` or reduce them ([§12](#12-bandwidth-tests)). |
 | Update check | The web service fetches `https://github.com/mihakralj/vyview/releases/latest/download/version.json` (redirected to GitHub's release download host) 15 seconds after start and then every 12 hours, and shows a `vX.Y.Z available` chip in the header when a newer release exists. The request carries only `User-Agent: vyview/<version>`. Nothing is downloaded or installed; upgrade with [§8](#8-upgrade). Turn it off with `--no-update-check`. |
 
 Enable `service https` if it is not already enabled:
@@ -92,8 +92,8 @@ Pass options after `bash -s --` when piping from `curl`, or after the script pat
 | `--interval <dur>` | `VYVIEW_INTERVAL` | `500ms` | Telemetry sample interval as a Go duration such as `500ms` or `1s`. Passed as `-interval`. |
 | `--data-dir <path>` | none | auto-detected ([§5.2](#52-files-and-settings)) | Directory that holds `vyview.ring`. |
 | `--no-speedtest` | `VYVIEW_SPEEDTEST=0` | off | Turn off the built-in scheduled bandwidth tests, which run by default ([§12](#12-bandwidth-tests)). Passed to the binary as `-speedtest=false`. |
-| `--speedtest` | `VYVIEW_SPEEDTEST=1` | on | Run the bandwidth tests, as by default, but stop before any change if the selected release has none (`v0.1.7` and earlier). The last of `--speedtest` and `--no-speedtest` wins. |
-| `--speedtest-providers <list>` | `VYVIEW_SPEEDTEST_PROVIDERS` | all six | Comma-separated providers from `ookla,fast,fastly,cloudflare,mlab,waveform`. Cannot be combined with `--no-speedtest`. |
+| `--speedtest` | `VYVIEW_SPEEDTEST=1` | on | Run the bandwidth tests, as by default, but stop before any change if the selected release has none (`v0.1.8` and earlier). The last of `--speedtest` and `--no-speedtest` wins. |
+| `--speedtest-providers <list>` | `VYVIEW_SPEEDTEST_PROVIDERS` | `ookla,fast,fastly,cloudflare,mlab` | Comma-separated providers from `ookla,fast,fastly,cloudflare,mlab,waveform`; `waveform` runs only when listed. Cannot be combined with `--no-speedtest`. |
 | `--speedtest-interval <dur>` | `VYVIEW_SPEEDTEST_INTERVAL` | `1h` | Time between bandwidth runs as a Go duration such as `1h` or `6h`. Cannot be combined with `--no-speedtest`. |
 | `--netspeed <path>` | `VYVIEW_NETSPEED` | none | Deprecated. `--netspeed` acts like `--speedtest` and ignores the path; `VYVIEW_NETSPEED` is ignored. Both print a warning. |
 | `--no-update-check` | none | off | Do not poll GitHub for newer releases. Passed to the binary as `-update-url none`. The binary must support `-version`; older releases are refused. |
@@ -124,7 +124,7 @@ Notes:
 
 1. Detects the architecture, the data directory and the service account. The web service runs as `vyos`, or as `root` if `vyos` does not exist. Its group is `vyattacfg`, or the account's primary group if `vyattacfg` does not exist.
 2. Downloads `vyview-linux-<arch>` or uses the `--local` binary. A download is checked against the release's `SHA256SUMS` when that asset and `sha256sum` are available. Either way, the file must be an ELF binary.
-3. Checks that the binary is for the router's architecture and, with `--no-update-check`, that it supports `-version`. Checks whether it has built-in bandwidth tests (`-speedtest`): a release without them (`v0.1.7` and earlier) is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them. Nothing on the router has changed yet if a check fails.
+3. Checks that the binary is for the router's architecture and, with `--no-update-check`, that it supports `-version`. Checks whether it has built-in bandwidth tests (`-speedtest`): a release without them (`v0.1.8` and earlier) is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them. Nothing on the router has changed yet if a check fails.
 4. Creates the data directory, sets the sysctls, stops any running vyview services and installs the binary. It removes `/usr/local/lib/vyview/netspeed` if an earlier release installed it.
 5. Writes, enables and starts both systemd units.
 6. Wires Nginx unless `--skip-nginx` is given.
@@ -219,7 +219,7 @@ Behind the proxy, password sign-in works only over HTTPS. After five failed atte
    - `vyview <version>`
    - `update check: https://github.com/mihakralj/vyview/releases/latest/download/version.json every 12h`, or `update check disabled` with `--no-update-check`
    - `Persistent datastore: <path> (...)`
-   - `WAN speed tests: ookla,fast,fastly,cloudflare,mlab,waveform every 1h0m0s, first run in 5m0s; each run waits for an internet connection`, or `WAN speed tests: off (-speedtest=false)` with `--no-speedtest`
+   - `WAN speed tests: ookla,fast,fastly,cloudflare,mlab in rotation, one every 1h0m0s, first in 5m0s; each run waits for an internet connection`, or `WAN speed tests: off (-speedtest=false)` with `--no-speedtest`
    - `Authentication enabled: mode=vyos trustProxy=true`
    - `Live read-only telemetry (500ms interval, SSE + /metrics enabled): unix:///run/vyview-web/web.sock`
 
@@ -262,7 +262,7 @@ curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/insta
 
 The restart ends all sessions, so users must sign in again. VyOS image upgrades are handled by the boot hook ([§5.5](#55-image-upgrade-boot-hook)). They keep the vyview release that was installed and do not download a newer one.
 
-Releases up to `v0.1.7` ran bandwidth tests only when asked. Upgrading such an install to a release with built-in bandwidth tests turns them on, hourly with all six providers, unless you pass `--no-speedtest` ([§12](#12-bandwidth-tests)).
+Releases up to `v0.1.8` ran bandwidth tests only when asked. Upgrading such an install to a release with built-in bandwidth tests turns them on, hourly with the default providers, unless you pass `--no-speedtest` ([§12](#12-bandwidth-tests)).
 
 ---
 
@@ -356,8 +356,8 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 | `Invalid --speedtest-providers: ...` / `Invalid --speedtest-interval: ...` | Use provider names from `ookla,fast,fastly,cloudflare,mlab,waveform` separated by commas, and a Go duration such as `1h` ([§12](#12-bandwidth-tests)). |
 | `--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)` | Drop `--no-speedtest` (or `VYVIEW_SPEEDTEST=0`) to run a reduced set of tests, or drop the provider and interval options to turn the tests off. |
 | `<path> is not a linux/<arch> binary (ELF machine <n>)` | The `--local` binary was built for another architecture. Use `vyview-linux-arm64` on `aarch64` and `vyview-linux-amd64` on `x86_64`. |
-| `<path> has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected.` | The downloaded or `--local` vyview predates the built-in providers (`v0.1.7` and earlier ran a separate `netspeed` binary), and `--speedtest`, `--speedtest-providers`, `--speedtest-interval`, `--netspeed` or `VYVIEW_SPEEDTEST=1` asked for bandwidth tests. Use a newer `--version` or local build, or drop those options to install this release without them. |
-| `WARN: <path> has no built-in bandwidth tests (releases up to v0.1.7); installing it without them.` | The selected release predates the built-in providers. It is installed with `MemoryMax=64M` and runs no bandwidth tests. Install a newer release to get them. |
+| `<path> has no -speedtest flag; built-in bandwidth tests need a newer vyview release than the one selected.` | The downloaded or `--local` vyview predates the built-in providers (`v0.1.8` and earlier ran a separate `netspeed` binary), and `--speedtest`, `--speedtest-providers`, `--speedtest-interval`, `--netspeed` or `VYVIEW_SPEEDTEST=1` asked for bandwidth tests. Use a newer `--version` or local build, or drop those options to install this release without them. |
+| `WARN: <path> has no built-in bandwidth tests (releases up to v0.1.8); installing it without them.` | The selected release predates the built-in providers. It is installed with `MemoryMax=64M` and runs no bandwidth tests. Install a newer release to get them. |
 | `WARN: --netspeed is deprecated and its path is ignored: ...` / `WARN: VYVIEW_NETSPEED is deprecated and ignored: ...` | The providers are built into vyview and run by default; drop `--netspeed <path>` and `VYVIEW_NETSPEED`. |
 | `vyview.service` restarts during a bandwidth run, or the journal shows `oom-kill` for it | The unit exceeded `MemoryMax` and the kernel stopped the whole service, which `Restart=on-failure` then restarts; the interrupted run is lost and the next first run is scheduled. Confirm with `sudo journalctl -k \| grep -i oom`, then raise the limit with `sudo systemctl edit vyview` (`[Service]` and `MemoryMax=384M`) or drop `waveform` from `--speedtest-providers` ([§12.2](#122-data-volume-privacy-and-memory)). |
 | Log line `speed tests disabled: unknown speed-test provider "<name>"` | vyview runs without bandwidth tests because `-speedtest-providers` has a misspelled entry. Re-run the installer with a valid `--speedtest-providers`. |
@@ -372,7 +372,7 @@ Replace `amd64` with `arm64` for ARM64 routers. The installer checks only that t
 
 ## 12. Bandwidth Tests
 
-**WAN → Vitals** shows scheduled download and upload measurements. vyview has six bandwidth providers built in and, by default, runs them inside `vyview.service` once an hour, one after another. **WAN → Bandwidth** shows each provider's result and history; the ring keeps the medians across providers and each provider's download, upload, ping, and jitter. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. With `--no-speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are turned off*.
+**WAN → Vitals** shows scheduled download and upload measurements. vyview has six bandwidth providers built in and, by default, runs five of them inside `vyview.service` in rotation, one provider each hour, so each provider is tested about every five hours and tests never overlap. `mlab` runs at most every six to nine hours, at a random point in that window, because M-Lab's acceptable use policy allows automated clients at most four tests a day and its Locate service answers more frequent runs with HTTP `429`; the wait counts from its newest result kept in `vyview.ring`, so restarts do not reset it, and **WAN → Bandwidth** shows the row as *Scheduled*; that slot goes to the next provider in the rotation. `waveform` runs only when named in `--speedtest-providers`. **WAN → Bandwidth** shows each provider's result and history; the ring keeps the medians across providers and each provider's download, upload, ping, and jitter. No helper binary is installed or executed. Tests run on the schedule. The one exception is the first run: opening **WAN → Vitals** before it starts it at once instead of waiting. Opening the page never adds a run. With `--no-speedtest`, no bandwidth tests run and the Vitals cards read *Speed tests are turned off*.
 
 > **Warning:** Bandwidth tests are on by default. They saturate the WAN link and each full run transfers several gigabytes, about `10 GB` on a `1 Gb/s` link and about `23 GiB` on a `5 Gb/s` link, every hour. On a metered, capped or shared connection, install with `--no-speedtest` or reduce the tests ([§12.1](#121-turn-off-or-reduce-bandwidth-tests)), and read [§12.2](#122-data-volume-privacy-and-memory).
 
@@ -401,7 +401,7 @@ The installer adds `-speedtest=false` to `vyview.service` and keeps the unit's `
 curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest-providers ookla,fastly --speedtest-interval 6h
 ```
 
-While tests run, the installer raises the unit's `MemoryMax` to `256M`. The boot hook carries the same options across image upgrades. Before it changes anything, the installer checks whether the selected vyview has built-in bandwidth tests. Releases up to `v0.1.7` do not: they ran a separate `netspeed` binary, which the installer removes together with its `/config/user-data` copy. Such a release is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them, which stops the install. `--netspeed <path>` is still accepted as a deprecated alias of `--speedtest`.
+While tests run, the installer raises the unit's `MemoryMax` to `256M`. The boot hook carries the same options across image upgrades. Before it changes anything, the installer checks whether the selected vyview has built-in bandwidth tests. Releases up to `v0.1.8` do not: they ran a separate `netspeed` binary, which the installer removes together with its `/config/user-data` copy. Such a release is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them, which stops the install. `--netspeed <path>` is still accepted as a deprecated alias of `--speedtest`.
 
 The first run starts five minutes after vyview starts, or as soon as a signed-in user opens **WAN → Vitals**, whichever comes first, once an internet connection is detected. Later runs follow the interval from the start of the previous run. Every service restart, including an upgrade, schedules a new first run; until it completes, the pages show the last results kept in `vyview.ring`, and the log reads `WAN speed tests: restored <n> earlier runs from the ring`. When the ring is unavailable (`vyview.ring fallback to live-only`) or vyview runs with `-data-path none`, nothing is kept and the cards read `—` until the first run. Confirm the schedule in the log:
 
@@ -409,9 +409,9 @@ The first run starts five minutes after vyview starts, or as soon as a signed-in
 sudo journalctl -u vyview | grep 'WAN speed tests'
 ```
 
-It prints `WAN speed tests: ookla,fast,fastly,cloudflare,mlab,waveform every 1h0m0s, first run in 5m0s; each run waits for an internet connection`, or `WAN speed tests: off (-speedtest=false)` with `--no-speedtest`. When the internet check starts failing, it logs `WAN speed tests: waiting for an internet connection (<error>); checking every 1m0s` once, and `WAN speed tests: internet connection detected` when an endpoint answers again.
+It prints `WAN speed tests: ookla,fast,fastly,cloudflare,mlab in rotation, one every 1h0m0s, first in 5m0s; each run waits for an internet connection`, or `WAN speed tests: off (-speedtest=false)` with `--no-speedtest`. When the internet check starts failing, it logs `WAN speed tests: waiting for an internet connection (<error>); checking every 1m0s` once, and `WAN speed tests: internet connection detected` when an endpoint answers again.
 
-Options are not saved: repeat `--no-speedtest`, or the provider and interval options, on every re-run of the installer, including upgrades. A re-run without them restores hourly tests with all six providers.
+Options are not saved: repeat `--no-speedtest`, or the provider and interval options, on every re-run of the installer, including upgrades. A re-run without them restores hourly tests with the default providers.
 
 Running the binary by hand, bandwidth tests are on unless `-speedtest=false` or `-speedtest-interval 0` is given, and `-speedtest-providers <list>` and `-speedtest-interval <dur>` select the providers and the interval. `-netspeed <path>` is deprecated and ignored; vyview logs a warning.
 
@@ -421,16 +421,17 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 
 | Provider | Service | Built-in limits | Data per run |
 | --- | --- | --- | --- |
-| `ookla` | Speedtest.net | `5 s` per direction, `128 MB` total | up to `128 MB` |
-| `fast` | Fast.com | download only, `5` to `30 s` | about `1 GB` |
-| `fastly` | Fastly speed test | payload size classes up to `25 MB` | about `340 MB` |
-| `cloudflare` | speed.cloudflare.com | fixed request schedule, `1.5 GB` total, `90 s` | up to `1.3 GB` |
-| `mlab` | M-Lab NDT7 | about `10 s` per direction | about `2.5 GB` |
-| `waveform` | Waveform bufferbloat test, transfers to speed.cloudflare.com | `2m` | about `5 GB` (two `20 s` loaded phases) |
+| `ookla` | Speedtest.net | server test duration (`15 s`) or earlier stable stop per direction, `9.4 GB` per direction | about `2 GB` |
+| `fast` | Fast.com | download, unloaded latency, then upload, `5` to `30 s` per direction | about `2 GB` |
+| `fastly` | Fastly speed test | one transfer at a time, payload size classes up to `100 MB` down and `50 MB` up, `30 s` per direction | about `640 MB` |
+| `cloudflare` | speed.cloudflare.com | fixed request schedule, one transfer at a time, `1.5 GB` total, `90 s` | up to `1.3 GB` |
+| `mlab` | M-Lab NDT7 | about `10 s` per direction, at most every `6` to `9 h` | about `2.5 GB` |
+| `waveform` (opt-in) | Waveform bufferbloat test, transfers to speed.cloudflare.com | `2m` | about `5 GB` (two `20 s` loaded phases) |
 
-- With all six providers, one run moves about `10 GB` and keeps the link saturated for two to five minutes. At the default `1h` interval that is roughly `7 TB` per 30 days. Use `--no-speedtest`, or `--speedtest-providers` and `--speedtest-interval`, to stay within your plan; `ookla,fastly` every `6h` is under `2 GB` per day.
-- Faster links move more. On a link that measured about `5 Gb/s`, one run moved about `23 GiB`: `ookla` `122 MiB`, `fast` `3.7 GiB`, `fastly` `322 MiB`, `cloudflare` `444 MiB`, `mlab` `10.9 GiB`, and `waveform` `7.9 GiB` before speed.cloudflare.com refused it.
-- `waveform` sends all its transfers to speed.cloudflare.com on six streams. The Waveform web page spreads twelve streams over speed.cloudflare.com and `ping-cf-<n>.waveform.com`, but those hosts answer non-browser clients with a bot challenge, which vyview does not bypass. On the `5 Gb/s` link, speed.cloudflare.com answered HTTP `429` after about `7.9 GiB`, so `waveform` failed with `downlink phase: rate_limited`. Large downloads from that address then stayed refused for about an hour (`Retry-After: 3530`), which can stop the next `cloudflare` run early with `rate_limited`. On links of several Gb/s, leave `waveform` out of `--speedtest-providers`.
+- With the default providers, one rotation through `ookla`, `fast`, `fastly` and `cloudflare` moves about `6 GB`, plus about `2.5 GB` for each `mlab` run; each test keeps the link saturated for up to about a minute. At the default `1h` interval, one provider per hour, that is roughly `1.2 TB` per 30 days. Use `--no-speedtest`, or `--speedtest-providers` and `--speedtest-interval`, to stay within your plan; `fastly,cloudflare` every `6h` is under `10 GB` per day.
+- Faster links move more. On a link that measured about `5 Gb/s`, `ookla` moved `8 GB` in `19 s`, `fast` `8 GB` in `19 s`, `fastly` `640 MB` in `7 s`, `cloudflare` about `1.3 GB`, and `mlab` about `11 GB` in `20 s`.
+- `fastly` and `cloudflare` follow their services' methods and transfer one request at a time, so on multi-gigabit links they read lower than the multi-stream providers: about `1.1` to `1.5 Gb/s` and `3` to `3.5 Gb/s` on that `5 Gb/s` link. `mlab` uses one stream per direction, and the M-Lab site that Locate picks sets its ceiling; some sites stop near `500 Mb/s`.
+- `waveform` sends all its transfers to speed.cloudflare.com on six streams. The Waveform web page spreads twelve streams over speed.cloudflare.com and `ping-cf-<n>.waveform.com`, but those hosts answer non-browser clients with a bot challenge, which vyview does not bypass. On the `5 Gb/s` link, speed.cloudflare.com answered HTTP `429` after about `7.9 GiB`, so `waveform` failed with `downlink phase: rate_limited`. Large downloads from that address then stayed refused for about an hour (`Retry-After: 3530`), which can stop the next `cloudflare` run early with `rate_limited`. For that reason `waveform` is not a default provider; name it in `--speedtest-providers` only on slower links.
 - Other traffic on the link slows down during a run, and a busy link lowers the results.
 - Results are measured from the router and can read low when the router's CPU, not the link, is the bottleneck.
 - The router's public IP address is visible to every provider. **M-Lab publishes its raw measurement records, including the public IP address, indefinitely and without opt-out** ([M-Lab privacy policy](https://www.measurementlab.net/privacy/)). Leave `mlab` out of `--speedtest-providers` to avoid this. vyview never uploads results to the Fastly or Waveform result-sharing services. `fast`, `fastly` and `mlab` send the User-Agent `vyview/<version>`, and M-Lab also receives `client_name=vyview`; `cloudflare` and `waveform` send Go's default User-Agent, and `ookla` sends `ookla-cli/1.2.0.84 linux/<arch>`.
@@ -438,4 +439,4 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 
 ### 12.3 Check the Results
 
-Open **WAN → Vitals**: the **Download** and **Upload** cards show the medians of the latest run, or of the last stored run after a restart. Open **WAN → Bandwidth** for each provider's download, upload, ping, jitter, data transferred, and result (complete, partial with the reason the provider stopped, or failed with its error), with a history chart of the provider's earlier runs. A partial result still counts toward the medians.
+Open **WAN → Vitals**: the **Download** and **Upload** cards show the medians of the latest run, or of the last stored run after a restart. Open **WAN → Bandwidth** for each provider's download, upload, ping, jitter, data transferred, and result (complete, partial with the reason the provider stopped, or failed with its error), with a history chart of the provider's earlier runs, the time of its last test, and a countdown to its next one. A partial result still counts toward the medians.

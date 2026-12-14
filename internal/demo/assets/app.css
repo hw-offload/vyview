@@ -748,6 +748,7 @@ html[data-rail="collapsed"] .rail nav a {
 vy-chart {
   display: block;
   width: 100%;
+  container: vychart / inline-size;
 }
 
 vy-chart[data-height="230"] {
@@ -801,10 +802,6 @@ vy-chart[data-mode="btop"] .vy-chart-skeleton {
   color: var(--text-muted);
 }
 
-.vy-ro-time {
-  color: var(--text-muted);
-}
-
 .vy-ro-item {
   display: inline-flex;
   align-items: center;
@@ -851,9 +848,133 @@ vy-chart[data-mode="btop"] .vy-chart-skeleton {
   color: var(--accent);
 }
 
+.vy-chart-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 10rem);
+  gap: 16px;
+  align-items: center;
+}
+
 .vy-chart-canvas {
-  width: 100%;
+  min-width: 0;
   overflow: hidden;
+}
+
+.vy-chart-canvas .u-cursor-x {
+  border-right: 1px solid var(--chart-crosshair);
+  opacity: .55;
+}
+
+.vy-chart-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  min-width: 8rem;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-2) 94%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .28);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.vy-tip-time {
+  color: var(--text-muted);
+}
+
+.vy-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vy-tip-row .vy-ro-dot {
+  width: 14px;
+}
+
+.vy-chart-stats {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  text-align: right;
+}
+
+.vy-stat dt {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.vy-stat dd {
+  margin: 0;
+}
+
+.vy-stat-value {
+  color: var(--text);
+  font-size: 1.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.vy-stat-value small {
+  margin-left: 2px;
+  color: var(--text-muted);
+  font-size: .5em;
+  font-weight: 400;
+}
+
+.vy-stat-note {
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+  line-height: 1.35;
+}
+
+/* Speed charts carry four averages; tighter figures keep them beside the plot. */
+.vy-chart-stats-quad {
+  gap: 10px;
+}
+
+.vy-chart-stats-quad .vy-stat-value {
+  font-size: 1.35rem;
+}
+
+.vy-ro-mark {
+  width: 14px;
+  height: 14px;
+}
+
+@container vychart (max-width: 560px) {
+  .vy-chart-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vy-chart-stats {
+    order: -1;
+    grid-auto-flow: column;
+    justify-content: start;
+    text-align: left;
+  }
+
+  .vy-stat dt {
+    justify-content: flex-start;
+  }
+
+  .vy-chart-stats-quad {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .live-charts-grid {
@@ -1930,16 +2051,15 @@ button {
   margin-bottom: 12px;
 }
 
-.interface-panels {
+.interface-trends {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
 
-.interface-trends {
-  display: grid;
-  gap: 12px;
+.interface-section {
+  scroll-margin-top: 12px;
 }
 
 .optics-row {
@@ -1962,15 +2082,6 @@ button {
 .source-note {
   color: var(--muted);
   font-size: var(--type-caption);
-}
-
-.address-list {
-  padding-left: 18px;
-}
-
-.address-list li {
-  margin: 8px 0;
-  overflow-wrap: anywhere;
 }
 
 .small-chart {
@@ -2347,7 +2458,7 @@ footer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .interface-panels {
+  .interface-trends {
     grid-template-columns: 1fr;
   }
 
@@ -2724,6 +2835,12 @@ footer {
 .bw-name {
   font-size: var(--type-node);
   font-weight: 700;
+}
+
+/* Fixed-width digits keep the ticking countdown from jittering the column. */
+.bw-when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .iface-type-label {

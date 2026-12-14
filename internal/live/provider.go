@@ -735,6 +735,10 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		bandwidth, note := p.bandwidthTab()
 		page.Sections[1] = bandwidth
 		page.TabNotes = map[string]string{"bandwidth": note}
+		if p.speedStatus().Enabled {
+			page.Series = map[string]*demo.Series{"bandwidth": {Title: "Speed tests · 24 h mean and every test", Unit: "bps",
+				Metric: "wan:speedtest", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"}}}
+		}
 		page.Vitals = demo.WANVitalsPlaceholder(p.vitalsFromMemory(snap.Interfaces, hasSnap)...)
 		return page, nil
 	case path == "/settings":
@@ -959,23 +963,12 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 			{Name: "Errors", Value: fmt.Sprintf("%d", totalErr), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxErrors, target.Counters.TxErrors), Status: errStatus},
 			{Name: "Drops", Value: fmt.Sprintf("%d", totalDrop), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxDropped, target.Counters.TxDropped), Status: dropStatus},
 		},
-		Counters: []demo.InterfaceCounter{
-			{Name: "rx_bytes", Value: formatBytes(target.Counters.RxBytes), Delta: "since boot", Rate: rxVal},
-			{Name: "tx_bytes", Value: formatBytes(target.Counters.TxBytes), Delta: "since boot", Rate: txVal},
-			{Name: "rx_packets", Value: formatCount(target.Counters.RxPackets), Delta: "since boot", Rate: rxPkts},
-			{Name: "tx_packets", Value: formatCount(target.Counters.TxPackets), Delta: "since boot", Rate: txPkts},
-			{Name: "rx_errors", Value: formatCount(target.Counters.RxErrors), Delta: fmt.Sprintf("+%d win", rates.RxErrWin), Rate: "—"},
-			{Name: "tx_errors", Value: formatCount(target.Counters.TxErrors), Delta: fmt.Sprintf("+%d win", rates.TxErrWin), Rate: "—"},
-			{Name: "rx_dropped", Value: formatCount(target.Counters.RxDropped), Delta: fmt.Sprintf("+%d win", rates.RxDropWin), Rate: "—"},
-			{Name: "tx_dropped", Value: formatCount(target.Counters.TxDropped), Delta: fmt.Sprintf("+%d win", rates.TxDropWin), Rate: "—"},
-		},
 	}
 	if !rates.HasRate || !target.HasStats {
 		detail.Metrics = detail.Metrics[2:]
 	}
 	if !target.HasStats {
 		detail.Metrics = detail.Metrics[:1]
-		detail.Counters = nil
 	}
 	if target.HasCarrierChanges {
 		detail.Metrics = append(detail.Metrics, demo.KPI{
@@ -1588,10 +1581,8 @@ func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
 		det := hottest.Name
 		if hottest.CritC != nil {
 			det = fmt.Sprintf("%s · crit %.0f °C", hottest.Name, *hottest.CritC)
-			if hottest.TempC >= *hottest.CritC-10 {
-				st = "warning"
-			}
-		} else if hottest.TempC >= 80 {
+		}
+		if hottest.TempC >= hottest.WarnC() {
 			st = "warning"
 		}
 		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: fmt.Sprintf("%.0f °C", hottest.TempC), Detail: det, Status: st})

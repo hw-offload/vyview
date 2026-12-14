@@ -36,25 +36,30 @@ type Provider struct {
 	// Endpoint is the host:port the provider contacts first. A TCP connection
 	// to it shows that the internet is reachable before a run starts.
 	Endpoint string
+	// MinInterval is the least time between this provider's runs, for
+	// services that limit automated tests; zero runs it on every schedule.
+	MinInterval time.Duration
 	// Run measures and reports snapshots to sink until it returns.
 	Run func(ctx context.Context, sink output.Sink) error
 }
 
-// All returns the default providers in run order.
+// All returns every provider in run order. Defaults omits the opt-in ones.
 func All() []Provider {
 	version := release.Version
 	return []Provider{
 		{Name: "ookla", Timeout: DefaultTimeout, Endpoint: "cli.speedtest.net:443", Run: ookla.Measure},
 		{Name: "fast", Timeout: DefaultTimeout, Endpoint: "api.fast.com:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return fast.Measure(ctx, fast.Options{ClientVersion: version}, sink)
+			return fast.Measure(ctx, fast.Options{Extended: true, ClientVersion: version}, sink)
 		}},
 		{Name: "fastly", Timeout: DefaultTimeout, Endpoint: "speed.edgecompute.app:443", Run: func(ctx context.Context, sink output.Sink) error {
-			return fastly.Measure(ctx, fastly.Options{MaxPayloadSize: 25_000_000, ClientVersion: version}, sink)
+			return fastly.Measure(ctx, fastly.Options{ClientVersion: version}, sink)
 		}},
 		{Name: "cloudflare", Timeout: DefaultTimeout, Endpoint: "speed.cloudflare.com:443", Run: func(ctx context.Context, sink output.Sink) error {
 			return cloudflare.Measure(ctx, cloudflare.Options{MaxTotalBytes: 1_500_000_000, MaxDuration: 90 * time.Second}, sink)
 		}},
-		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", Run: func(ctx context.Context, sink output.Sink) error {
+		// M-Lab's acceptable use policy allows automated clients at most four
+		// tests a day; Locate answers more frequent runs with HTTP 429.
+		{Name: "mlab", Timeout: DefaultTimeout, Endpoint: "locate.measurementlab.net:443", MinInterval: 6 * time.Hour, Run: func(ctx context.Context, sink output.Sink) error {
 			return mlab.Measure(ctx, mlab.Options{ClientVersion: version}, sink)
 		}},
 		{Name: "waveform", Timeout: DefaultTimeout, Endpoint: "latency-c0.waveform.com:443", Run: func(ctx context.Context, sink output.Sink) error {
@@ -63,13 +68,30 @@ func All() []Provider {
 	}
 }
 
-// Select resolves a comma-separated provider list in the given order; empty
-// means all. Duplicates are dropped and unknown names are an error.
-func Select(list string) ([]Provider, error) {
-	all := All()
-	if strings.TrimSpace(list) == "" {
-		return all, nil
+// optIn names providers that run only when selected by name. Waveform's only
+// unchallenged throughput host is speed.cloudflare.com; at multi-gigabit rates
+// its 20-second loaded windows move enough data to trip that host's per-IP
+// rate limit, which then also fails the cloudflare provider for about an hour.
+var optIn = map[string]bool{"waveform": true}
+
+// Defaults returns the providers that run when none are selected.
+func Defaults() []Provider {
+	var out []Provider
+	for _, p := range All() {
+		if !optIn[p.Name] {
+			out = append(out, p)
+		}
 	}
+	return out
+}
+
+// Select resolves a comma-separated provider list in the given order; empty
+// means Defaults. Duplicates are dropped and unknown names are an error.
+func Select(list string) ([]Provider, error) {
+	if strings.TrimSpace(list) == "" {
+		return Defaults(), nil
+	}
+	all := All()
 	var out []Provider
 	seen := map[string]bool{}
 	for _, name := range strings.Split(list, ",") {

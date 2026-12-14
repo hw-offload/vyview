@@ -10,14 +10,19 @@ import (
 )
 
 func TestSelect(t *testing.T) {
-	all, err := Select("")
-	if err != nil || len(all) != 6 || all[0].Name != "ookla" || all[5].Name != "waveform" {
-		t.Fatalf("default providers = %+v (%v)", all, err)
+	defaults, err := Select("")
+	if err != nil || len(defaults) != 5 || defaults[0].Name != "ookla" || defaults[4].Name != "mlab" {
+		t.Fatalf("default providers = %+v (%v)", defaults, err)
 	}
-	for _, p := range all {
+	for _, p := range All() {
 		if p.Run == nil || p.Timeout <= 0 {
 			t.Fatalf("provider %s is not runnable: %+v", p.Name, p)
 		}
+	}
+	// Waveform shares speed.cloudflare.com with cloudflare and trips its
+	// per-IP rate limit at multi-gigabit rates, so it runs only when named.
+	if opt, err := Select("waveform"); err != nil || len(opt) != 1 || opt[0].Name != "waveform" {
+		t.Fatalf("waveform selection = %+v (%v)", opt, err)
 	}
 	two, err := Select("fastly, ookla, fastly")
 	if err != nil || len(two) != 2 || two[0].Name != "fastly" || two[1].Name != "ookla" {

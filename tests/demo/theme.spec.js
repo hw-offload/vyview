@@ -202,6 +202,105 @@ test('live chart legends match non-color line cues', async ({ page }) => {
     .toEqual([[], [6, 4]])
 })
 
+test('live chart shows latest value, peak, threshold and a crosshair tooltip', async ({ page }) => {
+  await page.route('**/api/series?*', (route) => route.fulfill({
+    json: {
+      unit: '°C', mode: 'line', timestamps: [1700000000, 1700000060, 1700000120],
+      values: [[61, 83.4, 72.5]],
+      series: [{ label: 'Peak thermal', color: '--chart-5' }],
+      thresholds: [{ value: 85, label: 'warning' }],
+    },
+  }))
+  await page.goto('/')
+  await page.addScriptTag({ url: '/assets/vy-chart.js' })
+  await page.evaluate(() => {
+    const chart = document.createElement('vy-chart')
+    chart.id = 'test-stat-chart'
+    chart.dataset.metric = 'sys:temp'
+    document.querySelector('.chart-card').append(chart)
+  })
+
+  const chart = page.locator('#test-stat-chart')
+  await expect(chart.locator('.vy-stat-value')).toHaveText('72.5°C')
+  await expect(chart.locator('.vy-stat-note')).toContainText('peak 83.4 °C at')
+  await expect(chart.locator('.vy-stat-note')).toContainText('warning 85.0 °C')
+  // The threshold stays inside the y range even though every sample is below it.
+  expect(await chart.evaluate((el) => el._uplot.scales.y.max)).toBeGreaterThan(85)
+
+  const tip = chart.locator('.vy-chart-tip')
+  await expect(tip).toBeHidden()
+  const over = chart.locator('.u-over')
+  await over.scrollIntoViewIfNeeded()
+  const box = await over.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(tip).toBeVisible()
+  await expect(tip).toContainText('Peak thermal: 83.4 °C')
+  await page.mouse.move(box.x - 40, box.y - 40)
+  await expect(tip).toBeHidden()
+})
+
+test('speed chart joins 24 h means and provider dots in bandwidth and latency lanes', async ({ page }) => {
+  const t0 = 1700000000
+  await page.route('**/api/series?*', (route) => route.fulfill({
+    json: {
+      unit: 'bps', mode: 'speed', timestamps: [t0, t0 + 3600, t0 + 7200],
+      values: [
+        [4e9, 4.2e9, 4.4e9], [3e9, 3.1e9, 3.2e9], [5, 5.5, 6], [0.5, 0.6, 0.7],
+        [4e9, null, 4.6e9], [3e9, null, 3.3e9], [5, null, 7], [0.5, null, 0.9],
+        [null, 4.5e9, null], [null, null, null], [null, 6, null], [null, null, null],
+      ],
+      series: [
+        { label: 'Download mean', color: '--chart-15', unit: 'bps', headline: true },
+        { label: 'Upload mean', color: '--chart-6', unit: 'bps', headline: true, dash: [6, 4] },
+        { label: 'Ping mean', color: '--chart-10', unit: 'ms', scale: 'ms', headline: true },
+        { label: 'Jitter mean', color: '--chart-11', unit: 'ms', scale: 'ms', headline: true, dash: [2, 3] },
+        { label: 'ookla download', color: '--chart-1', unit: 'bps', style: 'markers', shape: 'circle', legend: 'ookla' },
+        { label: 'ookla upload', color: '--chart-1', unit: 'bps', style: 'markers', shape: 'circle', hollow: true, legend: 'ookla' },
+        { label: 'ookla ping', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', shape: 'circle', legend: 'ookla' },
+        { label: 'ookla jitter', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', shape: 'circle', hollow: true, legend: 'ookla' },
+        { label: 'fast download', color: '--chart-2', unit: 'bps', style: 'markers', shape: 'square', legend: 'fast' },
+        { label: 'fast upload', color: '--chart-2', unit: 'bps', style: 'markers', shape: 'square', hollow: true, legend: 'fast' },
+        { label: 'fast ping', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', shape: 'square', legend: 'fast' },
+        { label: 'fast jitter', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', shape: 'square', hollow: true, legend: 'fast' },
+      ],
+    },
+  }))
+  await page.goto('/')
+  await page.addScriptTag({ url: '/assets/vy-chart.js' })
+  await page.evaluate(() => {
+    const chart = document.createElement('vy-chart')
+    chart.id = 'test-speed-chart'
+    chart.dataset.metric = 'wan:speedtest'
+    chart.dataset.range = '24h'
+    document.querySelector('.chart-card').append(chart)
+  })
+
+  const chart = page.locator('#test-speed-chart')
+  // Four curves, then one legend entry per provider with its marker shape.
+  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download mean', 'Upload mean', 'Ping mean', 'Jitter mean', 'ookla', 'fast'])
+  await expect(chart.locator('.vy-chart-readout canvas.vy-ro-mark')).toHaveCount(2)
+  await expect(chart.locator('.vy-stat-value')).toHaveText(['4.40Gb/s', '3.20Gb/s', '6.00ms', '0.70ms'])
+  await expect(chart.locator('.vy-stat-note').nth(0)).toContainText('best 4.60 Gb/s · ookla')
+  await expect(chart.locator('.vy-stat-note').nth(2)).toContainText('best 5.00 ms · ookla')
+
+  // Latency plots on its own scale in the lower lane, under bandwidth's zero line.
+  const lanes = await chart.evaluate((el) => {
+    const u = el._uplot
+    return { zero: u.valToPos(0, 'y'), ping: u.valToPos(6, 'ms'), dl: u.valToPos(4.6e9, 'y'), dots: u.series.filter((s) => s.width === 0).length }
+  })
+  expect(lanes.ping).toBeGreaterThan(lanes.zero)
+  expect(lanes.dl).toBeLessThan(lanes.zero)
+  expect(lanes.dots).toBe(8)
+
+  const over = chart.locator('.u-over')
+  await over.scrollIntoViewIfNeeded()
+  const box = await over.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const tip = chart.locator('.vy-chart-tip')
+  await expect(tip).toContainText('fast ping: 6.00 ms')
+  await expect(tip).toContainText('fast download: 4.50 Gb/s')
+})
+
 test('live patches hide lost readings while preserving input and sidebar state', async ({ page }) => {
   await page.addInitScript(() => {
     window.EventSource = class {

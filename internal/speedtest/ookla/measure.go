@@ -52,12 +52,21 @@ func defaultRunOptions() runOptions {
 	}
 }
 
+// dashboardStageBytes is the planned-byte cap per transfer stage: the native
+// 15-second test duration at 5 Gb/s.
+const dashboardStageBytes = 15 * 5_000_000_000 / 8
+
 // Measure discovers the advertised servers, selects one by latency, runs the
 // native TCP download, upload and UDP packet-loss stages with the profile's
 // planned-byte caps, and reports scalar dashboard snapshots to sink.
 func Measure(ctx context.Context, sink output.Sink) error {
 	options := defaultRunOptions()
 	options.format = string(output.JSON)
+	// The 64 MB fixture defaults end a multi-gigabit stage within ~0.1 s,
+	// before the server's test duration and stable stop can act. Bound each
+	// stage to the native 15 s at 5 Gb/s instead.
+	options.maxDownloadBytes, options.maxUploadBytes = dashboardStageBytes, dashboardStageBytes
+	options.maxTotalBytes = 2 * dashboardStageBytes
 	if err := validateOptions(options); err != nil {
 		return err
 	}

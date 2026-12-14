@@ -78,6 +78,15 @@ type ThermalSensor struct {
 	CritC *float64
 }
 
+// WarnC is the temperature at which the sensor reads as a warning: 10 °C
+// below its critical point, or 80 °C when the sensor reports none.
+func (t ThermalSensor) WarnC() float64 {
+	if t.CritC != nil {
+		return *t.CritC - 10
+	}
+	return 80
+}
+
 type FanSensor struct {
 	Name string
 	RPM  int
