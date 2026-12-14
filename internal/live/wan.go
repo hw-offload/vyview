@@ -429,8 +429,8 @@ func speedNote(s wan.SpeedStatus, stored *ring.SpeedPoint) string {
 const bandwidthPoints = 96
 
 // bandwidthSection lists every configured provider with its newest usable
-// result and charted history; download is drawn below the centerline, upload
-// above. A provider finished in the run in progress shows that result, and it
+// result and charted history; download is drawn above the centerline, upload
+// below. A provider finished in the run in progress shows that result, and it
 // joins the chart, before the run ends. Until this process measures a provider,
 // or when its latest run failed, the row shows the last result kept in the ring.
 func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {

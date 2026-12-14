@@ -1,3 +1,8 @@
+const themeForm = document.querySelector('[data-theme-form]')
+if (themeForm) {
+  themeForm.elements.scoutTheme.addEventListener('change', () => themeForm.requestSubmit())
+}
+
 const railToggle = document.querySelector('[data-rail-toggle]')
 if (railToggle) {
   const railKey = 'vyview-demo-rail'

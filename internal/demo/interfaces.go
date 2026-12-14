@@ -89,8 +89,8 @@ func sparkline(values []int) string {
 	return pathForValues(values, ceiling)
 }
 
-// btopLines computes mirrored TX (rising above y=20 centerline in blue) and RX
-// (falling below y=20 centerline in red) SVG line and area paths on a shared scale
+// btopLines computes mirrored RX (above y=20) and TX (below y=20)
+// SVG line and area paths on a shared scale
 // inside viewBox="0 0 120 40".
 func btopLines(rx, tx []int) (txLine, txArea, rxLine, rxArea string) {
 	n := len(rx)
@@ -109,8 +109,8 @@ func btopLines(rx, tx []int) (txLine, txArea, rxLine, rxArea string) {
 	var txL, rxL strings.Builder
 	for i := 0; i < n; i++ {
 		x := float64(i) * 120.0 / float64(n-1)
-		ty := 19.5 - 17.5*float64(tx[i])/float64(ceiling)
-		ry := 20.5 + 17.5*float64(rx[i])/float64(ceiling)
+		ty := 20 + 18*float64(tx[i])/float64(ceiling)
+		ry := 20 - 18*float64(rx[i])/float64(ceiling)
 		cmd := "L"
 		if i == 0 {
 			cmd = "M"
@@ -120,7 +120,7 @@ func btopLines(rx, tx []int) (txLine, txArea, rxLine, rxArea string) {
 	}
 	txLine = strings.TrimSpace(txL.String())
 	rxLine = strings.TrimSpace(rxL.String())
-	txArea = txLine + " L 120.0 19.5 L 0.0 19.5 Z"
-	rxArea = rxLine + " L 120.0 20.5 L 0.0 20.5 Z"
+	txArea = txLine + " L 120.0 20.0 L 0.0 20.0 Z"
+	rxArea = rxLine + " L 120.0 20.0 L 0.0 20.0 Z"
 	return txLine, txArea, rxLine, rxArea
 }

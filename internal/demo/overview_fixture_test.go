@@ -42,7 +42,7 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 		CheckState:  "Scheduled sample · 2026-01-15 18:01:00 UTC",
 		WANChecks:   []KPI{{Name: "DNS", Value: "2.4 ms"}},
 		HostSummary: "47 clients · 31 wired · 16 Wi-Fi", HostSource: "Example accounting · last hour",
-		ChartUnit: "Mb/s", ChartMax: 1000, AxisLabels: [5]string{"1,000", "750", "500", "250", "0"},
+		ChartUnit: "Mb/s", ChartMax: 1000, AxisLabels: [5]string{"1,000", "500", "0", "500", "1,000"},
 		KPIs: []KPI{
 			{"CPU", "14%", "4 cores · load 0.42", "ok"},
 			{"Memory", "1.9 GiB", "of 8 GiB · 24%", "ok"},

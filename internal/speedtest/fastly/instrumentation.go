@@ -24,6 +24,7 @@ type runInstrumentation struct {
 	downloadBPS   *float64
 	uploadBPS     *float64
 	latencyMS     *float64
+	jitterMS      *float64
 	downloadBytes uint64
 	uploadBytes   uint64
 
@@ -76,11 +77,15 @@ func (r *runInstrumentation) ping(sample LatencySample, planned bool) {
 			r.latencySource = sample.Direction
 			r.latencyCount = 0
 			r.jitterSum = 0
+			r.jitterMS = nil
 		} else {
 			r.jitterSum += math.Abs(*latency - *r.latencyMS)
 		}
 		r.latencyCount++
 		r.latencyMS = latency
+		if r.latencyCount > 1 {
+			r.jitterMS = floatPointer(r.jitterSum / float64(r.latencyCount-1))
+		}
 	}
 	r.snapshotLocked()
 }
@@ -90,13 +95,7 @@ func (r *runInstrumentation) transfer(sample TransferSample) {
 	defer r.mu.Unlock()
 	r.requests++
 	r.samples++
-	var rate *float64
-	if sample.Mbps != nil {
-		bps := *sample.Mbps * 1_000_000
-		if !math.IsNaN(bps) && !math.IsInf(bps, 0) {
-			rate = floatPointer(bps)
-		}
-	}
+	rate := throughputBPS(sample.Mbps)
 	if sample.Direction == "download" {
 		r.downloadBytes += sample.ActualBytes
 		if rate != nil {
@@ -114,6 +113,34 @@ func (r *runInstrumentation) transfer(sample TransferSample) {
 func (r *runInstrumentation) finish(status, stopReason string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.finishLocked(status, stopReason)
+}
+
+func (r *runInstrumentation) finishResult(result *Result) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if result.Download != nil {
+		if rate := throughputBPS(result.Download.P90); rate != nil {
+			r.downloadBPS = rate
+		}
+	}
+	if result.Upload != nil {
+		if rate := throughputBPS(result.Upload.P90); rate != nil {
+			r.uploadBPS = rate
+		}
+	}
+	if result.Latency != nil {
+		if latency := copyFloat(&result.Latency.Median); latency != nil {
+			r.latencyMS = latency
+		}
+		if jitter := copyFloat(&result.Latency.Jitter); jitter != nil {
+			r.jitterMS = jitter
+		}
+	}
+	r.finishLocked(result.Status, result.Stop.Reason)
+}
+
+func (r *runInstrumentation) finishLocked(status, stopReason string) {
 	r.status = instrumentationStatus(status)
 	r.stopReason = instrumentationStopReason(stopReason)
 	if r.status == shared.StatusComplete {
@@ -178,12 +205,10 @@ func (r *runInstrumentation) snapshotLocked() {
 		DownloadBPS:   copyFloat(r.downloadBPS),
 		UploadBPS:     copyFloat(r.uploadBPS),
 		LatencyMS:     copyFloat(r.latencyMS),
+		JitterMS:      copyFloat(r.jitterMS),
 		DownloadBytes: uint64Pointer(r.downloadBytes),
 		UploadBytes:   uint64Pointer(r.uploadBytes),
 		Requests:      uint64Pointer(r.requests),
-	}
-	if r.latencyCount > 1 {
-		snapshot.JitterMS = floatPointer(r.jitterSum / float64(r.latencyCount-1))
 	}
 	if r.planned > 0 {
 		progress := float64(r.samples) / float64(r.planned)
@@ -203,6 +228,14 @@ func copyFloat(value *float64) *float64 {
 		return nil
 	}
 	return floatPointer(*value)
+}
+
+func throughputBPS(mbps *float64) *float64 {
+	if mbps == nil {
+		return nil
+	}
+	bps := *mbps * 1_000_000
+	return copyFloat(&bps)
 }
 
 func uint64Pointer(value uint64) *uint64 {

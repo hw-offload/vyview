@@ -5,11 +5,8 @@ const cssVar = (name, fallback) => {
   return val || fallback
 }
 
-const seriesDash = (label, index) => {
-  if (/^(tx|transmit|upload)$/i.test(label)) return [6, 4]
-  if (/^(rx|receive|download)$/i.test(label)) return []
-  return [[], [6, 4], [2, 3], [8, 3, 2, 3], [10, 4]][index % 5]
-}
+const direction = (label) => /\b(tx|transmit|upload|ul)\b/i.test(label) ? 'tx'
+  : /\b(rx|receive|download|dl)\b/i.test(label) ? 'rx' : null
 
 const hexToRgba = (color, alpha) => {
   if (color.startsWith('#') && color.length === 7) {
@@ -78,21 +75,6 @@ const formatAxisTick = (v, unit) => {
   if (unit === 'ms') return `${v >= 10 ? Math.round(v) : v.toFixed(1)}ms`
   return String(v)
 }
-
-// niceSplits returns round ticks from 0 to max: 1, 2 or 5 times a power of ten.
-const niceSplits = (max, count) => {
-  if (!(max > 0)) return [0]
-  const raw = max / count
-  const mag = 10 ** Math.floor(Math.log10(raw))
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((m) => m >= raw)
-  const out = []
-  for (let v = 0; v <= max + step * 1e-9; v += step) out.push(v)
-  return out
-}
-
-// Speed charts stack two lanes in one plot: bandwidth above, latency below.
-const SPEED_BW_LANE = 0.66
-const SPEED_MS_LANE = 0.26
 
 // drawMarker paints one provider dot. Shapes, not only colours, tell
 // providers apart; hollow marks the upload and jitter readings.
@@ -205,29 +187,43 @@ class VyChart extends HTMLElement {
 
   _initChart(payload) {
     this._meta = payload
-    const unit = payload.unit || this.dataset.unit || ''
     const mode = payload.mode || this.dataset.mode || 'line'
+    const isSpeed = mode === 'speed'
+    const unit = (isSpeed && this.dataset.unit) || payload.unit || this.dataset.unit || ''
     const ts = Array.isArray(payload.timestamps) ? payload.timestamps.slice() : []
-    const vals = Array.isArray(payload.values) ? payload.values.map((arr) => arr.slice()) : []
+    const columns = Array.isArray(payload.values) ? payload.values : []
+    const metadata = payload.series || []
+    // Both speed charts share the full export, but plot only their own unit.
+    this._seriesIndices = columns.map((_, i) => i)
+      .filter((i) => !isSpeed || metadata[i]?.unit === unit)
+    const vals = this._seriesIndices.map((i) => columns[i].slice())
+    const seriesMeta = this._seriesIndices.map((i) => isSpeed ? { ...metadata[i], scale: 'y' } : metadata[i] || {})
     if (vals.length === 0) return
 
     const isBtop = mode === 'btop' || mode === 'mirrored'
-    const isSpeed = mode === 'speed'
+    const isSpeedBandwidth = isSpeed && unit === 'bps'
+    const isDirectional = unit === 'bps' && seriesMeta.some((m) => direction(m.label))
+    const isMirrored = isBtop || isSpeedBandwidth || isDirectional
     this._isSpeed = isSpeed
-    if (isBtop && vals.length >= 2) {
-      vals[1] = vals[1].map((v) => (v == null ? null : -Math.abs(v)))
-    }
+    this._negative = seriesMeta.map((m, i) => isMirrored &&
+      (direction(m.label) === 'tx' || (!direction(m.label) && isBtop && i === 1)))
+    vals.forEach((col, i) => {
+      if (this._negative[i]) vals[i] = col.map((v) => v == null ? null : -Math.abs(v))
+    })
     this._data = [ts, ...vals]
     this._unit = unit
     // RX/TX pairs keep their fixed order; other series sort by value.
-    this._fixedOrder = isBtop || mode === 'dual' || isSpeed
+    this._fixedOrder = isMirrored || mode === 'dual' || isSpeed
     this._thresholds = (Array.isArray(payload.thresholds) ? payload.thresholds : [])
       .filter((t) => t && Number.isFinite(t.value))
 
-    const seriesMeta = payload.series || []
     const defaultTokens = ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5']
-    this._colors = vals.map((_, i) => cssVar((seriesMeta[i] || {}).color || defaultTokens[i % defaultTokens.length], '#22d3ee'))
     this._labels = vals.map((_, i) => (seriesMeta[i] || {}).label || `Series ${i + 1}`)
+    this._colors = vals.map((_, i) => {
+      const dir = direction(this._labels[i])
+      return cssVar(dir === 'rx' ? '--chart-rx' : dir === 'tx' ? '--chart-tx'
+        : (seriesMeta[i] || {}).color || defaultTokens[i % defaultTokens.length], '#22d3ee')
+    })
     this._smeta = vals.map((_, i) => seriesMeta[i] || {})
     this._units = this._smeta.map((m) => m.unit || unit)
     this._markers = this._smeta.map((m) => m.style === 'markers')
@@ -239,7 +235,7 @@ class VyChart extends HTMLElement {
     legend.className = 'vy-chart-readout'
     const legendSeen = new Set()
     for (let i = 0; i < vals.length; i++) {
-      // Series sharing a legend key (one provider's four readings) get one entry.
+      // Series sharing a legend key get one entry per provider.
       const key = this._smeta[i].legend
       if (key && legendSeen.has(key)) continue
       if (key) legendSeen.add(key)
@@ -280,7 +276,7 @@ class VyChart extends HTMLElement {
     const host = document.createElement('div')
     host.className = 'vy-chart-canvas'
     const stats = document.createElement('dl')
-    stats.className = isSpeed ? 'vy-chart-stats vy-chart-stats-quad' : 'vy-chart-stats'
+    stats.className = 'vy-chart-stats'
     // The panel carries the headline series: those flagged as such, the RX/TX
     // pair, otherwise the first.
     const headline = [...vals.keys()].filter((i) => this._smeta[i].headline)
@@ -308,7 +304,7 @@ class VyChart extends HTMLElement {
     const gridColor = cssVar('--chart-grid', '#22304d')
     const axisColor = cssVar('--chart-axis', '#93a1b8')
     const surface = cssVar('--surface', '#111a2e')
-    const spline = uPlot.paths.spline()
+    const linear = uPlot.paths.linear()
 
     const seriesOpts = [{ label: 'Time' }]
     for (let i = 0; i < vals.length; i++) {
@@ -319,47 +315,30 @@ class VyChart extends HTMLElement {
         seriesOpts.push({ label: this._labels[i], stroke, scale, width: 0, paths: () => null, points: { show: false } })
         continue
       }
-      const showFill = i === 0 || (!isSpeed && i === 1 && (mode === 'dual' || isBtop))
-      const negative = isBtop && i === 1
+      const negative = this._negative[i]
       seriesOpts.push({
         label: this._labels[i],
         stroke,
         scale,
-        dash: this._dash(i),
-        width: isBtop ? 1.75 : isSpeed ? (scale === 'y' ? 2.25 : 1.75) : (i === 0 || vals.length <= 2 ? 2 : 1.25),
-        paths: spline,
-        fill: showFill ? (u) => this._gradient(u, stroke, negative) : undefined,
+        dash: [],
+        width: isBtop ? 1.75 : isSpeed ? 2.25 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
+        paths: linear,
+        fill: (u) => this._gradient(u, stroke, negative),
+        fillTo: () => 0,
         points: payload.points === true ? { show: true, size: 6, width: 1.5 } : { show: false },
-        spanGaps: payload.points === true || isSpeed,
+        spanGaps: false,
       })
     }
 
-    const height = Math.max(Number(this.dataset.height) || 220, isSpeed ? 320 : 0)
+    const height = Number(this.dataset.height) || 220
     const width = Math.max(260, Math.floor(host.clientWidth || this.clientWidth || 640))
     const thresholdMax = Math.max(0, ...this._thresholds.map((t) => t.value))
 
     const yScale = { auto: true }
-    let msScale = null
-    if (isSpeed) {
-      // Zero sits on the lane boundary; negative bandwidth and latency above
-      // its lane peak are never drawn, they only make room for the other lane.
-      yScale.range = (_u, _dataMin, dataMax) => {
-        const hi = Math.max(dataMax || 0, 1e6) * 1.12
-        this._bwTop = hi
-        return [-hi * (1 - SPEED_BW_LANE) / SPEED_BW_LANE, hi]
-      }
-      msScale = {
-        auto: true,
-        range: (_u, _dataMin, dataMax) => {
-          const hi = Math.max(dataMax || 0, 1) * 1.15
-          this._msTop = hi
-          return [0, hi / SPEED_MS_LANE]
-        },
-      }
-    } else if (unit === '%') {
+    if (unit === '%') {
       yScale.auto = false
       yScale.range = [0, 100]
-    } else if (isBtop) {
+    } else if (isMirrored) {
       yScale.range = (_u, dataMin, dataMax) => {
         const peak = Math.max(Math.abs(dataMin || 0), Math.abs(dataMax || 0), 1000)
         return [-peak * 1.15, peak * 1.15]
@@ -374,10 +353,9 @@ class VyChart extends HTMLElement {
 
     const drawHooks = []
     if (isSpeed) {
-      drawHooks.push((u) => this._drawLanes(u))
       drawHooks.push((u) => this._drawMarkers(u, surface))
     }
-    if (isBtop) {
+    if (isMirrored) {
       drawHooks.push((u) => {
         const y0 = Math.round(u.valToPos(0, 'y', true)) + 0.5
         const ctx = u.ctx
@@ -418,26 +396,14 @@ class VyChart extends HTMLElement {
           fill: (_u, si) => this._colors[si - 1],
         },
       },
-      scales: msScale ? { x: { time: true }, y: yScale, ms: msScale } : { x: { time: true }, y: yScale },
+      scales: { x: { time: true }, y: yScale },
       axes: [
         { ...axis },
         {
           ...axis,
           size: 52,
-          splits: isSpeed ? () => niceSplits(this._bwTop / 1.12, 4) : undefined,
           values: (_u, splits) => splits.map((v) => formatAxisTick(v, unit)),
         },
-        ...(isSpeed
-          ? [{
-            ...axis,
-            scale: 'ms',
-            side: 1,
-            size: 48,
-            grid: { show: false },
-            splits: () => niceSplits(this._msTop / 1.15, 2),
-            values: (_u, splits) => splits.map((v) => formatAxisTick(v, 'ms')),
-          }]
-          : []),
       ],
       series: seriesOpts,
       hooks: {
@@ -472,11 +438,6 @@ class VyChart extends HTMLElement {
     this._resizeObs.observe(host)
   }
 
-  _dash(i) {
-    const dash = this._smeta && this._smeta[i].dash
-    return Array.isArray(dash) ? dash : seriesDash(this._labels[i], i)
-  }
-
   _swatch(i) {
     const m = this._smeta[i]
     if (m.style === 'markers') return this._markerSwatch(i)
@@ -488,7 +449,7 @@ class VyChart extends HTMLElement {
     line.setAttribute('d', 'M0 6H24')
     line.setAttribute('stroke', this._colors[i])
     line.setAttribute('stroke-width', '3')
-    line.setAttribute('stroke-dasharray', this._dash(i).join(' ') || 'none')
+    line.setAttribute('stroke-dasharray', 'none')
     swatch.append(line)
     return swatch
   }
@@ -507,38 +468,6 @@ class VyChart extends HTMLElement {
       drawMarker(ctx, m.shape, 7 * dpr, 7 * dpr, 4.5 * dpr, this._colors[i], cssVar('--surface', '#111a2e'), m.hollow, dpr)
     }
     return c
-  }
-
-  // _drawLanes labels the bandwidth and latency lanes of a speed chart.
-  _drawLanes(u) {
-    const ctx = u.ctx
-    const dpr = window.devicePixelRatio || 1
-    const { left, top, width, height } = u.bbox
-    const y0 = Math.round(u.valToPos(0, 'y', true)) + 0.5
-    const msTop = Math.round(top + height * (1 - SPEED_MS_LANE)) + 0.5
-    ctx.save()
-    ctx.strokeStyle = cssVar('--border-strong', '#475569')
-    ctx.lineWidth = dpr
-    for (const y of [y0, top + height - 0.5]) {
-      ctx.beginPath()
-      ctx.moveTo(left, y)
-      ctx.lineTo(left + width, y)
-      ctx.stroke()
-    }
-    ctx.strokeStyle = cssVar('--chart-grid', '#22304d')
-    ctx.setLineDash([3 * dpr, 4 * dpr])
-    ctx.beginPath()
-    ctx.moveTo(left, msTop)
-    ctx.lineTo(left + width, msTop)
-    ctx.stroke()
-    ctx.setLineDash([])
-    ctx.fillStyle = cssVar('--chart-axis', '#93a1b8')
-    ctx.font = `600 ${10 * dpr}px "IBM Plex Sans", sans-serif`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-    ctx.fillText('BANDWIDTH', left + 6 * dpr, top + 4 * dpr)
-    ctx.fillText('LATENCY', left + 6 * dpr, msTop + 4 * dpr)
-    ctx.restore()
   }
 
   // _drawMarkers paints every provider reading at its test time.
@@ -571,8 +500,8 @@ class VyChart extends HTMLElement {
     const { top, height } = u.bbox
     const y0 = Math.min(Math.max(u.valToPos(0, 'y', true), top), top + height)
     const g = negative ? u.ctx.createLinearGradient(0, top + height, 0, y0) : u.ctx.createLinearGradient(0, top, 0, y0)
-    g.addColorStop(0, hexToRgba(color, 0.32))
-    g.addColorStop(1, hexToRgba(color, 0.02))
+    g.addColorStop(0, hexToRgba(color, 0.12))
+    g.addColorStop(1, hexToRgba(color, 0))
     return g
   }
 
@@ -655,7 +584,7 @@ class VyChart extends HTMLElement {
       if (!this._markers[i] || !this._labels[i].endsWith(` ${field}`)) continue
       const col = this._data[i + 1]
       for (let k = 0; k < col.length; k++) {
-        const v = col[k]
+        const v = col[k] == null ? null : Math.abs(col[k])
         if (v != null && (best == null || (lower ? v < best.v : v > best.v))) best = { v, i, k }
       }
     }
@@ -717,12 +646,11 @@ class VyChart extends HTMLElement {
     const tsArr = this._data[0]
     if (tsArr.length > 0 && ts <= tsArr[tsArr.length - 1]) return
 
-    const mode = this._meta.mode || this.dataset.mode || 'line'
-    const isBtop = mode === 'btop' || mode === 'mirrored'
     tsArr.push(ts)
     for (let s = 1; s < this._data.length; s++) {
-      let v = s - 1 < vals.length ? vals[s - 1] : null
-      if (v != null && isBtop && s === 2) {
+      const source = this._seriesIndices[s - 1]
+      let v = source < vals.length ? vals[source] : null
+      if (v != null && this._negative[s - 1]) {
         v = -Math.abs(v)
       }
       this._data[s].push(v)

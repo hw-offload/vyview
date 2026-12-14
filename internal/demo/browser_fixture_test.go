@@ -26,7 +26,17 @@ func TestBrowserFixtureServer(t *testing.T) {
 	}
 	switch mode {
 	case "1":
-		t.Fatal(http.ListenAndServe("127.0.0.1:18765", ui))
+		bandwidth, err := HandlerWithProvider(bandwidthChartProvider{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux := http.NewServeMux()
+		mux.Handle("/", ui)
+		mux.HandleFunc("/test/wan-bandwidth", func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = "/internet"
+			bandwidth.ServeHTTP(w, r)
+		})
+		t.Fatal(http.ListenAndServe("127.0.0.1:18765", mux))
 	case "auth":
 		user, password := os.Getenv("TEST_OPERATOR"), os.Getenv("TEST_PASSWORD")
 		if user == "" || password == "" {

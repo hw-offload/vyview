@@ -60,6 +60,8 @@
   --chart-4: #34d399;
   --chart-5: #f472b6;
   --chart-6: #60a5fa;
+  --chart-rx: var(--chart-6);
+  --chart-tx: var(--chart-4);
   --chart-7: #fb7185;
   --chart-8: #facc15;
   --chart-9: #fb923c;
@@ -941,15 +943,6 @@ vy-chart[data-mode="btop"] .vy-chart-skeleton {
   line-height: 1.35;
 }
 
-/* Speed charts carry four averages; tighter figures keep them beside the plot. */
-.vy-chart-stats-quad {
-  gap: 10px;
-}
-
-.vy-chart-stats-quad .vy-stat-value {
-  font-size: 1.35rem;
-}
-
 .vy-ro-mark {
   width: 14px;
   height: 14px;
@@ -969,11 +962,6 @@ vy-chart[data-mode="btop"] .vy-chart-skeleton {
 
   .vy-stat dt {
     justify-content: flex-start;
-  }
-
-  .vy-chart-stats-quad {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1373,11 +1361,11 @@ kbd {
   width: 16px;
   margin-right: 5px;
   vertical-align: middle;
-  border-top: 3px solid var(--chart-15);
+  border-top: 3px solid var(--chart-rx);
 }
 
 .legend-dot.tx {
-  border-top: 3px dashed var(--chart-6);
+  border-top: 3px solid var(--chart-tx);
 }
 
 .chart {
@@ -1406,12 +1394,30 @@ kbd {
 }
 
 .chart-rx {
-  stroke: var(--chart-15);
+  stroke: var(--chart-rx);
 }
 
 .chart-tx {
-  stroke: var(--chart-6);
-  stroke-dasharray: 6 4;
+  stroke: var(--chart-tx);
+}
+
+.chart-rx-area,
+.chart-tx-area,
+.error-chart-area {
+  stroke: none;
+  fill-opacity: 0.06;
+}
+
+.chart-rx-area {
+  fill: var(--chart-rx);
+}
+
+.chart-tx-area {
+  fill: var(--chart-tx);
+}
+
+.error-chart-area {
+  fill: var(--warn);
 }
 
 .chart-labels {
@@ -2107,10 +2113,14 @@ button {
   height: 24px;
 }
 
-.spark path {
+.spark path:not(.chart-rx-area) {
   fill: none;
   stroke: var(--chart-1);
   stroke-width: 12;
+}
+
+.spark .chart-rx-area {
+  fill: var(--chart-1);
 }
 
 .series-2 path {
@@ -3007,27 +3017,26 @@ footer {
 
 .btop-rx-line {
   fill: none;
-  stroke: var(--chart-15);
+  stroke: var(--chart-rx);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
 
 .btop-rx-area {
-  fill: var(--chart-15);
-  fill-opacity: 0.22;
+  fill: var(--chart-rx);
+  fill-opacity: 0.06;
 }
 
 .btop-tx-line {
   fill: none;
-  stroke: var(--chart-6);
-  stroke-dasharray: 6 4;
+  stroke: var(--chart-tx);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
 
 .btop-tx-area {
-  fill: var(--chart-6);
-  fill-opacity: 0.22;
+  fill: var(--chart-tx);
+  fill-opacity: 0.06;
 }
 
 .btop-rates {
@@ -3052,14 +3061,18 @@ footer {
   color: var(--text);
 }
 
+.btop-rate-rx {
+  order: -1;
+}
+
 .btop-dir-rx {
-  color: var(--chart-15);
+  color: var(--chart-rx);
   font-size: 10px;
   font-weight: 700;
 }
 
 .btop-dir-tx {
-  color: var(--chart-6);
+  color: color-mix(in srgb, var(--chart-tx) 75%, var(--text));
   font-size: 10px;
   font-weight: 700;
 }
@@ -3249,4 +3262,25 @@ footer {
 
 .cmap-link:focus-visible {
   outline: none;
+}
+
+.datastore-facts {
+  margin: 0 0 12px;
+}
+
+.datastore-facts div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 18%) 1fr;
+  gap: 12px;
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.datastore-facts dt {
+  color: var(--muted);
+}
+
+.datastore-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
