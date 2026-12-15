@@ -24,6 +24,7 @@ import (
 
 	"github.com/mihakralj/vyview/internal/aidiag"
 	"github.com/mihakralj/vyview/internal/auth"
+	vyexec "github.com/mihakralj/vyview/internal/exec"
 	"github.com/mihakralj/vyview/internal/release"
 )
 
@@ -240,6 +241,12 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		var page Page
 		if reqPath == "/config" && shared.Node != "" {
 			page, err = scopedConfigPage(shared, meta)
+		} else if lp, ok := provider.(LogsProvider); ok && reqPath == "/logs" {
+			window, sources, msg := parseLogScope(q)
+			if msg != "" {
+				return "", nil, msg, nil
+			}
+			page, err = lp.LogsPage(ctx, window, sources, scenario)
 		} else {
 			page, err = provider.Page(ctx, reqPath, rangeID, scenario)
 		}
@@ -640,4 +647,31 @@ func extractMainInnerHTML(doc []byte) []byte {
 		return nil
 	}
 	return rest[:end]
+}
+
+// parseLogScope validates the /logs window and comma-separated source filter.
+func parseLogScope(q url.Values) (window string, sources []string, msg string) {
+	window = q.Get("window")
+	if window == "" {
+		window = DefaultLogWindow
+	}
+	if !slices.ContainsFunc(LogWindows, func(w struct{ ID, Label string }) bool { return w.ID == window }) {
+		return "", nil, "unknown log window"
+	}
+	raw := q.Get("sources")
+	if raw == "" {
+		return window, nil, ""
+	}
+	for _, name := range strings.Split(raw, ",") {
+		if !vyexec.IsSafeJournalIdentifier(name) {
+			return "", nil, "invalid log source"
+		}
+		if !slices.Contains(sources, name) {
+			sources = append(sources, name)
+		}
+	}
+	if len(sources) > MaxLogSources {
+		return "", nil, "too many log sources"
+	}
+	return window, sources, ""
 }

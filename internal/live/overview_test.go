@@ -112,7 +112,7 @@ func TestOverviewConfiguredDHCPRisk(t *testing.T) {
 	store := ring.NewStore(10)
 	store.Record(time.Now(), system.Snapshot{}, collect.InterfaceSnapshot{})
 	p := NewProvider(store)
-	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) {
+	p.JournalFn = func(context.Context, int, string, ...string) (logs.Snapshot, error) {
 		return logs.Snapshot{}, errors.New("unavailable")
 	}
 	p.ServicesFn = func(context.Context) services.Snapshot { return services.Snapshot{} }
@@ -141,7 +141,7 @@ func TestOverviewMergedEventOrder(t *testing.T) {
 		"config/config.boot":     {Data: []byte("system {\n host-name edge\n}\n")},
 		"config/archive/commits": {Data: []byte("|1795752057|vyos|cli|change|\n")},
 	}
-	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) {
+	p.JournalFn = func(context.Context, int, string, ...string) (logs.Snapshot, error) {
 		var entries []logs.Entry
 		for _, sec := range []int64{1795752060, 1795752055, 1795752062, 1795752058, 1795752050} {
 			entries = append(entries, logs.Entry{Timestamp: time.Unix(sec, 0), Unit: "kernel", Priority: 4, Severity: "Warning", Status: "warning", Message: "link changed"})

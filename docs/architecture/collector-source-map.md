@@ -38,7 +38,7 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | WAN bandwidth | none | n/a | provider HTTP, WebSocket and TCP protocols (Speedtest.net, Fast.com, Fastly, Cloudflare, M-Lab NDT7, Waveform) | in-process Go providers in `internal/speedtest`, scheduled only, each run after a TCP connect to a provider endpoint confirms internet reachability; no exec |
 | LLDP | `lldp.py` | `lldpcli -f json show neighbors` | lldpd socket `/run/lldpd.socket` (private protobuf-like format) | exec `lldpcli` (no stable direct API) |
 | DNS recursor | `dns.py` | `rec_control get-all` | recursor control socket in its `socket-dir` | native client, else exec |
-| Logs | `log.py` | `journalctl -o json` | journal files / `sd_journal` | exec one `journalctl -f -o json` child (pure-Go reader of journal format is unstable) |
+| Logs | `log.py` | `journalctl -o json` | journal files / `sd_journal` | exec allowlisted `journalctl`: `-o json -n 150 --since` tails with `SYSLOG_IDENTIFIER=` matches, and per-source counts from `-o cat --output-fields=SYSLOG_IDENTIFIER` streamed once per exact `-p` band; a long-lived `-f -o json` child is planned (pure-Go reader of journal format is unstable) |
 | SFP DOM | n/a | `ethtool -m` | ethtool netlink `ETHTOOL_MSG_MODULE_EEPROM_GET` | `mdlayher/ethtool` or raw genetlink |
 | PPP/PPPoE stats | `show_ppp_stats` | accel-ppp CLI | accel-ppp CLI TCP/unix socket (`accel-cmd` protocol) | verify; else exec |
 | Hardware accel (QAT/CAAM) | `show_acceleration.py` | `lspci`, QAT debugfs | `/sys/bus/pci/devices`, debugfs files; CAAM via debugfs | file parse |

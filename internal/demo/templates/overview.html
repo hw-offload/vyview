@@ -10,7 +10,7 @@
           <div class="page-heading"><div><h1>Overview</h1>
             <p>{{if .Shell.Live}}Read-only live telemetry{{else}}Example gateway · All values are simulated{{end}}</p></div>
             {{if .PromptHost}}<div class="overview-prompt"><code>{{.PromptHost}}:~$</code>
-              <button type="button" class="copy-set-btn" data-copy="{{.PromptHost}}:~$" aria-label="Copy prompt">Copy</button>
+              <button type="button" class="copy-icon-btn" data-copy="{{.PromptHost}}:~$" aria-label="Copy prompt" title="Copy prompt"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>
               <span class="sr-only" data-copy-status aria-live="polite"></span>
             </div>{{end}}
           </div>

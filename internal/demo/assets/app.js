@@ -63,6 +63,49 @@ document.addEventListener('click', async (event) => {
   }
 })
 
+// Shrink an overflowing table step by step: first let names wrap, then hide [data-drop-at] columns
+// from level 1 up. Download and Upload never drop.
+const fitColumnsSteps = ['wrap', '1', '2', '3', '4', '5', '6']
+function fitColumns(wrap) {
+  wrap.removeAttribute('data-drop')
+  const overflows = () => wrap.scrollWidth > wrap.clientWidth + 1
+  let step = 0
+  while (step < fitColumnsSteps.length && overflows()) {
+    step++
+    wrap.setAttribute('data-drop', fitColumnsSteps.slice(0, step).join(' '))
+  }
+  // A dropped column can free enough room for names to fit on one line again.
+  if (step > 1) {
+    const dropped = wrap.getAttribute('data-drop')
+    wrap.setAttribute('data-drop', fitColumnsSteps.slice(1, step).join(' '))
+    if (overflows()) wrap.setAttribute('data-drop', dropped)
+  }
+}
+
+const fitColumnsObserved = new WeakMap()
+const fitColumnsObserver = typeof ResizeObserver === 'function'
+  ? new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const width = entry.contentRect.width
+      if (fitColumnsObserved.get(entry.target) === width) continue
+      fitColumnsObserved.set(entry.target, width)
+      fitColumns(entry.target)
+    }
+  })
+  : null
+
+function fitAllColumns() {
+  for (const wrap of document.querySelectorAll('[data-fit-columns]')) {
+    if (fitColumnsObserver && !fitColumnsObserved.has(wrap)) {
+      fitColumnsObserved.set(wrap, -1)
+      fitColumnsObserver.observe(wrap)
+    }
+    fitColumns(wrap)
+  }
+}
+fitAllColumns()
+document.fonts?.ready.then(fitAllColumns)
+
 function setRunLabel(button, icon, label) {
   button.querySelector('use')?.setAttribute('href', icon)
   const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
@@ -338,6 +381,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       for (const attr of Array.from(cur.attributes)) {
         if (attr.name === 'open' && cur.tagName === 'DETAILS') continue
         if (attr.name === 'hidden' && cur.hasAttribute('data-column')) continue
+        if (attr.name === 'data-drop' && cur.hasAttribute('data-fit-columns')) continue
         if (!next.hasAttribute(attr.name)) cur.removeAttribute(attr.name)
       }
       for (const attr of Array.from(next.attributes)) {
@@ -428,6 +472,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
         tickCountdowns()
+        fitAllColumns()
         loadAsyncSections()
         if (openPaths) {
           for (const branch of main.querySelectorAll('[data-config-path]')) {

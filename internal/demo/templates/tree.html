@@ -11,7 +11,7 @@
       {{if .Node}}
       <section class="card">
         <div class="card-heading"><h2><code>{{.Node}}</code></h2><a href="{{.ParentURL}}">Up one level</a></div>
-        <div class="iface-toolbar"><button type="button" data-copy="{{.Node}}">Copy path</button>
+        <div class="iface-toolbar"><button type="button" class="copy-icon-btn" data-copy="{{.Node}}" aria-label="Copy path" title="Copy path"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>
         {{with .SavedConfigURL}}<a href="{{.}}">Inspect saved configuration</a>{{end}}
         <span data-copy-status aria-live="polite"></span></div>
         {{if .Branches}}<h3>Configured branches</h3><ul class="tree-index">{{range .Branches}}<li><a href="{{.Href}}"><code>{{.Title}}</code></a></li>{{end}}</ul>{{end}}

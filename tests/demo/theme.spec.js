@@ -79,25 +79,57 @@ test('Settings theme dropdown fits desktop and mobile in both themes', async ({ 
   }
 })
 
-test('navigation, interface and action icons resolve to the shared Carbon SVG sprite', async ({ page }) => {
+test('navigation, interface and action icons resolve to the shared SVG sprite', async ({ page }) => {
   for (const route of ['/', '/interfaces']) {
     await page.goto(route)
     const icons = await page.locator('svg use').evaluateAll((uses) => uses.map((use) => {
       const href = use.getAttribute('href')
       const symbol = document.querySelector(href)
-      return { href, viewBox: symbol?.getAttribute('viewBox'), paths: symbol?.querySelectorAll('path').length }
+      return { href, viewBox: symbol?.getAttribute('viewBox'), shapes: symbol?.querySelectorAll('path, circle, ellipse, rect, line, polygon, polyline').length }
     }))
     expect(icons.length).toBeGreaterThan(10)
     for (const icon of icons) {
       expect(icon.href).toMatch(/^#icon-/)
       expect(icon.viewBox).toBe('0 0 32 32')
-      expect(icon.paths).toBeGreaterThan(0)
+      expect(icon.shapes).toBeGreaterThan(0)
     }
     await expect(page.locator('symbol[id^="fa-"]')).toHaveCount(0)
   }
   await expect(page.locator('.copy-icon-btn use').first()).toHaveAttribute('href', '#icon-copy')
   await expect(page.locator('.port-up use').first()).toHaveAttribute('href', '#icon-status-ok')
   await expect(page.locator('.port-down use').first()).toHaveAttribute('href', '#icon-status-critical')
+})
+
+test('every copy control is an icon-only copy button that animates on hover unless motion is reduced', async ({ page }) => {
+  for (const route of ['/', '/settings', '/config?tab=set', '/interfaces']) {
+    await page.goto(route)
+    const buttons = await page.locator('button[data-copy], button[data-copy-target]').evaluateAll((nodes) => nodes.map((node) => ({
+      cls: node.className,
+      text: node.textContent.trim(),
+      name: node.getAttribute('aria-label'),
+      title: node.title,
+      icon: node.querySelector('use')?.getAttribute('href'),
+    })))
+    expect(buttons.length, route).toBeGreaterThan(0)
+    for (const button of buttons) expect(button, route).toMatchObject({ cls: 'copy-icon-btn', text: '', name: expect.stringMatching(/^Copy /), title: expect.stringMatching(/^Copy /), icon: '#icon-copy' })
+  }
+
+  const frames = async () => {
+    await page.goto('/settings')
+    const button = page.getByRole('region', { name: 'History data' }).getByRole('button', { name: 'Copy command' })
+    const icon = button.locator('svg')
+    await expect(icon).toHaveCSS('width', '20px')
+    await button.hover()
+    await page.waitForTimeout(170)
+    const peak = await icon.screenshot()
+    await page.waitForTimeout(800)
+    return [peak, await icon.screenshot()]
+  }
+  const [moving, settled] = await frames()
+  expect(moving.equals(settled)).toBe(false)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const [still, rest] = await frames()
+  expect(still.equals(rest)).toBe(true)
 })
 
 test('semantic text and chart lines retain contrast with protanopia in both themes', async ({ page }) => {
@@ -325,11 +357,54 @@ test('live chart shows latest value, peak, threshold and a crosshair tooltip', a
   await expect(tip).toBeHidden()
 })
 
+test('range charts span the whole selected range and draw nothing before the first sample', async ({ page }) => {
+  const now = Math.floor(Date.now() / 1000)
+  await page.route('**/api/series?*', (route) => route.fulfill({
+    json: {
+      unit: '%', mode: 'line', windowSec: 86400, timestamps: [now - 3600, now - 1800, now - 60],
+      values: [[20, 40, 30]], series: [{ label: 'CPU', color: '--chart-1' }],
+    },
+  }))
+  await page.goto('/')
+  await page.addScriptTag({ url: '/assets/vy-chart.js' })
+  await page.evaluate(() => {
+    const chart = document.createElement('vy-chart')
+    chart.id = 'test-range-chart'
+    chart.dataset.metric = 'sys:cpu'
+    chart.dataset.range = '24h'
+    document.querySelector('.chart-card').append(chart)
+  })
+  const chart = page.locator('#test-range-chart')
+  await expect(chart.locator('.vy-stat-value')).toHaveText('30.0%')
+  const frame = () => chart.evaluate((el) => ({ min: el._uplot.scales.x.min, max: el._uplot.scales.x.max, ts: el._data[0].slice(), cpu: el._data[1].slice() }))
+
+  let view = await frame()
+  expect(view.max - view.min).toBeCloseTo(86400, -1)
+  expect(view.max).toBeGreaterThanOrEqual(now - 60)
+  // Empty padding at both ends, never an invented zero.
+  expect(view.cpu).toEqual([null, 20, 40, 30, null])
+
+  const tip = chart.locator('.vy-chart-tip')
+  const over = chart.locator('.u-over')
+  await over.scrollIntoViewIfNeeded()
+  const box = await over.boundingBox()
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height / 2)
+  await expect(tip).toBeHidden()
+
+  // A live sample moves the window's end and keeps the full range.
+  await chart.evaluate((el, ts) => el._handleTick({ ts, metrics: { 'sys:cpu': [55] } }), now + 600)
+  view = await frame()
+  expect(view.max).toBe(now + 600)
+  expect(view.max - view.min).toBe(86400)
+  expect(view.cpu).toEqual([null, 20, 40, 30, 55])
+  expect(view.ts).toEqual([...view.ts].sort((a, b) => a - b))
+})
+
 test('static charts and sparklines preserve directional geometry and subtle fills', async ({ page }, testInfo) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['dark', 'light']) {
-      for (const route of ['/', '/interfaces', '/interfaces/eth0', '/logs']) {
+      for (const route of ['/', '/interfaces', '/interfaces/eth0']) {
         await page.goto(`${route}?scoutTheme=${theme}`)
         const traces = await page.locator('.chart-rx, .chart-tx, .btop-rx-line, .btop-tx-line, .error-chart').evaluateAll((paths) =>
           paths.map((path) => {

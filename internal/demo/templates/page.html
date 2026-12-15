@@ -18,7 +18,7 @@
       {{if and (ne .Path `/settings`) .CLI.Note}}<details class="cli-reference">
         <summary>CLI equivalent{{if .CLI.Commands}} · <code>{{index .CLI.Commands 0}}</code>{{end}}</summary>
         <section aria-label="CLI equivalent">
-          {{range .CLI.Commands}}<div class="copy-row"><code><span aria-hidden="true">$ </span>{{.}}</code><button type="button" data-copy="{{.}}">Copy command</button></div>{{end}}
+          {{range .CLI.Commands}}<div class="copy-row"><code><span aria-hidden="true">$ </span>{{.}}</code><button type="button" class="copy-icon-btn" data-copy="{{.}}" aria-label="Copy command" title="Copy command"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button></div>{{end}}
           <p>{{.CLI.Note}} Source: {{.Source}}.</p>
           {{if .CLI.Tabs}}<nav class="tabs" aria-label="CLI views">{{range .CLI.Tabs}}<a href="{{.Href}}"><code>{{.Title}}</code></a>{{end}}</nav>{{end}}
           <span data-copy-status aria-live="polite"></span>
@@ -53,7 +53,7 @@
         {{with .Note}}<p role="status">{{.}}</p>{{end}}
         {{if .ResetCommand}}<h3 id="clear-history-title">Clear history</h3>
         <p>This dashboard is read-only, so clearing runs on the router. The command stops vyview, keeps the current file as <code>vyview.ring.&lt;UTC time&gt;.bak</code>, and restarts with an empty ring. It removes every retained metric, not only bandwidth. When bandwidth tests are on, the empty history starts the initial sweep, which moves several GB.</p>
-        <div class="copy-row"><code><span aria-hidden="true">$ </span>{{.ResetCommand}}</code><button type="button" data-copy="{{.ResetCommand}}" aria-describedby="clear-history-title">Copy command</button></div>
+        <div class="copy-row"><code><span aria-hidden="true">$ </span>{{.ResetCommand}}</code><button type="button" class="copy-icon-btn" data-copy="{{.ResetCommand}}" aria-describedby="clear-history-title" aria-label="Copy command" title="Copy command"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button></div>
         <p data-copy-status role="status"></p>{{end}}
       </section>{{end}}
       {{if .ToolLinks}}<section class="card">
@@ -86,11 +86,11 @@
         {{with .TabNote}}<p class="muted" role="status">{{.}}</p>{{end}}
         {{if .Records}}<p class="muted">Run now starts that test on the router immediately; the rotation keeps its schedule. Provider links open a browser test that runs on your device.</p>
         <p class="bw-run-status" role="status" aria-live="polite" data-speedtest-status data-csrf="{{.LogoutCSRF}}"></p>
-        <div class="table-wrap iface-table-wrap" tabindex="0" role="region" aria-label="Provider results">
-          <table class="iface-table">
+        <div class="table-wrap iface-table-wrap bw-table-wrap" tabindex="0" role="region" aria-label="Provider results" data-fit-columns>
+          <table class="iface-table bw-table">
             <thead>
               <tr>
-                <th scope="col">Provider</th>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}
+                <th scope="col">Provider</th>{{range .Columns}}<th scope="col"{{template "bw-drop" .}}>{{.}}</th>{{end}}
               </tr>
             </thead>
             <tbody>
@@ -104,15 +104,15 @@
                     {{with .Detail}}<div class="iface-sub bw-detail">{{.}}</div>{{end}}
                   </div>
                 </th>
-                {{range .Values}}<td class="mono">{{.}}</td>{{end}}
-                <td class="mono bw-when">{{if .LastISO}}<time datetime="{{.LastISO}}">{{.LastTest}}</time>{{else if .LastTest}}{{.LastTest}}{{else}}<span class="muted">Never</span>{{end}}</td>
-                <td class="mono bw-when">{{if .NextISO}}<time datetime="{{.NextISO}}" data-countdown>{{.NextIn}}</time>{{else if .NextIn}}{{.NextIn}}{{else}}<span class="muted">—</span>{{end}}</td>
-                <td class="bw-run">{{if eq .RunState `ready`}}<button type="button" class="bw-run-button" data-speedtest-run="{{.ID}}"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Run now<span class="sr-only"> {{$provider.Name}}</span></button>
+                {{range $i, $v := .Values}}<td class="mono bw-value"{{if lt $i (len $.Columns)}}{{template "bw-drop" index $.Columns $i}}{{end}}>{{$v}}</td>{{end}}
+                <td class="mono bw-when" data-drop-at="4">{{if .LastISO}}<time datetime="{{.LastISO}}">{{.LastTest}}</time>{{else if .LastTest}}{{.LastTest}}{{else}}<span class="muted">Never</span>{{end}}</td>
+                <td class="mono bw-when" data-drop-at="3">{{if .NextISO}}<time datetime="{{.NextISO}}" data-countdown>{{.NextIn}}</time>{{else if .NextIn}}{{.NextIn}}{{else}}<span class="muted">—</span>{{end}}</td>
+                <td class="bw-run" data-drop-at="2">{{if eq .RunState `ready`}}<button type="button" class="bw-run-button" data-speedtest-run="{{.ID}}"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Run now<span class="sr-only"> {{$provider.Name}}</span></button>
                   {{- else if eq .RunState `measuring`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-refresh"></use></svg>Measuring<span class="sr-only"> {{$provider.Name}}</span></button>
                   {{- else if eq .RunState `busy`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Another test is running<span class="sr-only"> {{$provider.Name}}</span></button>
                   {{- else if eq .RunState `blocked`}}<button type="button" class="bw-run-button" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>Run now<span class="sr-only"> {{$provider.Name}}</span></button><div class="iface-sub bw-run-note">{{.RunNote}}</div>
                   {{- else}}<span class="muted">—</span>{{end}}</td>
-                <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}">
+                <td class="tp-cell bw-history{{if .TXLine}} tp-cell-active{{end}}" data-drop-at="1">
                   {{if .TXLine}}
                   <div class="btop-tp">
                     <svg class="btop-spark" viewBox="0 0 120 40" preserveAspectRatio="none" role="img" aria-label="{{$provider.Name}} bandwidth history, {{len .Spark}} {{if eq (len .Spark) 1}}run{{else}}runs{{end}}">
@@ -338,6 +338,28 @@
             <meter min="0" max="{{.Capacity}}" value="{{.Value}}" aria-label="{{.Label}}"></meter>
           </li>{{end}}</ul>
       </section>{{end}}
+      {{with .LogCards}}<section class="card analytics" id="log-sources" aria-labelledby="log-sources-title">
+        <div class="card-heading">
+          <h2 id="log-sources-title">Sources</h2>
+          <div class="iface-toolbar">
+            <nav class="range log-windows" aria-label="Log window">{{range .Windows}}<a href="{{.Href}}#log-sources" {{if .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
+            {{with .Clear}}<a href="{{.}}">Clear filter</a>{{end}}
+          </div>
+        </div>
+        {{with .Note}}<p class="muted" role="status">{{.}}</p>{{end}}
+        {{if .Cards}}<ul class="log-cards" aria-label="Journal sources: select to filter the journal">{{range .Cards}}<li>
+            {{if .Href}}<a class="log-card tone-{{.Tone}}" href="{{.Href}}" {{if .Selected}}aria-current="true" {{end}}data-log-source="{{.Name}}">{{else}}<div class="log-card tone-{{.Tone}}" data-log-source="{{.Name}}">{{end}}
+              <span class="log-card-name">{{template "status-icon" .Tone}}<span class="mono">{{.Name}}</span>{{if .Selected}}<span class="log-card-selected">Filtering</span>{{end}}</span>
+              <span class="log-card-counts">
+                <span><span class="log-card-label">Info</span><strong>{{.InfoText}}</strong></span>
+                <span class="log-count-warning"><span class="log-card-label">Warnings</span><strong>{{.WarningText}}</strong></span>
+                <span class="log-count-other"><span class="log-card-label">Other</span><strong>{{.Other}}</strong></span>
+              </span>
+              {{with .OtherDetail}}<span class="log-card-detail">{{.}}</span>{{end}}
+            {{if .Href}}</a>{{else}}</div>{{end}}
+          </li>{{end}}</ul>
+        {{else if not .Note}}<p class="empty">No journal entries in this window.</p>{{end}}
+      </section>{{end}}
       {{if and (not .Shell.Live) (eq .Path `/logs`) (eq .TabID `journal`) .Records}}
       <section class="card analytics" data-replay aria-labelledby="replay-title">
         <div class="card-heading">
@@ -411,7 +433,7 @@
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
           <h2 id="config-tree-title">Saved configuration tree</h2>
-          {{if .Node}}<div class="iface-toolbar"><button type="button" data-copy="{{.Node}}">Copy path</button><span data-copy-status aria-live="polite"></span></div>{{else}}<span class="source">Server-redacted · read-only</span>{{end}}
+          {{if .Node}}<div class="iface-toolbar"><button type="button" class="copy-icon-btn" data-copy="{{.Node}}" aria-label="Copy path" title="Copy path"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button><span data-copy-status aria-live="polite"></span></div>{{else}}<span class="source">Server-redacted · read-only</span>{{end}}
         </div>
         {{if .ConfigTree}}<div class="config-find" hidden>
           <label for="config-query">Find a node</label>
@@ -430,7 +452,7 @@
           <h2 id="config-set-title">Set commands (redacted)</h2>
           <div class="iface-toolbar">
             {{with .AllSetURL}}<a href="{{.}}">All set commands</a>{{end}}
-            {{if .SetBlock}}<button type="button" data-copy-target="config-set-commands">Copy set commands</button>{{end}}
+            {{if .SetBlock}}<button type="button" class="copy-icon-btn" data-copy-target="config-set-commands" aria-label="Copy set commands" title="Copy set commands"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>{{end}}
             <span class="muted" data-copy-status role="status"></span>
           </div>
         </div>
@@ -449,6 +471,7 @@
             <span class="source">{{len .Records}} shown</span>
           </div>
         </div>
+        {{with .LogCards}}{{with .Scope}}<p class="muted" role="status">{{.}}</p>{{end}}{{end}}
         {{if .Categories}}<nav class="tabs" aria-label="Interface types"><a
             href="{{.Path}}?range={{.RangeID}}{{if .Scenario}}&amp;scenario={{.Scenario}}{{end}}{{if .Theme}}&amp;scoutTheme={{.Theme}}{{end}}{{if eq .ViewMode `flat`}}&amp;view=flat{{end}}"
             {{if not .SelectedCategories}}aria-current="true" {{end}}>All <span aria-hidden="true">{{len (index
@@ -462,6 +485,7 @@
           {{if .CLI.ScopeKey}}<input type="hidden" name="{{.CLI.ScopeKey}}" value="{{.CLI.Scope}}"><span>Showing {{.CLI.ScopeKey}} <code>{{.CLI.Scope}}</code></span>{{end}}
           {{if eq .Path `/interfaces`}}<input type="hidden" name="view" value="{{.ViewMode}}">{{end}}
           {{if .ZoneFilter}}<input type="hidden" name="zone" value="{{.ZoneFilter}}">{{end}}
+          {{with .LogCards}}<input type="hidden" name="window" value="{{.Window}}">{{with .Sources}}<input type="hidden" name="sources" value="{{.}}">{{end}}{{end}}
           {{if .SelectedCategories}}<input type="hidden" name="types"
             value="{{range $index, $value := .SelectedCategories}}{{if $index}},{{end}}{{$value}}{{end}}">{{end}}
           <label>Filter records <input type="search" name="q" value="{{.Query}}"
@@ -672,8 +696,7 @@
           <dt>Status</dt>
           <dd>{{.Status}}</dd>
         </dl>
-        {{range .Values}}<div class="copy-row"><code>{{.}}</code>{{if and (ne . `[REDACTED]`) (ne . `•••••• (changed)`) (ne . `—`)}}<button type="button" data-copy="{{.}}">Copy
-            value</button>{{end}}</div>{{end}}
+        {{range .Values}}<div class="copy-row"><code>{{.}}</code>{{if and (ne . `[REDACTED]`) (ne . `•••••• (changed)`) (ne . `—`)}}<button type="button" class="copy-icon-btn" data-copy="{{.}}" aria-label="Copy value" title="Copy value"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>{{end}}</div>{{end}}
         <p data-copy-status role="status"></p>
         {{if $.Related}}<a href="{{$.Related}}">Open related evidence</a>{{end}}
       </section>
@@ -687,6 +710,8 @@
 </body>
 
 </html>
+{{/* Narrow screens hide bandwidth columns in data-drop-at order; 0 marks Upload, which never drops. */}}
+{{define "bw-drop"}}{{if eq . `Upload`}} data-drop-at="0"{{else if eq . `History`}} data-drop-at="1"{{else if eq . `Run`}} data-drop-at="2"{{else if eq . `Next test`}} data-drop-at="3"{{else if eq . `Last test`}} data-drop-at="4"{{else if eq . `Jitter`}} data-drop-at="5"{{else if eq . `Ping`}} data-drop-at="6"{{end}}{{end}}
 {{define "record-rows"}}{{range .}}<tr>
   <th scope="row"><a href="{{.Href}}">{{.Name}}</a></th>
   <td class="{{if eq .Status `Down`}}interface-down{{end}}">{{.Status}}</td>{{range .Values}}<td class="mono">{{.}}</td>{{end}}

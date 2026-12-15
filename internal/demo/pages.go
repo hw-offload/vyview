@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mihakralj/vyview/internal/release"
@@ -19,6 +20,38 @@ var ErrNotFound = errors.New("view not found")
 type Provider interface {
 	Overview(context.Context, string, string) (Overview, error)
 	Page(context.Context, string, string, string) (Page, error)
+}
+
+// LogsProvider is optionally implemented by providers whose /logs page counts
+// journal entries per source over a window and filters the journal by source.
+type LogsProvider interface {
+	LogsPage(ctx context.Context, window string, sources []string, scenario string) (Page, error)
+}
+
+// LogWindows are the /logs counting windows in display order; DefaultLogWindow is preselected.
+var LogWindows = []struct{ ID, Label string }{
+	{"1m", "1 min"}, {"10m", "10 min"}, {"1h", "1 h"}, {"24h", "24 h"}, {"7d", "7 d"},
+}
+
+const (
+	DefaultLogWindow = "1h"
+	MaxLogSources    = 16
+)
+
+// LogSummary is the per-source severity count behind the /logs source cards.
+type LogSummary struct {
+	Window   string
+	Sources  []LogSource
+	Selected []string // sources the journal table is filtered to; empty = all
+	Note     string   // shown when counts are unavailable or partial
+	Scope    string   // what the journal table holds, e.g. "Newest 150 entries from kernel in the last 1 h."
+}
+
+// LogSource counts one journal source's entries in the window by severity.
+type LogSource struct {
+	Name                                  string
+	Critical, Error, Warning, Info, Debug int
+	Selectable                            bool // false for folded remainders that cannot be filtered on
 }
 
 // ShellMeta describes the router identity and available navigation sources.
@@ -94,6 +127,7 @@ type Page struct {
 	TabNotes                         map[string]string // tab ID -> status line shown above that tab's records
 	ContainerMap                     *ContainerMap
 	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
+	LogSummary                       *LogSummary
 }
 
 // DataStore describes vyview.ring for Settings. The dashboard only shows
@@ -196,6 +230,7 @@ type Section struct {
 	ID, Title string
 	Columns   []string
 	Records   []Record
+	Root      bool // the root node's own content: shown at the bare page path, never listed as a child view
 }
 
 type Series struct {
@@ -298,6 +333,7 @@ type NavSection struct {
 	TreeRoot          bool
 	Items             []NavItem
 	Subviews          []Tab
+	Landing           bool // Primary and showing the root's own content, so no subview is current
 }
 
 type CategoryItem struct {
@@ -364,10 +400,10 @@ func (s *Shell) setRelease(rel release.Status) {
 }
 
 var destinations = []Destination{
-	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-ethernet"},
+	{"/", "Overview", "icon-overview"}, {"/health", "Health & Alerts", "icon-health"}, {"/interfaces", "Interfaces", "icon-interfaces"},
 	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
 	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-nat"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
-	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {ContainersPath, "Containers", "icon-container"}, {"/system", "System", "icon-router"},
+	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {ContainersPath, "Containers", "icon-container"}, {"/system", "System", "icon-system"},
 	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
 	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
 	{"/settings", "Settings", "icon-settings"},
@@ -450,6 +486,25 @@ type PageView struct {
 	ViewModeLinks                  []NavItem
 	RecordGroups                   []RecordGroup
 	GroupSpan                      int // Name, Status and the section's columns
+	LogCards                       *LogCardsView
+}
+
+// LogCardsView is the /logs window switch and the source cards that toggle the journal filter.
+type LogCardsView struct {
+	Window, Sources string // current query values, carried by the filter form
+	Windows         []NavItem
+	Cards           []LogCard
+	Clear, Note     string
+	Scope           string
+}
+
+type LogCard struct {
+	LogSource
+	Href                         string
+	Selected                     bool
+	Tone                         string // worst severity present: critical, warning or info
+	InfoText, WarningText, Other string
+	OtherDetail                  string // breakdown of Other by severity, empty when Other is zero
 }
 
 type VisualMark struct{ Name, Value, Href string }
@@ -493,6 +548,9 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		if path == page.Path && query.Get("node") != "" && shared.Node != "" {
 			pairs = append(pairs, "node", shared.Node)
 		}
+		if path == page.Path && page.LogSummary != nil {
+			pairs = appendLogScope(pairs, page.LogSummary)
+		}
 		return viewURLMode(shared.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 	}
 	v := PageView{Shell: shared, Page: page, TabID: query.Get("tab"),
@@ -514,26 +572,34 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 		found := false
 		for i := range page.Sections {
-			tab := &page.Sections[i]
-			if v.TabID == tab.ID {
-				selectedTab, found = tab, true
+			if v.TabID == page.Sections[i].ID {
+				selectedTab, found = &page.Sections[i], true
 			}
-			v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
 		}
 		if !found {
 			if !shared.Live {
 				return v, ErrNotFound
 			}
 			v.TabID = selectedTab.ID
-			v.Tabs[0].Current = true
 		}
-		if len(v.Tabs) > 1 {
+		for _, tab := range page.Sections {
+			if !tab.Root {
+				v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
+			}
+		}
+		if len(v.Tabs) > 1 || (len(v.Tabs) > 0 && len(v.Tabs) < len(page.Sections)) {
 			v.CurrentView = selectedTab.Title
-			v.Shell.placeSubviews(page.Path, link(page.Path), v.Tabs)
+			if selectedTab.Root {
+				v.CurrentView = strings.ToLower(page.Title)
+			}
+			v.Shell.placeSubviews(page.Path, link(page.Path), v.Tabs, selectedTab.Root)
 		}
 	}
 	v.Columns = selectedTab.Columns
 	v.TabNote = page.TabNotes[v.TabID]
+	if page.LogSummary != nil && v.TabID == "journal" {
+		v.LogCards = logCardsView(page.LogSummary, link, page.Path)
+	}
 	if page.Path == "/config" && v.TabID == "set" && shared.Node != "" {
 		v.AllSetURL = viewURLMode(shared.Live, page.Path, scenario, rangeID, "tab", "set", "scoutTheme", theme)
 	}
@@ -886,4 +952,99 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 	}
 	return v, nil
+}
+
+// appendLogScope keeps the /logs window and source filter on links that do not set them.
+func appendLogScope(pairs []string, summary *LogSummary) []string {
+	has := func(key string) bool {
+		for i := 0; i+1 < len(pairs); i += 2 {
+			if pairs[i] == key {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("window") && summary.Window != DefaultLogWindow {
+		pairs = append(pairs, "window", summary.Window)
+	}
+	if !has("sources") {
+		pairs = append(pairs, "sources", strings.Join(summary.Selected, ","))
+	}
+	return pairs
+}
+
+func logCardsView(summary *LogSummary, link func(string, ...string) string, path string) *LogCardsView {
+	out := &LogCardsView{Window: summary.Window, Sources: strings.Join(summary.Selected, ","), Note: summary.Note, Scope: summary.Scope}
+	for _, w := range LogWindows {
+		// An empty sources value would be dropped, so pass the current one explicitly.
+		out.Windows = append(out.Windows, NavItem{Title: w.Label, Href: link(path, "tab", "journal", "window", w.ID, "sources", out.Sources),
+			Current: w.ID == summary.Window})
+	}
+	sources := summary.Sources
+	for _, name := range summary.Selected {
+		if !slices.ContainsFunc(sources, func(s LogSource) bool { return s.Name == name }) {
+			sources = append(sources, LogSource{Name: name, Selectable: true})
+		}
+	}
+	for _, src := range sources {
+		card := LogCard{LogSource: src, Selected: slices.Contains(summary.Selected, src.Name), Tone: "info",
+			InfoText: groupDigits(src.Info), WarningText: groupDigits(src.Warning), Other: groupDigits(src.Critical + src.Error + src.Debug)}
+		switch {
+		case src.Critical+src.Error > 0:
+			card.Tone = "critical"
+		case src.Warning > 0:
+			card.Tone = "warning"
+		}
+		var detail []string
+		for _, part := range []struct {
+			n     int
+			label string
+		}{{src.Critical, "critical"}, {src.Error, "error"}, {src.Debug, "debug"}} {
+			if part.n > 0 {
+				detail = append(detail, groupDigits(part.n)+" "+part.label)
+			}
+		}
+		card.OtherDetail = strings.Join(detail, " · ")
+		if src.Selectable {
+			next := slices.DeleteFunc(slices.Clone(summary.Selected), func(name string) bool { return name == src.Name })
+			if !card.Selected && len(next) < MaxLogSources {
+				next = append(next, src.Name)
+			}
+			card.Href = logSourcesLink(link, path, next)
+		}
+		out.Cards = append(out.Cards, card)
+	}
+	if len(summary.Selected) > 0 {
+		out.Clear = logSourcesLink(link, path, nil)
+	}
+	return out
+}
+
+func logSourcesLink(link func(string, ...string) string, path string, sources []string) string {
+	href := link(path, "tab", "journal", "sources", strings.Join(sources, ","))
+	return href + "#log-sources"
+}
+
+// groupDigits renders n with thin-space thousands separators, e.g. 1 069 999.
+func groupDigits(n int) string {
+	digits := strconv.Itoa(n)
+	if n < 0 || len(digits) <= 3 {
+		return digits
+	}
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteString("\u2009")
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// CountNoun renders n with the singular or plural noun, e.g. "1 entry", "150 entries".
+func CountNoun(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return groupDigits(n) + " " + plural
 }

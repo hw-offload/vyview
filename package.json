@@ -13,6 +13,8 @@
     "build:css": "unocss 'internal/demo/templates/*.html' -o internal/demo/assets/utilities.css --config uno.config.ts",
     "build:charts": "node scripts/build-charts.js",
     "build:icons": "node scripts/build-icons.js",
+    "icons:sheet": "node scripts/build-icons.js sheet",
+    "test:icons": "node --test scripts/build-icons.test.js",
     "build:icon-gallery": "node scripts/build-icon-gallery.js",
     "build:icon-gallery:community": "node scripts/build-icon-gallery.js --public && cp dist/icon-comparison.html docs/icon-comparison.html",
     "test:icon-gallery": "node --test scripts/icon-gallery/*.test.js",
@@ -21,13 +23,14 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
-    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@carbon/icons": "11.93.0",
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@playwright/test": "1.65.1",
     "@unocss/cli": "66.13.0",
     "echarts": "6.1.0",
     "esbuild": "0.28.2",
     "svg-sprite": "2.0.4",
+    "svgo": "2.8.4",
     "unocss": "66.13.0",
     "uplot": "1.6.32"
   }

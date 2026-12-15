@@ -6,10 +6,10 @@
 
 ## 1. Review Findings & Scope
 
-- The current [sprite builder](../../scripts/build-icons.js) defines the implemented Carbon subset. The semantic catalogue below extends beyond that subset and is not a request to ship unused artwork.
+- The tracked [icon sources](../../icons/README.md) define the implemented set. The semantic catalogue below extends beyond that subset and is not a request to ship unused artwork.
 - The [original brief](../reference/brief-extracted.txt) section 6.8 and Appendix D already call for search, time, copy, export, pin, theme, status, wireless, and other symbols beyond the current manifest. Canonical page specs add OT devices, physical ports, redundancy, service/socket health, security checks, and acceleration.
-- Navigation, copy controls, interface types, and status symbols now share the Carbon sprite. Data-driven charts and topology remain purpose-built SVG/canvas, not icon-library drawings.
-- One redistributable Carbon subset replaces the private/public drawing split. The legacy mapping and comparison galleries remain useful selection evidence.
+- Navigation, copy controls, interface types, and status symbols now share the icon sprite. Data-driven charts and topology remain purpose-built SVG/canvas, not icon-library drawings.
+- One redistributable set of Carbon-derived and original drawings replaces the private/public drawing split. The legacy mapping and comparison galleries remain useful selection evidence.
 - **Icons alone will not make the GUI appealing.** Its strongest visual assets should be the port strip, readable charts, topology, diagnostic chain, and precise status/typographic hierarchy. Avoid decorative pictures inside dense operational views.
 
 **Authority:** current [page specs](pages/README.md), [information architecture](information-architecture.md), [design system](design-system.md), [shared widgets](dashboard-features.md), and [roadmap](../roadmap.md) take precedence over historical mockups and review logs. In particular, keep IBM Plex typography, flat square panels, and no flashing/animation on telemetry updates.
@@ -18,7 +18,7 @@
 
 ## 2. How to Use the Inventory
 
-Each `icon-*` name is a **semantic ID**, not an upstream vendor icon name. Only mappings present in the sprite builder are implemented; the remaining names are proposed. Keep application references independent of the source library.
+Each `icon-*` name is a **semantic ID**, not an upstream vendor icon name. Only IDs with a source in [`icons/`](../../icons/README.md) are implemented; the remaining names are proposed. Keep application references independent of the source library.
 
 | Priority | Meaning |
 | --- | --- |
@@ -40,7 +40,7 @@ The supplied icon review adds useful meaning-level guidance to the catalogue. Tr
 - Reflect operational context without overloading state icons: local/authoritative and remote/recursive services, a system unit and its socket, a running container and its image, and a VPN peer and endpoint are separate concepts. A stale handshake should read as age; heartbeat, failover, and split-brain need distinct meanings.
 - Prefer data-specific chart marks for metrics and graphs, with labels and patterns doing the work that an abstract decorative icon cannot. Maintain the shared status-symbol-plus-text rule; emphasis must not depend on a second icon font.
 
-The review's Font Awesome Pro Classic, Tabler, Codicons, Carbon, and custom-SVG preferences are candidate-source suggestions only. The active router source remains the single redistributable Carbon subset defined in the [Design System](design-system.md#4-iconography); use the galleries to compare candidates without importing alternative artwork into the router sprite. In particular, never put licensed Pro artwork in public gallery output or a deployed build.
+The review's Font Awesome Pro Classic, Tabler, Codicons, Carbon, and custom-SVG preferences are candidate-source suggestions only. The active router source remains the tracked Carbon-style set defined in the [Design System](design-system.md#4-iconography); use the galleries to compare metaphors without importing other libraries' artwork into the router sprite. In particular, never put licensed Pro artwork in public gallery output or a deployed build.
 
 ## 3. Icon Catalogue
 
@@ -50,22 +50,22 @@ Use the same identity in the rail, command palette, mobile navigation, page head
 
 | Semantic ID | Meaning / visual direction | Primary placement |
 | --- | --- | --- |
-| `icon-overview` | Dashboard / instrument panel | Overview |
+| `icon-overview` | App tile grid (Carbon `apps`) | Overview |
 | `icon-health` | Pulse / operational health | Health & Alerts |
-| `icon-interfaces` | Ethernet connector | Interfaces and interface detail |
-| `icon-clients` | Connected endpoints | Traffic & Clients |
+| `icon-interfaces` | Interface definition (Carbon `interface--definition`) | Interfaces and interface detail |
+| `icon-clients` | Endpoint devices (Carbon `devices`) | Traffic & Clients |
 | `icon-connections` | Bidirectional flow | Conntrack & NAT |
-| `icon-routing` | Branching route with destination | Routing |
-| `icon-firewall` | Firewall barrier, not generic VPN lock | Firewall & NAT |
+| `icon-routing` | Switching paths (Carbon `switch`) | Routing |
+| `icon-firewall` | Brick firewall barrier (Carbon `firewall--classic`), not generic VPN lock | Firewall & NAT |
 | `icon-vpn` | Locked tunnel | VPN hub |
 | `icon-qos` | Queue / adjustment sliders | QoS |
 | `icon-topology` | Connected graph nodes | Topology |
 | `icon-redundancy` | Paired paths / takeover | Redundancy; P1 |
-| `icon-services` | Service stack | Services |
+| `icon-services` | Connected service nodes (Carbon `microservices--1`) | Services |
 | `icon-acceleration` | Chip / fast path | Dataplane / Acceleration |
-| `icon-system` | Router chassis / hardware | System |
+| `icon-system` | Server hardware (Carbon `bare-metal-server--01`) | System |
 | `icon-configuration` | Config document / code | Configuration |
-| `icon-logs` | Timestamped list | Logs & Events |
+| `icon-logs` | Catalog of records (Carbon `catalog`) | Logs & Events |
 | `icon-diagnostics` | Probe / pulse with inspection | Diagnostics |
 | `icon-settings` | Gear | Settings |
 
@@ -210,7 +210,7 @@ These are shared by inventory rows, search hits, details, and topology nodes. **
 
 | Semantic ID | Device / visual direction | Coverage |
 | --- | --- | --- |
-| `icon-internet` | Globe | Internet / ISP |
+| `icon-internet` | DNS services globe (Carbon `dns-services`) | Internet / ISP |
 | `icon-router` | Flat router chassis | Local router / peer router; P0 |
 | `icon-switch` | Ported rack switch | LLDP switch |
 | `icon-access-point` | AP with radio arcs | LLDP / integrated AP |
@@ -281,7 +281,7 @@ Reuse shared status icons for pass/fail and peer states. Use text badges for `BG
 
 | Semantic ID | Meaning / visual direction | Placement |
 | --- | --- | --- |
-| `icon-container` | Container/cube stack | Podman workloads |
+| `icon-container` | Container registry (Carbon `container-registry`) | Podman workloads |
 | `icon-container-image` | Layered package | Image/tag identity; not lifecycle control |
 | `icon-dhcp` | Address assignment | Kea DHCPv4/v6 |
 | `icon-address-pool` | Partitioned address block | Pool used/free |
@@ -485,31 +485,31 @@ Apply these states to components where meaningful; do not export a separate icon
 
 ## 7. Carbon Import & Original Visuals
 
-**Selected direction:** IBM Carbon SVGs for generic symbols, with locally embedded IBM Plex Sans and Carbon-aligned spacing, hierarchy, and interaction patterns. Follow the protanopia-safe status and chart rules in the design system. Original network/OT visuals are optional only where Carbon has no adequate semantic match.
+**Selected direction:** vyview's own Carbon-style SVGs, each started from a Carbon drawing and modified where needed, or drawn originally where Carbon has no adequate match, with locally embedded IBM Plex Sans and Carbon-aligned spacing, hierarchy, and interaction patterns. Follow the protanopia-safe status and chart rules in the design system.
 
 | Source | Use | Conditions |
 | --- | --- | --- |
-| [IBM Carbon Icons](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) | Selected source for controls, status, devices, resources and services | Pinned `@carbon/icons`; retain Apache 2.0 license, upstream geometry and semantic mappings in the builder. |
-| Original vyview artwork | Router/switch/AP family where generic glyphs are ambiguous; RJ45/SFP/ONT, PLC/HMI/I/O, ring/block markers, product brand | Draw independently; record ownership and project-compatible license. Do not trace Pro or vendor artwork. |
+| [IBM Carbon Icons](https://github.com/carbon-design-system/carbon/tree/main/packages/icons) | Starting point for controls, status, devices, resources and services | Pinned `@carbon/icons`; the manifest records upstream name, version, geometry hash and whether vyview modified it; retain the Apache 2.0 license. |
+| Original vyview artwork | Router/switch/AP family where generic glyphs are ambiguous; RJ45/SFP/ONT, PLC/HMI/I/O, ring/block markers, product brand | Draw independently in Carbon's style; record author and Apache-2.0 license. Do not trace Pro or vendor artwork. |
 | Official vendor/protocol logos | Optional, not required for functional coverage | Only import when redistribution and trademark use are checked separately; plain text is the default. Do not assume an icon pack's license grants trademark rights. |
 
 Do not mix unrelated outline/solid/duotone families in the same toolbar or navigation surface. Do not bulk-download an entire library into the shipped sprite. Import only used drawings and keep one visual weight; compose status at larger sizes instead of squeezing illegible overlays into 12 px glyphs.
 
 ### Production Specification
 
-- **Grid:** Preserve Carbon's upstream viewBoxes (the selected subset uses 32 units), with 20 px navigation/status display sizing and reviewed optical sizes for dense tables.
-- **Weight:** Preserve Carbon's paths; do not arbitrarily stretch or thin filled geometry. Review original diagrams alongside the selected library at actual display sizes.
+- **Grid:** Every source uses a `0 0 32 32` viewBox, with 20 px navigation/status display sizing and reviewed optical sizes for dense tables.
+- **Weight:** Match Carbon's optical weight (2-unit strokes, preferably converted to outlines); do not arbitrarily stretch or thin geometry. Review new and modified art beside the rest of the set at actual display sizes.
 - **Geometry:** restrained corners and angular engineering forms; align optical bounds/baselines, not just file dimensions. Do not non-uniformly scale icons.
 - **Color:** `currentColor`, no baked-in theme colors; multicolor belongs to data visualization or reviewed original brand artwork.
-- **SVG hygiene:** explicit `viewBox`, stable semantic symbol ID, no scripts/event attributes/external references, no embedded raster, editor metadata removed, internal IDs namespaced.
+- **SVG hygiene:** enforced by the builder's allow-list: explicit `viewBox`, basic shapes and groups only, `currentColor`/`none` paint, no IDs, classes, styles, text, comments, scripts, event attributes, `use`, external references or embedded raster.
 - **Delivery:** build-time subsetted sprite embedded in Go, zero CDN/runtime icon library/webfont/API/token requirement. For page-specific heavy diagrams, keep them out of the global sprite.
-- **Provenance:** acquisition manifest should record semantic ID, upstream name/path and pinned version/commit, source URL, license/notice path, checksum, modifications and intended usage. Original art records author/ownership instead.
-- **Quality gate:** duplicate-ID/missing-symbol checks; all existing references resolve; dark/light contact sheet at actual sizes; keyboard/AT labels; phone/compact/wall samples; preserved `< 150 KB` initial payload budget.
+- **Provenance:** [`icons/manifest.json`](../../icons/manifest.json) records, per semantic ID, the Carbon name, version, upstream geometry hash and whether vyview modified it, or the author and license of original art. The build rejects an undeclared modification and lists modified Carbon-derived icons in the sprite's notice.
+- **Quality gate:** the build fails on a referenced ID without a source and on a source the UI does not use; review the `npm run icons:sheet` dark/light contact sheet at actual sizes; keyboard/AT labels; phone/compact/wall samples; preserved `< 150 KB` initial payload budget.
 
 ### Adding Coverage
 
-1. Select an appropriate Carbon drawing and add its semantic mapping to the existing builder.
-2. Run `npm run build:icons`; retain the generated sprite and license together.
+1. Seed the semantic ID from the closest Carbon drawing (`node scripts/build-icons.js carbon <icon-id> <carbon-name>`), or accept original artwork from an editor (`node scripts/build-icons.js import <icon-id> <file.svg> --author "Name"`). Modify a seeded drawing the same way; see [`icons/README.md`](../../icons/README.md).
+2. Reference the ID from the UI, run `make icons`, and stage the source, manifest and generated sprite together.
 3. Acquire P0 coverage, then P1 by the owning roadmap milestone; P2 remains optional. Never add unsupported hardware UI just because an icon exists.
 4. Verify symbol references, accessible names, dark/light contrast and non-color status/series cues. Public and private router builds use the same subset.
 5. Keep [Design System iconography](design-system.md#4-iconography) and [asset licensing](../architecture/security-and-mcp.md#7-embedded-asset-licensing-controls) aligned. Preserve historical comparison evidence and private-artwork exclusions.
