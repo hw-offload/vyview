@@ -113,3 +113,14 @@ func TestCollectUnavailableOrMalformed(t *testing.T) {
 		t.Fatalf("missing data must be unavailable: %+v", snapshot)
 	}
 }
+
+func TestCollectReadsSwapOnlyWhenConfigured(t *testing.T) {
+	withSwap := Collect(fstest.MapFS{"proc/meminfo": {Data: []byte("MemTotal: 1000 kB\nMemAvailable: 250 kB\nSwapTotal: 400 kB\nSwapFree: 100 kB\n")}})
+	if m := withSwap.Memory; m == nil || !m.HasSwap || m.SwapTotalBytes != 409600 || m.SwapFreeBytes != 102400 {
+		t.Fatalf("swap = %+v", withSwap.Memory)
+	}
+	noSwap := Collect(fstest.MapFS{"proc/meminfo": {Data: []byte("MemTotal: 1000 kB\nMemAvailable: 250 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")}})
+	if m := noSwap.Memory; m == nil || m.HasSwap {
+		t.Fatalf("a zero-sized swap is not configured swap: %+v", noSwap.Memory)
+	}
+}

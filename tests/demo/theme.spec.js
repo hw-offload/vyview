@@ -7,9 +7,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(13, 21, 38)')
-  await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
-  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(96, 165, 250)')
-  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(52, 211, 153)')
+  await expect(page.locator('.overview-verdict')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
 
   await page.getByRole('link', { name: 'settings', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('dark')
@@ -19,9 +17,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 249, 252)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(238, 242, 247)')
-  await expect(page.locator('#wan')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
-  await expect(page.locator('.chart-rx')).toHaveCSS('stroke', 'rgb(37, 99, 235)')
-  await expect(page.locator('.chart-tx')).toHaveCSS('stroke', 'rgb(5, 150, 105)')
+  await expect(page.locator('.overview-verdict')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 })
@@ -167,8 +163,8 @@ test('semantic text and chart lines retain contrast with protanopia in both them
     for (const pair of pairs) {
       expect(pair.contrast, `${theme}: ${JSON.stringify(pair)}`).toBeGreaterThanOrEqual(pair.minimum)
     }
-    await expect(page.locator('.legend-dot.tx')).toHaveCSS('border-top-style', 'solid')
-    await expect(page.locator('.chart-tx')).toHaveCSS('stroke-dasharray', 'none')
+    await page.goto(`/interfaces/eth0?scoutTheme=${theme}`)
+    await expect(page.locator('.chart-tx').first()).toHaveCSS('stroke-dasharray', 'none')
   }
 })
 
@@ -259,7 +255,7 @@ test('all shared chart modes use solid lines and subtle zero-baseline fills', as
     return Promise.all(['line', 'dual', 'btop', 'mirrored', 'speed'].map(async (mode) => {
       const el = document.createElement('vy-chart')
       el.dataset.unit = 'bps'
-      document.querySelector('.chart-card').append(el)
+      document.querySelector('main').append(el)
       el._initChart({
         mode, unit: 'bps', timestamps: [1700000000, 1700000001, 1700000002],
         values: [[1000, null, 3000], [2000, null, 4000], [500, null, 800]],
@@ -307,7 +303,7 @@ test('live chart legends match solid directional lines', async ({ page }) => {
     const chart = document.createElement('vy-chart')
     chart.id = 'test-live-chart'
     chart.dataset.metric = 'iface:all'
-    document.querySelector('.chart-card').append(chart)
+    document.querySelector('main').append(chart)
   })
 
   const chart = page.locator('#test-live-chart')
@@ -335,7 +331,7 @@ test('live chart shows latest value, peak, threshold and a crosshair tooltip', a
     const chart = document.createElement('vy-chart')
     chart.id = 'test-stat-chart'
     chart.dataset.metric = 'sys:temp'
-    document.querySelector('.chart-card').append(chart)
+    document.querySelector('main').append(chart)
   })
 
   const chart = page.locator('#test-stat-chart')
@@ -372,7 +368,7 @@ test('range charts span the whole selected range and draw nothing before the fir
     chart.id = 'test-range-chart'
     chart.dataset.metric = 'sys:cpu'
     chart.dataset.range = '24h'
-    document.querySelector('.chart-card').append(chart)
+    document.querySelector('main').append(chart)
   })
   const chart = page.locator('#test-range-chart')
   await expect(chart.locator('.vy-stat-value')).toHaveText('30.0%')
@@ -404,7 +400,7 @@ test('static charts and sparklines preserve directional geometry and subtle fill
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const theme of ['dark', 'light']) {
-      for (const route of ['/', '/interfaces', '/interfaces/eth0']) {
+      for (const route of ['/interfaces', '/interfaces/eth0']) {
         await page.goto(`${route}?scoutTheme=${theme}`)
         const traces = await page.locator('.chart-rx, .chart-tx, .btop-rx-line, .btop-tx-line, .error-chart').evaluateAll((paths) =>
           paths.map((path) => {

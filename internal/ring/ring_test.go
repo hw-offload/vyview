@@ -127,6 +127,40 @@ func TestStoreRatesDeltasWrapAndSpark(t *testing.T) {
 	}
 }
 
+func TestLatestCarriesRollingRatesFaultWindowAndCoreSoftIRQ(t *testing.T) {
+	store := NewStore(100)
+	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	var rx, softirq, total uint64
+	for i := 0; i <= 40; i++ {
+		// Ten seconds at 8 Mb/s follow thirty at 0.8 Mb/s, so the two windows differ.
+		if i > 30 {
+			rx += 1_000_000
+		} else if i > 0 {
+			rx += 100_000
+		}
+		softirq += 60
+		total += 100
+		sys := system.Snapshot{CPUs: []system.CPUStat{
+			{Name: "cpu", SoftIRQ: softirq / 2, Idle: total - softirq/2},
+			{Name: "cpu0", SoftIRQ: softirq, Idle: total - softirq},
+			{Name: "cpu1", Idle: total},
+		}}
+		net := collect.InterfaceSnapshot{Interfaces: []collect.Interface{{Name: "eth0", HasStats: true, Counters: collect.Counters{RxBytes: rx}}}}
+		store.Record(t0.Add(time.Duration(i)*time.Second), sys, net)
+	}
+	snap, _ := store.Latest()
+	r := snap.Rates["eth0"]
+	if math.Abs(r.RxBps10-8_000_000) > 1 || math.Abs(r.RxBps30-(10*8_000_000+20*800_000)/30.0) > 1 {
+		t.Fatalf("rolling RX = %.0f (10 s), %.0f (30 s)", r.RxBps10, r.RxBps30)
+	}
+	if r.Window != 40*time.Second {
+		t.Fatalf("fault window = %v, want the time covered by rated samples (40s)", r.Window)
+	}
+	if len(snap.CoreSoftIRQ) != 2 || math.Abs(snap.CoreSoftIRQ[0]-60) > 0.1 || snap.CoreSoftIRQ[1] != 0 {
+		t.Fatalf("per-core softirq = %v, want [60 0]", snap.CoreSoftIRQ)
+	}
+}
+
 func TestStorePersistsMinuteRollupsAcrossRestart(t *testing.T) {
 	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
 	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 16, SkipSpaceCheck: true})
@@ -425,5 +459,24 @@ func TestTemperatureSeriesCarriesHottestSensorWarningPoint(t *testing.T) {
 	}
 	if col, _ := store.QueryColumnar("sys:power", "live"); len(col.Thresholds) != 0 {
 		t.Fatalf("power thresholds = %#v, want none", col.Thresholds)
+	}
+}
+
+func TestSpeedBaselineIsMedianOfEarlierRuns(t *testing.T) {
+	store := NewStore(10)
+	if _, _, n := store.SpeedBaseline(24); n != 0 {
+		t.Fatalf("baseline without runs has %d samples", n)
+	}
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, down := range []float64{100, 900, 300, 500} {
+		store.RecordSpeedtest(SpeedPoint{At: t0.Add(time.Duration(i) * time.Hour), DownBps: down, UpBps: down / 10})
+	}
+	// The newest run (500) is what gets compared, so it is not part of its own baseline.
+	down, up, n := store.SpeedBaseline(24)
+	if n != 3 || down != 300 || up != 30 {
+		t.Fatalf("baseline = %v / %v from %d runs, want 300 / 30 from 3", down, up, n)
+	}
+	if _, _, n := store.SpeedBaseline(2); n != 2 {
+		t.Fatalf("limit ignored: %d runs", n)
 	}
 }
