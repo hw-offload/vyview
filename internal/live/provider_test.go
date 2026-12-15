@@ -55,7 +55,7 @@ func TestConntrackAndNATViewsAreSeparate(t *testing.T) {
 		}
 	}
 
-	nat := natView(snapshot)
+	nat := natView(snapshot, true, nil)
 	if nat.Title != "nat" || len(nat.Sections[0].Records) != 1 {
 		t.Fatalf("unexpected NAT view: %+v", nat)
 	}
@@ -399,7 +399,7 @@ func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
 		}
 		for _, name := range []string{"Memory", "Temperature", "Power"} {
 			found := false
-			for _, g := range overview.Clusters {
+			for _, g := range append([]demo.VitalGroup{{Vitals: overview.Health}}, overview.Clusters...) {
 				for _, v := range g.Vitals {
 					found = found || v.Title == name
 				}

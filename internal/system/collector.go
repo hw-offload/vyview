@@ -345,6 +345,7 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 			chipCounts[chip]++
 		}
 		chipSeenIdx := map[string]int{}
+		fanSpeeds, fansPublished := fanPIDSpeeds(root)
 
 		for _, entry := range entries {
 			dir := path.Join("sys/class/hwmon", entry.Name())
@@ -404,6 +405,13 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 					rpm, ok := readInt64(root, path.Join(dir, name))
 					if !ok || rpm < 0 {
 						continue
+					}
+					if rawChip == "emc2305" && fansPublished {
+						speed, known := fanSpeeds[prefix]
+						if !known {
+							continue
+						}
+						rpm = int64(speed)
 					}
 					label := strings.TrimSpace(readFileString(root, path.Join(dir, prefix+"_label")))
 					fanName := displayChip + " · " + prefix

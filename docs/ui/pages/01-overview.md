@@ -6,9 +6,9 @@
 
 ## Design Rules
 
-Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It shows a verdict and up to six clusters of measured vitals. Every card opens the deep-dive view that explains it.
+Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It shows a verdict, what needs attention, router health, the physical ports, and up to six clusters of measured vitals. Every card opens the deep-dive view that explains it.
 
-**Management by exception.** Healthy cards stay compact and visually quiet: neutral text, a muted border, regular-weight value and no status symbol. Only a breached threshold, incrementing errors, a failed unit or a down link pulls focus with the warning or critical hue, a tinted card, a status symbol and a bold value. A cluster heading counts its breaches (`1 needs attention`).
+**Management by exception.** Healthy cluster cards stay compact and visually quiet: neutral text, a muted border, regular-weight value and no status symbol. The four router health cards are the deliberate exception: they are larger and state `Healthy`. Only a breached threshold, incrementing errors, a failed unit or a down link pulls focus with the warning or critical hue, a tinted card, a status symbol and a bold value. A cluster heading counts its breaches (`1 needs attention`).
 
 The preview distinguishes `Unknown` from a passing check. It uses dated gateway, upstream and DNS evidence, measured capacity risks, and the current default-route interface; a lone failed internet target is not an outage. Reason timestamps are **observation times**, not a claim about when a condition began. Running-versus-saved parity, dual-stack multi-target coverage, WAN plan percentages and first-seen host history remain release goals.
 
@@ -16,7 +16,7 @@ The preview distinguishes `Unknown` from a passing check. It uses dated gateway,
 2. **Verdict is deterministic and explains itself.** Show `Healthy`, `Degraded`, `Down`, or `Unknown`. A non-healthy state includes evidence, affected objects, and observation time when known. `Unknown` names the missing, stale, or insufficient evidence and links to the view that can explain it; never show an unexplained unknown.
 3. **Separate failure from configuration drift.** Unsaved configuration is a visible state warning, not by itself a health-verdict failure. A reliable, imminent `commit-confirm` rollback may affect the verdict because it threatens the running state.
 4. **Gate every root and value.** Summaries appear only for configured or explicitly supported runtime roots and valid sources. Never display saved-configuration entry counts as if they were runtime status, unavailable hardware, a fabricated zero, or a stale last-good value as current.
-5. **Keep detailed evidence in the deep dives.** Do not repeat charts, tables, event feeds, or configuration roots below the vital clusters.
+5. **Keep detailed evidence in the deep dives.** Do not repeat charts, tables, event feeds, or configuration roots below the vital clusters. A card has one home: what is shown as a health card or port is not repeated in a cluster. Only a breach appears twice, in its card and under Needs attention.
 6. **Prioritize symptoms and imminent capacity risks.** Reachability failure, DNS failure, HA split, and a required service failure can affect the verdict. Conntrack above `90 %`, increasing early drops, and a DHCP pool above `90 %` are imminent-capacity exceptions. Other cause metrics, including disk usage, explain evidence but do not independently imply router failure.
 7. **Scheduled checks never run on page load.** Their schedules are configured outside the UI and displayed read-only in [Settings › Checks](17-settings.md). A check that has not run is `Not run`, not passing.
 8. **Live first.** Default windows are `10m`, `1h`, and `24h`; `30d` belongs in the relevant detail view.
@@ -34,7 +34,10 @@ flowchart TB
     H["Prompt header: hostname, versions, uptime, selected path, HA and config state"]
     V["Deterministic verdict: state, reasons, evidence links, since"]
     K["Vital clusters: WAN & internet, Interfaces & LAN, Network services, Security & firewall, Tunnels & routing, System & hardware"]
-    H --> V --> K
+    A["Needs attention: one card per breached vital, only when there is one"]
+    R["Router health: CPU, Temperature, Fans, Power"]
+    P["Ports: physical Ethernet ports"]
+    H --> V --> A --> R --> P --> K
 ```
 
 ### 1. Prompt Header
@@ -51,9 +54,21 @@ Show a copyable prompt line and system identity: hostname, VyOS version, kernel,
 - **HA:** When configured and sourced, show role and peer state. A split-brain condition or unexpected transition is a symptom.
 - The verdict is not a security guarantee. [Health & Alerts](14-health-alerts.md) contains the detailed checks and read-only Security Check.
 
-### 3. Vital Clusters
+### 3. Needs Attention
 
-Six clusters directly below the verdict, in this order, so the first viewport shows health state and the WAN cluster. Each card shows a Carbon icon, a label, one tabular headline value, and a one- or two-line detail. A card that is not healthy shows its status symbol; color is never the only cue. Clusters stack in one column, each a full-width row: the group title sits in a fixed left rail and its cards fill the rest of the row. Below `900 px` the title moves above its cards.
+One card per vital in warning or critical state, critical first, linking to the same deep dive as the vital itself. The section is omitted when nothing is breached. `Unknown` and `Not run` are not listed; their own cards explain them.
+
+### 4. Router Health
+
+`CPU`, `Temperature`, `Fans` and `Power`, with the sources and breach rules from the [System & hardware](#system--hardware) table. A router without one of these sensors does not get that card. `Power` states no verdict, because no limit is known.
+
+### 5. Ports
+
+One tile per physical Ethernet port, from the interface samples: link state, speed, description and the interfaces stacked on it. Container `veth` links are not ports. Errors within the in-RAM window (up to 1 h) or half duplex mark a port as a fault. Drops are only listed, because they are often frames the router has no use for, and not on a port without a link. A port without a carrier is muted, not a warning: an uncabled port is normal, and a failed WAN link is reported by `WAN link`. The section is omitted when the sample is stale.
+
+### 6. Vital Clusters
+
+Six clusters below the ports, in this order. Each card shows a Carbon icon, a label, one tabular headline value, and a one- or two-line detail. A card that is not healthy shows its status symbol; color is never the only cue. Clusters stack in one column, each a full-width row: the group title sits in a fixed left rail and its cards fill the rest of the row. Below `900 px` the title moves above its cards.
 
 A card appears only when its source produced a valid reading; there is no fixed tile set and no `Unavailable` placeholder card, and a cluster with no cards is omitted. `WAN link` and `Reachability` are the exceptions: they state `Unknown` or `Not run` instead of disappearing. Tunnels & routing appears only when WireGuard, BGP/BFD or a shaper is present. Every card is built from in-memory samples or cached loaders; opening the Overview never starts a network check.
 
@@ -73,8 +88,7 @@ A card appears only when its source produced a valid reading; there is no fixed 
 
 | Card | Source | Breach rule | Deep dive |
 | --- | --- | --- | --- |
-| `Ports` | Physical Ethernet ports: up/total and negotiated speed | Admin-up port without link or half duplex: warning | [Interfaces](02-interfaces-list.md) |
-| `Errors & drops` | Sum of RX/TX error and drop deltas over the in-RAM window (up to 1 h) | Any error: warning. Drops only: info | Interfaces |
+| `Errors & drops` | Sum of RX/TX error and drop deltas over the in-RAM window (up to 1 h) | Any error: warning. Drops only: info | [Interfaces](02-interfaces-list.md) |
 | `LAN hosts` | ARP/NDP neighbours, deduplicated by MAC, and how many are reachable now | — | [Traffic & Clients](04-traffic-clients.md) |
 | `Top talker` | First host of the Hosts lens | — | That host's details |
 | `Optics` | Module DOM on link-up ports: weakest RX power and module temperature | — (no alarm thresholds are sourced) | That interface |
@@ -109,12 +123,15 @@ A card appears only when its source produced a valid reading; there is no fixed 
 
 #### System & hardware
 
+`CPU`, `Temperature`, `Fans` and `Power` are shown as [router health](#4-router-health), not in this cluster.
+
 | Card | Source | Breach rule | Deep dive |
 | --- | --- | --- | --- |
 | `CPU` | Total, hottest core, hottest per-core softirq share | Total `85 %`, a core `95 %`, or softirq `80 %` on one core: warning | [System](11-system.md) |
 | `Memory` | Used share, swap use when swap exists | `85 %` warn / `95 %` critical; swap above `50 %`: warning | System |
 | `Disk` | `statfs` on `/`, `/config`, `/var/log` (one entry per filesystem); eMMC wear | `85 %` warn / `95 %` critical; eMMC pre-EOL `Warning`: warning, `Urgent` or wear `90 %`: critical | System |
-| `Temperature` | Hottest hwmon sensor and fans | Sensor warn point: warning; critical point: critical; a fan at `0 RPM`: warning | System |
+| `Temperature` | Hottest hwmon sensor | Sensor warn point: warning; critical point: critical | System |
+| `Fans` | hwmon fan speeds, corrected by `fan-pid` where it publishes them; fans it reports as absent are left out | A fan at `0 RPM`: warning | System |
 | `Power` | First hwmon power rail | — | System |
 | `Uptime` | Only within 24 h of boot | Recent reboot: info | System |
 
@@ -124,7 +141,7 @@ These indicators are wanted but have no native, cheap source yet, so they are ne
 
 ### Mobile Order
 
-The palette is pinned first, followed by the router header, verdict, and vital clusters (two-column cards). The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
+The palette is pinned first, followed by the router header, verdict, what needs attention, router health, ports, and vital clusters (two-column cards). The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 

@@ -33,11 +33,11 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 	}
 	for title, path := range map[string]string{
 		"WAN link": "/internet", "WAN identity": "/internet", "DHCP lease": "/interfaces/eth0", "Default route": "/routing", "Reachability": "/diagnostics", "WAN load": "/internet", "Speed test": "/internet",
-		"Ports": "/interfaces", "Errors &amp; drops": "/interfaces", "LAN hosts": "/clients", "Top talker": "/clients",
+		"Errors &amp; drops": "/interfaces", "LAN hosts": "/clients", "Top talker": "/clients",
 		"DNS": "/internet", "DHCP pools": "/services", "NTP": "/services", "Daemons": "/services", "Containers": "/containers",
 		"Firewall": "/firewall", "Firewall drops": "/firewall", "Conntrack": "/conntrack", "Offload": "/dataplane", "Firewall logs": "/logs",
 		"WireGuard": "/vpn/wireguard", "Routing peers": "/routing", "QoS": "/qos",
-		"CPU": "/system", "Memory": "/system", "Disk": "/system", "Temperature": "/system",
+		"Memory": "/system", "Disk": "/system",
 	} {
 		re := regexp.MustCompile(`<a class="vital-link" href="` + regexp.QuoteMeta(path) + `(\?[^"]*)?(#[a-z]+)?">` + regexp.QuoteMeta(title) + `</a>`)
 		if !re.MatchString(body) {

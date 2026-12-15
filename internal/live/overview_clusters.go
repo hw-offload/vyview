@@ -338,9 +338,6 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 
 	// Interfaces & LAN
 	if in.live {
-		if v, ok := portsVital(snap.Interfaces.Interfaces); ok {
-			add(demo.ClusterLAN, v)
-		}
 		if v, ok := faultsVital(snap); ok {
 			add(demo.ClusterLAN, v)
 		}
@@ -722,37 +719,6 @@ func speedVital(in clusterInputs) (demo.Vital, bool) {
 	return v, true
 }
 
-func portsVital(ifaces []collect.Interface) (demo.Vital, bool) {
-	ports := physicalPorts(ifaces)
-	if len(ports) == 0 {
-		return demo.Vital{}, false
-	}
-	v := demo.Vital{Title: "Ports", Icon: "icon-ethernet", Path: "/interfaces", Status: "ok"}
-	up := 0
-	var notes, speeds []string
-	for _, p := range ports {
-		switch {
-		case p.LinkUp:
-			up++
-			speeds = append(speeds, p.Name+" "+formatSpeedShort(p.SpeedMbps))
-			if strings.EqualFold(p.Duplex, "half") {
-				notes = append(notes, p.Name+" half duplex")
-				v.Status = "warning"
-			}
-		case p.AdminUp:
-			notes = append(notes, p.Name+" no link")
-			v.Status = "warning"
-		}
-	}
-	v.Value = fmt.Sprintf("%d / %d up", up, len(ports))
-	if len(notes) > 0 {
-		v.Detail = strings.Join(notes, " · ")
-	} else {
-		v.Detail = strings.Join(speeds, " · ")
-	}
-	return v, true
-}
-
 func faultsVital(snap ring.Snapshot) (demo.Vital, bool) {
 	var errs, drops uint64
 	var window time.Duration
@@ -1056,9 +1022,12 @@ func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 	if v, ok := thermalVital(snap.System); ok {
 		out = append(out, v)
 	}
+	if v, ok := fansVital(snap.System.Fans); ok {
+		out = append(out, v)
+	}
 	if len(snap.System.PowerRails) > 0 {
 		rail := snap.System.PowerRails[0]
-		out = append(out, demo.Vital{Title: "Power", Icon: "icon-plug", Path: "/system", Status: "ok",
+		out = append(out, demo.Vital{Title: "Power", Icon: "icon-plug", Path: "/system", Status: "info", // a reading without a known limit
 			Value: fmt.Sprintf("%.1f\u00a0W", rail.Watts), Detail: rail.Name})
 	}
 	if up := snap.System.UptimeSeconds; up != nil && *up < 86400 {
@@ -1126,36 +1095,23 @@ func diskVital(disks []diskUsage, wear []system.BlockWear) (demo.Vital, bool) {
 }
 
 func thermalVital(s system.Snapshot) (demo.Vital, bool) {
-	if len(s.Thermals) == 0 && len(s.Fans) == 0 {
+	if len(s.Thermals) == 0 {
 		return demo.Vital{}, false
 	}
 	v := demo.Vital{Title: "Temperature", Icon: "icon-system", Path: "/system", Status: "ok"}
-	var parts []string
-	if len(s.Thermals) > 0 {
-		hot := s.Thermals[0]
-		for _, t := range s.Thermals[1:] {
-			if t.TempC > hot.TempC {
-				hot = t
-			}
-		}
-		v.Value = fmt.Sprintf("%.0f\u00a0°C", hot.TempC)
-		parts = append(parts, hot.Name)
-		switch {
-		case hot.CritC != nil && hot.TempC >= *hot.CritC:
-			v.Status = "critical"
-		case hot.TempC >= hot.WarnC():
-			v.Status = "warning"
+	hot := s.Thermals[0]
+	for _, t := range s.Thermals[1:] {
+		if t.TempC > hot.TempC {
+			hot = t
 		}
 	}
-	for _, f := range s.Fans {
-		parts = append(parts, fmt.Sprintf("%s %d\u00a0RPM", f.Name, f.RPM))
-		if f.RPM == 0 && v.Status == "ok" {
-			v.Status = "warning"
-		}
+	v.Value = fmt.Sprintf("%.0f\u00a0°C", hot.TempC)
+	v.Detail = hot.Name
+	switch {
+	case hot.CritC != nil && hot.TempC >= *hot.CritC:
+		v.Status = "critical"
+	case hot.TempC >= hot.WarnC():
+		v.Status = "warning"
 	}
-	if v.Value == "" {
-		v.Title, v.Value = "Fans", fmt.Sprintf("%d", len(s.Fans))
-	}
-	v.Detail = strings.Join(parts, " · ")
 	return v, true
 }

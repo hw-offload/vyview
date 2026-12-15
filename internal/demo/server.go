@@ -198,7 +198,12 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			for _, host := range data.Talkers {
 				view.EvidenceLinks["host:"+host.ID] = evidence("/clients", "tab", "talkers", "sel", host.ID) + "#details"
 			}
+			for _, port := range data.Ports {
+				view.EvidenceLinks["iface:"+port.Name] = evidence("/interfaces/" + url.PathEscape(port.Name))
+			}
 			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
+			view.Health = resolveVitalLinks([]VitalGroup{{Vitals: data.Health}}, meta.HiddenPaths, evidence, view.EvidenceLinks)[0].Vitals
+			view.Attention = attentionItems(view.Health, view.Clusters)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {

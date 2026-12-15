@@ -10,7 +10,7 @@ func physicalPorts() []PhysicalPort {
 		{Name: "eth0", Connector: "RJ45", Speed: "1G", Status: "Up", SL: "u/u", Description: "MGMT (left RJ45)", Href: "/interfaces/eth0"},
 		{Name: "eth1", Connector: "RJ45", Speed: "—", Status: "Down", SL: "u/D", Description: "RJ45 center", Href: "/interfaces/eth1"},
 		{Name: "eth2", Connector: "RJ45", Speed: "—", Status: "Down", SL: "u/D", Description: "RJ45 right", Href: "/interfaces/eth2"},
-		{Name: "eth3", Connector: "SFP+", Speed: "10G", Status: "Up", SL: "u/u", Description: "SFP+ left", Href: "/interfaces/eth3", Children: []string{"eth3.10", "pppoe10"}},
+		{Name: "eth3", Connector: "SFP+", Speed: "10G", Status: "Up", SL: "u/u", Description: "SFP+ left", Href: "/interfaces/eth3", Children: []string{"eth3.10", "pppoe10"}, Fault: "2 rx err", Drops: "12 rx drop"},
 		{Name: "eth4", Connector: "SFP+", Speed: "10G", Status: "Up", SL: "u/u", Description: "SFP+ right", Href: "/interfaces/eth4", Children: []string{"eth4.20"}},
 	}
 }

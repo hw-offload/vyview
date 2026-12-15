@@ -30,6 +30,28 @@
             <p><a href="{{index $.EvidenceLinks .Path}}">{{.Object}}</a>{{if ne .Text $.Verdict.Detail}} · {{.Text}}{{end}} {{with .Observed}}<small>Observed {{.}}</small>{{end}}</p>{{end}}</div>
         </section>
 
+        {{if .Attention}}<section aria-labelledby="attention-title">
+          <h2 id="attention-title" class="overview-section-title">Needs attention</h2>
+          <ul class="overview-attention" role="list">{{range .Attention}}<li class="attention-card status-{{.Status}}">
+            <span class="attention-object">{{template "status-icon" .Status}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}</span>
+            <span>{{.Text}}</span></li>{{end}}</ul>
+        </section>{{end}}
+        {{if .Health}}<section aria-labelledby="health-title">
+          <h2 id="health-title" class="sr-only">Router health</h2>
+          <div class="kpi-grid overview-health">{{range .Health}}<article class="card kpi status-{{.Status}}">
+            <h3>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3><p class="kpi-value">{{.Value}}</p>{{with .Detail}}<p class="muted">{{.}}</p>{{end}}
+            {{if ne .Status `info`}}<span class="status-label">{{template "status-icon" .Status}}{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>{{end}}
+          </article>{{end}}</div>
+        </section>{{end}}
+        {{if .Ports}}<section aria-labelledby="ports-title">
+          <h2 id="ports-title" class="overview-section-title">Ports</h2>
+          <ul class="port-strip" role="list">{{range .Ports}}<li><a class="port-tile {{if eq .Status `Up`}}port-up{{else}}port-idle{{end}}{{if .Fault}} port-fault{{end}}" href="{{index $.EvidenceLinks (printf `iface:%s` .Name)}}">
+            <span class="port-top"><strong class="mono">{{.Name}}</strong>{{with .Connector}}<span class="port-connector">{{.}}</span>{{end}}</span>
+            <span class="port-status">{{if eq .Status `Up`}}{{template "status-icon" `ok`}}{{.Speed}}{{else}}{{if eq .SL `A/D`}}Disabled{{else}}No carrier{{end}}{{end}} · {{.SL}}</span>
+            {{with .Fault}}<span class="overview-fault port-desc">{{.}}</span>{{end}}{{with .Drops}}<span class="port-desc">{{.}}</span>{{end}}{{with .Description}}<span class="port-desc">{{.}}</span>{{end}}
+            {{if .Children}}<span class="port-children">{{range .Children}}<span class="child-pill mono">{{.}}</span>{{end}}</span>{{end}}
+          </a></li>{{end}}</ul>
+        </section>{{end}}
         {{if .Clusters}}<div class="overview-clusters">{{range .Clusters}}
           <section class="overview-cluster{{if .Attention}} has-attention{{end}}" id="cluster-{{.ID}}" aria-labelledby="cluster-{{.ID}}-title">
             <h2 id="cluster-{{.ID}}-title">{{.Title}}{{with .Attention}} <span class="cluster-attention">{{.}} need{{if eq . 1}}s{{end}} attention</span>{{end}}</h2>

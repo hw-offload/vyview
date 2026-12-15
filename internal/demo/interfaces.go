@@ -15,6 +15,7 @@ type InterfaceAddress struct {
 type PhysicalPort struct {
 	Name, Connector, Speed, Status, SL, Description, Href string
 	Children                                              []string
+	Fault, Drops                                          string // error and drop counts; empty when clean
 }
 
 type InterfaceDetail struct {

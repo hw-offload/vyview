@@ -25,7 +25,7 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | CPU | `cpu.py`, `utils/cpu.py` | `/proc/cpuinfo`; `lscpu --extended -b --json` | `/proc/stat`, `/proc/cpuinfo`, `/sys/devices/system/cpu` | file parse |
 | Memory | `memory.py`, `utils/memory.py` | `/proc/meminfo` | same, plus `/proc/pressure/*` | file parse |
 | Storage | `storage.py`, `utils/disk.py` | `df -h --output=...` | `statfs(2)` + `/proc/self/mountinfo` | `golang.org/x/sys/unix` |
-| Sensors | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*` | file parse |
+| Sensors | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*`; fan speeds from `/run/fan-pid/floors` when the `fan-pid` service publishes it | file parse |
 | Kernel modules | `kernel_modules.py` | `lsmod` / module data | `/proc/modules`, `/sys/module/*` | file parse |
 | Logged-in users | `show_users.py` | `/var/log/lastlog`, utmp | `/run/utmp` (binary), lastlog | struct decode |
 | Version/image | `vyos/version.py` | `/usr/share/vyos/version.json`; `uname -m` | same file; `unix.Uname` | `encoding/json` |

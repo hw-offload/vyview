@@ -1,6 +1,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -215,13 +216,13 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	_, qos := p.loadQdiscsCached(ctx)
 	wg, wireguard := p.loadWGCached(ctx)
 	hidden["/conntrack"] = !conntrack
-	hidden["/nat"] = !conntrack
 	hidden["/qos"] = !qos
 	hidden["/vpn/wireguard"] = !wireguard || len(wg.Interfaces) == 0
 	var config *vyosconfig.Node
 	if cfg, ok := p.loadConfigCached(); ok {
 		config = cfg.Root
 	}
+	hidden["/nat"] = !conntrack && len(vyosconfig.ExtractNATRules(config)) == 0
 	pod, podman := p.loadContainersCached(ctx)
 	var podSnap *containers.Snapshot
 	if podman {
@@ -430,6 +431,7 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	}
 	p.overviewHosts(ctx, snap, &o)
 	o.Clusters = p.overviewClusters(ctx, &o, snap, ok && !stale, wan, d, cfg)
+	overviewTop(&o, snap, ok && !stale)
 	return o, nil
 }
 
@@ -765,11 +767,12 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		}
 		return p.conntrackPage(ctx), nil
 	case path == "/nat":
+		rules := p.natRules()
 		ct, ok := p.loadConntrackCached(ctx)
-		if !ok {
+		if !ok && len(rules) == 0 {
 			return demo.Page{}, demo.ErrNotFound
 		}
-		return natView(ct), nil
+		return natView(ct, ok, rules), nil
 	case path == "/qos":
 		if _, ok := p.loadQdiscsCached(ctx); !ok {
 			return demo.Page{}, demo.ErrNotFound
@@ -845,43 +848,7 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 		return page
 	}
 
-	// Build children map for PhysicalPort strip.
-	childrenOf := map[string][]string{}
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal || iface.Parent == "" {
-			continue
-		}
-		// Walk to root physical port.
-		root := iface.Parent
-		for _, cand := range snap.Interfaces.Interfaces {
-			if cand.Name == root && cand.Parent != "" {
-				root = cand.Parent
-				break
-			}
-		}
-		childrenOf[root] = append(childrenOf[root], iface.Name)
-	}
-
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal {
-			continue
-		}
-		if iface.Depth == 0 && iface.Kind == "Ethernet" {
-			desc := iface.Description
-			if desc == "" && iface.AltName != "" {
-				desc = "altname " + iface.AltName
-			}
-			page.PhysicalPorts = append(page.PhysicalPorts, demo.PhysicalPort{
-				Name:        iface.Name,
-				Speed:       formatSpeedShort(iface.SpeedMbps),
-				Status:      iface.State,
-				SL:          iface.SL,
-				Description: desc,
-				Href:        "/interfaces/" + iface.Name,
-				Children:    childrenOf[iface.Name],
-			})
-		}
-	}
+	page.PhysicalPorts = portTiles(snap)
 
 	records := make([]demo.Record, 0, len(snap.Interfaces.Interfaces))
 	for i, iface := range snap.Interfaces.Interfaces {
@@ -2425,7 +2392,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	page := demo.Page{
 		Path:        "/services",
 		Title:       "Services",
-		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, and IPsec/VRRP.",
+		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, IPsec/VRRP, and local DNS names.",
 		Source:      "chronyc, systemd, Kea leases, podman.sock & config.boot",
 		Sections:    slices.Clone(serviceSections),
 	}
@@ -2579,6 +2546,11 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 		})
 	}
 
+	// Tab 5: names this router defines itself.
+	dns, note := localDNS(cfgRoot)
+	page.Sections[4].Records = dns
+	page.TabNotes = map[string]string{"dns": note}
+
 	page.Summaries = map[string][]demo.KPI{
 		"status": {
 			{Name: "Active daemons", Value: fmt.Sprintf("%d", activeDaemons), Detail: fmt.Sprintf("%d tracked units", len(sSnap.Units)), Status: "ok"},
@@ -2588,6 +2560,33 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 		},
 	}
 	return page
+}
+
+// localDNS lists the names defined under `system static-host-mapping` and says
+// who can resolve them: VyOS writes them to the hosts file, which the DNS
+// forwarder serves to clients unless ignore-hosts-file is set.
+func localDNS(cfg *vyosconfig.Node) ([]demo.Record, string) {
+	hosts := vyosconfig.ExtractHostMappings(cfg)
+	if len(hosts) == 0 {
+		return nil, ""
+	}
+	recs := make([]demo.Record, 0, len(hosts))
+	for _, h := range hosts {
+		addrs, aliases := cmp.Or(strings.Join(h.Addresses, ", "), "—"), cmp.Or(strings.Join(h.Aliases, ", "), "—")
+		recs = append(recs, demo.Record{
+			ID: "host-" + h.Name, Name: h.Name, Status: "Configured",
+			Detail: fmt.Sprintf("Static host mapping: %s → %s.", h.Name, addrs),
+			Values: []string{addrs, aliases},
+		})
+	}
+	forwarding := overviewChild(overviewChild(overviewChild(cfg, "service"), "dns"), "forwarding")
+	switch {
+	case forwarding == nil:
+		return recs, "DNS forwarding is not configured, so only the router itself resolves these names."
+	case overviewChild(forwarding, "ignore-hosts-file") != nil:
+		return recs, "DNS forwarding is set to ignore-hosts-file, so only the router itself resolves these names."
+	}
+	return recs, "The router's DNS forwarder also answers these names for its clients."
 }
 
 func (p *Provider) loadNftCached(ctx context.Context) (probe.NftSnapshot, bool) {
@@ -2806,27 +2805,67 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	return page
 }
 
-func natView(ct probe.ConntrackSnapshot) demo.Page {
-	page := demo.Page{
-		Path:        "/nat",
-		Title:       "nat",
-		Description: "SNAT and DNAT translations observed in live connection-tracking entries.",
-		Source:      "/proc/net/nf_conntrack via vyview-probe",
-		Summaries: map[string][]demo.KPI{
-			"translations": {
-				{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "observed in the full conntrack table", Status: "ok"},
-			},
-		},
-		Sections: []demo.Section{
-			{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}},
-		},
+func (p *Provider) natRules() []vyosconfig.NATRule {
+	cfg, ok := p.loadConfigCached()
+	if !ok {
+		return nil
 	}
+	return vyosconfig.ExtractNATRules(cfg.Root)
+}
+
+// natView shows the configured rules and, when conntrack is readable, the
+// translations it currently holds. The two are never derived from each other.
+func natView(ct probe.ConntrackSnapshot, hasConntrack bool, rules []vyosconfig.NATRule) demo.Page {
+	page := demo.Page{Path: "/nat", Title: "nat", Summaries: map[string][]demo.KPI{}}
+	var about, sources []string
+	if len(rules) > 0 {
+		about = append(about, "NAT rules from the saved configuration")
+		sources = append(sources, "/config/config.boot (nat, nat66, nat64)")
+		page.Sections = append(page.Sections, natRuleSection(rules))
+	}
+	if hasConntrack {
+		about = append(about, "SNAT and DNAT translations observed in live connection-tracking entries")
+		sources = append(sources, "/proc/net/nf_conntrack via vyview-probe")
+		page.Sections = append(page.Sections, natTranslationSection(ct))
+		page.Summaries["translations"] = []demo.KPI{
+			{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "observed in the full conntrack table", Status: "ok"},
+		}
+	}
+	page.Description = strings.Join(about, "; ") + "."
+	page.Source = strings.Join(sources, " & ")
+	return page
+}
+
+func natRuleSection(rules []vyosconfig.NATRule) demo.Section {
+	sec := demo.Section{ID: "rules", Title: "Rules", Columns: []string{"Interface", "Protocol", "Source", "Destination", "Translation", "Description"}}
+	for _, r := range rules {
+		status := "Configured"
+		switch {
+		case r.Disabled:
+			status = "Disabled"
+		case r.Exclude:
+			status = "Excluded"
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID:     strings.ToLower(r.Root + "-" + r.Kind + "-" + r.ID),
+			Name:   "Rule " + r.ID,
+			Status: status,
+			Group:  r.Kind + " " + r.Family(),
+			Detail: fmt.Sprintf("%s %s rule %s on %s: %s → %s, translation: %s.", r.Kind, r.Family(), r.ID, r.Interface, r.Source, r.Destination, r.Translation),
+			Values: []string{r.Interface, r.Protocol, r.Source, r.Destination, r.Translation, cmp.Or(r.Description, "—")},
+		})
+	}
+	return sec
+}
+
+func natTranslationSection(ct probe.ConntrackSnapshot) demo.Section {
+	sec := demo.Section{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}}
 	for i, fl := range ct.Flows {
 		if fl.NAT == "" {
 			continue
 		}
 		kind, translated, _ := strings.Cut(fl.NAT, " → ")
-		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+		sec.Records = append(sec.Records, demo.Record{
 			ID:      fmt.Sprintf("nat-%d", i),
 			Name:    kind,
 			Status:  fl.State,
@@ -2835,7 +2874,7 @@ func natView(ct probe.ConntrackSnapshot) demo.Page {
 			Values:  []string{kind, fl.Protocol, fl.Src, fl.Dst, translated, fl.Path},
 		})
 	}
-	return page
+	return sec
 }
 
 func (p *Provider) qosPage(ctx context.Context) demo.Page {

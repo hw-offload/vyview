@@ -14,7 +14,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       'WAN & internet', 'Interfaces & LAN', /^Network services\s*1 needs attention$/,
       'Security & firewall', /^Tunnels & routing\s*1 needs attention$/, 'System & hardware',
     ])
-    await expect(page.locator('#cluster-system').getByRole('link', { name: 'CPU', exact: true })).toHaveAttribute('href', '/system')
+    await expect(page.locator('.attention-card')).toHaveText([/DHCP pools\s+91\s%/, /WireGuard\s+5\s\/\s6/])
+    await expect(page.locator('.overview-health .kpi h3')).toHaveText(['CPU', 'Temperature', 'Fans', 'Power'])
+    await expect(page.locator('.overview-health').getByRole('link', { name: 'CPU', exact: true })).toHaveAttribute('href', '/system')
+    await expect(page.locator('.overview .port-strip .port-tile')).toHaveCount(5)
+    await expect(page.locator('.overview .port-idle').first()).toContainText('No carrier')
+    await expect(page.locator('.overview .port-fault')).toContainText('2 rx err')
     await expect(page.locator('#cluster-security').getByRole('link', { name: 'Conntrack', exact: true })).toHaveAttribute('href', '/conntrack')
     await expect(page.locator('#cluster-wan').getByRole('link', { name: 'WAN identity', exact: true })).toHaveAttribute('href', '/internet')
     await expect(page.locator('#cluster-wan').getByRole('link', { name: 'DHCP lease', exact: true })).toHaveAttribute('href', '/interfaces/eth0')
@@ -36,6 +41,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
 test('fixture scenarios and missing vitals are explicit', async ({ page }) => {
   await page.goto('/?scenario=normal')
   await expect(page.locator('.verdict-state')).toHaveText('Healthy')
+  await expect(page.locator('.attention-card')).toHaveCount(0)
   await page.goto('/?scenario=unavailable')
   await expect(page.getByText('No current fixture sample is available.')).toBeVisible()
   await expect(page.locator('.verdict-state')).toHaveText('Unknown')

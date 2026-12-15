@@ -55,7 +55,6 @@ func TestOverviewClusterCardsFlagOnlyBreaches(t *testing.T) {
 		{demo.ClusterWAN, "WAN identity", "info"},
 		{demo.ClusterWAN, "Default route", "warning"},
 		{demo.ClusterWAN, "WAN load", "warning"},
-		{demo.ClusterLAN, "Ports", "warning"},
 		{demo.ClusterLAN, "Errors & drops", "warning"},
 		{demo.ClusterServices, "DHCP pools", "warning"},
 		{demo.ClusterServices, "Daemons", "critical"},

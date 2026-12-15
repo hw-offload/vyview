@@ -259,3 +259,29 @@ func TestParseDefaultRoutesReturnsBothFamilies(t *testing.T) {
 		t.Fatalf("v6-only table: v4=%+v v6=%+v", v4, v6)
 	}
 }
+
+// A container's veth reports its peer's index in the container's own network
+// namespace. The same number names an unrelated interface on the router.
+func TestParseLinksIgnoresParentInAnotherNamespace(t *testing.T) {
+	link := func(idx int, attrs ...[]byte) []byte {
+		hdr := make([]byte, 16)
+		binary.LittleEndian.PutUint16(hdr[2:4], arphrdEther)
+		binary.LittleEndian.PutUint32(hdr[4:8], uint32(idx))
+		binary.LittleEndian.PutUint32(hdr[8:12], iffUp|iffLowerUp)
+		payload := append(hdr, buildAttr(iflaOperState, []byte{ifOperUp})...)
+		for _, a := range attrs {
+			payload = append(payload, a...)
+		}
+		return buildNLMsg(rtmNewLink, payload)
+	}
+	stream := link(2, buildAttr(iflaIfName, []byte("eth2\x00")))
+	stream = append(stream, link(12,
+		buildAttr(iflaIfName, []byte("veth-podma-c403\x00")),
+		buildAttr(iflaLink, u32Bytes(2)),
+		buildAttr(iflaLinkInfo, buildAttr(iflaInfoKind, []byte("veth\x00"))),
+		buildAttr(iflaLinkNetNSID, u32Bytes(0)))...)
+	links := ParseLinks(stream)
+	if len(links) != 2 || links[1].Name != "veth-podma-c403" || links[1].ParentIndex != 0 {
+		t.Fatalf("the veth must not point at a router interface: %+v", links)
+	}
+}

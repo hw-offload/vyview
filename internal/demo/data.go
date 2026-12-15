@@ -82,6 +82,8 @@ type Overview struct {
 	WANLatency, WANLoss, WANLease                       string
 	Links                                               []Link
 	Clusters                                            []VitalGroup
+	Health                                              []Vital // CPU, temperature, fans and power, shown larger above the clusters
+	Ports                                               []PhysicalPort
 	Talkers                                             []Talker
 	Events                                              []Event
 	Points                                              []Point
@@ -104,6 +106,7 @@ type OverviewView struct {
 	Overview
 	Shell         Shell
 	EvidenceLinks map[string]string
+	Attention     []AttentionItem
 }
 
 // Overview cluster IDs, in the order the page shows them.

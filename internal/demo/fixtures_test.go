@@ -402,7 +402,13 @@ func fixturePages() map[string]Page {
 				row("flow-42", "Flow 42", "Replied", "Original 192.0.2.12:50253 → 198.51.100.53:53; reply 198.51.100.53:53 → 203.0.113.42:50253. Example DNS query tracked in software.", "/services", "UDP", "192.0.2.12:50253", "198.51.100.53:53", "Software"),
 			}},
 		}},
-		"/nat": {Title: "nat", Description: "Example address translations observed in connection-tracking entries.", Source: "Connection-tracking snapshot", Sections: []Section{
+		"/nat": {Title: "nat", Description: "Example NAT rules and address translations observed in connection-tracking entries.", Source: "Saved configuration and connection-tracking snapshot", Sections: []Section{
+			{ID: "rules", Title: "Rules", Columns: []string{"Interface", "Protocol", "Source", "Destination", "Translation", "Description"}, Records: []Record{
+				inGroup("Destination NAT44", row("nat-destination-20", "Rule 20", "Configured", "Example port forward to a LAN server.", "", "eth0", "tcp", "any", "port 443", "192.0.2.20 port 8443", "Web to nas-01")),
+				inGroup("Source NAT44", row("nat-source-100", "Rule 100", "Configured", "Example masquerade for LAN clients.", "", "eth0", "all", "192.0.2.0/24", "any", "masquerade", "LAN to internet")),
+				inGroup("Source NAT44", row("nat-source-110", "Rule 110", "Disabled", "Example disabled rule.", "", "pppoe0", "all", "any", "any", "masquerade", "Backup WAN")),
+				inGroup("Source NAT64", row("nat64-source-100", "Rule 100", "Configured", "Example IPv6-only clients reaching IPv4 hosts.", "", "any", "tcp, udp", "64:ff9b::/96", "any", "203.0.113.42 port 1-32767", "IPv6-only LAN")),
+			}},
 			{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}, Records: []Record{
 				row("nat-flow-41", "SNAT", "Established", "Source address translation observed in the example conntrack entry.", "/conntrack", "SNAT", "TCP", "192.0.2.20:52646", "198.51.100.80:443", "203.0.113.42:52646", "Hardware"),
 			}},
@@ -488,7 +494,7 @@ func fixturePages() map[string]Page {
 				row("bgp", "BGP upstream", "Established", "BGP neighbor 198.51.100.9.", "/routing", "eth0", "BFD up"),
 			}},
 		}},
-		"/services": {Title: "Services", Description: "Read-only service health and evidence.", Source: "Service status snapshots", Sections: []Section{
+		"/services": {Title: "Services", Description: "Read-only service health and evidence.", Source: "Service status snapshots", TabNotes: map[string]string{"dns": "The router's DNS forwarder also answers these names for its clients."}, Sections: []Section{
 			{ID: "status", Title: "Status", Columns: []string{"Reading"}, Records: []Record{
 				row("dhcp", "DHCP", "Warning", "Example LAN pool exceeds its warning threshold.", "/health", "233 / 256 leases"),
 				row("dns", "DNS", "Healthy", "Example resolver is responding.", "/logs", "2.4 ms median"),
@@ -497,6 +503,10 @@ func fixturePages() map[string]Page {
 			{ID: "leases", Title: "leases", Columns: []string{"Pool", "Address"}, Records: []Record{
 				{ID: "lan-nas", Name: "nas-01", Status: "Active", Category: "LAN", Values: []string{"LAN", "192.0.2.20"}},
 				{ID: "iot-tv", Name: "tv-livingroom", Status: "Active", Category: "IoT", Values: []string{"IoT", "192.0.2.41"}},
+			}},
+			{ID: "dns", Title: "Local DNS", Columns: []string{"Addresses", "Aliases"}, Records: []Record{
+				row("host-nas-01", "nas-01", "Configured", "Example static host mapping.", "", "192.0.2.20, 2001:db8:4f2a::20", "files"),
+				row("host-printer", "printer", "Configured", "Example static host mapping.", "", "192.0.2.60", "—"),
 			}},
 		}},
 		"/diagnostics": {Title: "Diagnostics", Description: "Recorded example probes only; no commands or probes can be triggered.", Source: "Scheduled probe results", Sections: []Section{
