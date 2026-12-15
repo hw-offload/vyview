@@ -33,6 +33,7 @@ var (
 		{ID: "dhcp", Title: "DHCP pools", Columns: []string{"Subnet", "Leases", "Utilization"}},
 		{ID: "containers", Title: "Containers", Columns: []string{"Image", "State", "Network", "Source"}},
 		{ID: "ha", Title: "IPsec & VRRP", Columns: []string{"Type", "Interface / Peer", "Detail"}},
+		{ID: "dns", Title: "Local DNS", Columns: []string{"Addresses", "Aliases"}},
 	}
 	bandwidthHeader = demo.Section{ID: "bandwidth", Title: "Bandwidth", Columns: []string{"Download", "Upload", "Ping", "Jitter", "Last test", "Next test", "Run", "History"}}
 )

@@ -40,17 +40,18 @@ const (
 	arphrdPIMReg   = 779
 	arphrdNone     = 65534
 
-	iflaAddress   = 1
-	iflaIfName    = 3
-	iflaMTU       = 4
-	iflaLink      = 5
-	iflaQdisc     = 6
-	iflaMaster    = 10
-	iflaOperState = 16
-	iflaLinkInfo  = 18
-	iflaStats64   = 23
-	iflaPropList  = 52
-	iflaAltIfName = 53
+	iflaAddress     = 1
+	iflaIfName      = 3
+	iflaMTU         = 4
+	iflaLink        = 5
+	iflaQdisc       = 6
+	iflaMaster      = 10
+	iflaOperState   = 16
+	iflaLinkInfo    = 18
+	iflaStats64     = 23
+	iflaLinkNetNSID = 37 // set when IFLA_LINK is an index in another network namespace
+	iflaPropList    = 52
+	iflaAltIfName   = 53
 
 	iflaInfoKind = 1
 	iflaInfoData = 2
@@ -173,8 +174,11 @@ func ParseLinks(buf []byte) []Interface {
 			Flags:  flags,
 			VRF:    "default",
 		}
+		foreignParent := false
 		for _, attr := range parseAttrs(msg.payload[16:]) {
 			switch attr.attrType {
+			case iflaLinkNetNSID:
+				foreignParent = true
 			case iflaIfName:
 				iface.Name = cString(attr.data)
 			case iflaAddress:
@@ -241,6 +245,9 @@ func ParseLinks(buf []byte) []Interface {
 		}
 		if iface.Name == "" {
 			continue
+		}
+		if foreignParent {
+			iface.ParentIndex = 0
 		}
 		iface.AdminUp = flags&iffUp != 0
 		iface.LinkUp = iface.AdminUp && (flags&iffLowerUp != 0 || iface.OperState == ifOperUp || flags&iffLoopback != 0)

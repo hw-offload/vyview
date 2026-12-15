@@ -284,6 +284,10 @@ test('system navigation separates conntrack and nat and uses lowercase labels', 
   await rail.getByRole('link', { name: 'nat', exact: true }).click()
   await expect(page).toHaveURL(/\/nat$/)
   await expect(page.getByRole('heading', { level: 1, name: 'nat', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Rule 100', exact: true })).toHaveCount(2)
+  for (const group of ['Destination NAT44', 'Source NAT44', 'Source NAT64']) await expect(page.getByText(group, { exact: true })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Rule 110/ })).toContainText('Disabled')
+  await page.goto('/nat?tab=translations')
   await expect(page.getByRole('columnheader', { name: 'Translation', exact: true })).toBeVisible()
   await expect(page.getByText('203.0.113.42:52646')).toBeVisible()
 })
@@ -490,4 +494,10 @@ test('zone matrix and offload meters open the corresponding evidence', async ({ 
   await page.goto('/dataplane')
   await page.getByRole('link', { name: 'Hardware share' }).click()
   await expect(page.getByRole('heading', { name: 'Hardware path · details' })).toBeVisible()
+})
+
+test('services list the local DNS entries and who can resolve them', async ({ page }) => {
+  await page.goto('/services?tab=dns')
+  await expect(page.getByRole('row', { name: /nas-01/ })).toContainText('192.0.2.20, 2001:db8:4f2a::20')
+  await expect(page.getByText('also answers these names for its clients')).toBeVisible()
 })

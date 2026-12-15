@@ -86,7 +86,10 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 		o.Links = nil
 		o.Points, o.Talkers, o.Events = nil, nil, nil
 	}
-	o.Clusters = fixtureClusters(o)
+	o.Health, o.Clusters = LiftVitals(fixtureClusters(o), "CPU", "Temperature", "Fans", "Power")
+	if scenario != "unavailable" {
+		o.Ports = physicalPorts()
+	}
 	if len(o.Points) > 0 {
 		last := o.Points[len(o.Points)-1]
 		o.WANRX, o.WANTX = fmt.Sprintf("%d %s", last.RX, o.ChartUnit), fmt.Sprintf("%d %s", last.TX, o.ChartUnit)
@@ -134,7 +137,6 @@ func fixtureClusters(o Overview) []VitalGroup {
 		security = append(security, v)
 	}
 	lan := []Vital{
-		{Title: "Ports", Icon: "icon-ethernet", Value: "4 / 4 up", Detail: "eth0 1G · eth1 2.5G · eth2 1G · eth3 1G", Status: "ok", Path: "/interfaces"},
 		{Title: "Errors & drops", Icon: "icon-counters", Value: "0 errors", Detail: "12 drops · last hour", Status: "ok", Path: "/interfaces"},
 		{Title: "LAN hosts", Icon: "icon-topology", Value: "47", Detail: "41 reachable · ARP/NDP", Status: "ok", Path: "/clients"},
 	}
@@ -170,7 +172,9 @@ func fixtureClusters(o Overview) []VitalGroup {
 			{Title: "CPU", Icon: "icon-resources", Value: "14\u00a0%", Detail: "hottest core 31\u00a0% · softirq 9\u00a0%", Status: "ok", Path: "/system"},
 			{Title: "Memory", Icon: "icon-resources", Value: "24\u00a0%", Detail: "1.9 of 8\u00a0GiB · no swap", Status: "ok", Path: "/system"},
 			{Title: "Disk", Icon: "icon-storage", Value: "41\u00a0%", Detail: "/ fullest · eMMC wear 10–20\u00a0%", Status: "ok", Path: "/system"},
-			{Title: "Temperature", Icon: "icon-system", Value: "58\u00a0°C", Detail: "SoC · fan 2,100\u00a0RPM", Status: "ok", Path: "/system"},
+			{Title: "Temperature", Icon: "icon-system", Value: "58\u00a0°C", Detail: "SoC · crit 95\u00a0°C", Status: "ok", Path: "/system"},
+			{Title: "Fans", Icon: "icon-system", Value: "605\u00a0rpm", Detail: "fan1", Status: "ok", Path: "/system"},
+			{Title: "Power", Icon: "icon-plug", Value: "9.4\u00a0W", Detail: "USB Power Delivery", Status: "info", Path: "/system"},
 		},
 	})
 }

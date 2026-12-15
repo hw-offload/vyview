@@ -470,6 +470,7 @@
             <span class="source">{{len .Records}} shown</span>
           </div>
         </div>
+        {{with .TabNote}}<p class="muted tab-note" role="status">{{.}}</p>{{end}}
         {{with .LogCards}}{{with .Scope}}<p class="muted" role="status">{{.}}</p>{{end}}
         {{if or .Newer .Older .Latest}}<nav class="range log-pagination" aria-label="Journal pages">
           {{with .Newer}}<a href="{{.}}" data-log-nav="newer">Previous · newer</a>{{end}}
