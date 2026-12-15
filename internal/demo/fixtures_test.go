@@ -3,7 +3,9 @@ package demo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mihakralj/vyview/internal/vyosconfig"
@@ -38,7 +40,7 @@ func fixtureScenario(raw string) (string, ShellMeta, error) {
 			return "", ShellMeta{}, err
 		}
 		for _, sec := range page.Sections {
-			meta.RootSections[path] = append(meta.RootSections[path], Section{ID: sec.ID, Title: sec.Title})
+			meta.RootSections[path] = append(meta.RootSections[path], Section{ID: sec.ID, Title: sec.Title, Root: sec.Root})
 		}
 	}
 	return raw, meta, nil
@@ -51,6 +53,43 @@ func shell(path, heading, scenario, rangeID, theme string) Shell {
 
 func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview, error) {
 	return Fixture(rangeID, scenario)
+}
+
+// LogsPage scales an hourly per-source profile to window and keeps the journal
+// rows written by sources, matching live /logs.
+func (f Fixtures) LogsPage(ctx context.Context, window string, sources []string, scenario string) (Page, error) {
+	scale := map[string][2]int{"1m": {1, 60}, "10m": {1, 6}, "1h": {1, 1}, "24h": {24, 1}, "7d": {168, 1}}[window]
+	if scale[0] == 0 {
+		return Page{}, ErrNotFound
+	}
+	page, err := f.Page(ctx, "/logs", "24h", scenario)
+	if err != nil {
+		return Page{}, err
+	}
+	n := func(perHour int) int { return perHour * scale[0] / scale[1] }
+	summary := &LogSummary{Window: window, Selected: sources}
+	for _, src := range []LogSource{
+		{Name: "kea-dhcp4", Error: 1, Warning: 2, Info: 40},
+		{Name: "kernel", Warning: 310, Info: 96, Debug: 540},
+		{Name: "wireguard", Warning: 4, Info: 12},
+		{Name: "pdns-recursor", Info: 58, Debug: 20},
+		{Name: "sshd", Info: 6},
+	} {
+		src.Critical, src.Error, src.Warning, src.Info, src.Debug = n(src.Critical), n(src.Error), n(src.Warning), n(src.Info), n(src.Debug)
+		src.Selectable = true
+		summary.Sources = append(summary.Sources, src)
+	}
+	page.LogSummary = summary
+	journal := &page.Sections[0]
+	journal.Records = slices.DeleteFunc(slices.Clone(journal.Records), func(r Record) bool {
+		return len(sources) > 0 && !slices.Contains(sources, r.Values[1])
+	})
+	scope := "all sources"
+	if len(sources) > 0 {
+		scope = strings.Join(sources, ", ")
+	}
+	summary.Scope = fmt.Sprintf("Newest %s from %s in this example journal.", CountNoun(len(journal.Records), "entry", "entries"), scope)
+	return page, nil
 }
 
 func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, error) {
@@ -70,11 +109,11 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			if err != nil {
 				return Page{}, err
 			}
-			page.Sections = append(page.Sections, Section{"link", "WAN link", []string{"RX", "TX"}, []Record{
+			page.Sections = append(page.Sections, Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}, Records: []Record{
 				row("uplink", o.WANName, o.WANState, "Default-route interface in the example topology.", "/interfaces/"+o.WANName, o.WANRX, o.WANTX),
 			}})
 			bandwidth, note := demoBandwidth(scenario)
-			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals"}, bandwidth}, page.Sections...)
+			page.Sections = append([]Section{{ID: "vitals", Title: "Vitals", Root: true}, bandwidth}, page.Sections...)
 			page.TabNotes = map[string]string{"bandwidth": note}
 			page.Vitals = WANVitalsPlaceholder()
 		} else if name, ok := strings.CutPrefix(path, ContainersPath+"/"); ok {
@@ -152,7 +191,6 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		case path == "/logs":
 			page.Sections[1].Columns = []string{"Timestamp", "Object", "Detail"}
 			page.Sections[1].Records = TimelineRecords(fixtureOverviewEvents())
-			page.Series = map[string]*Series{"journal": newSeries("Journal entries per bucket", "entries", rangeID, []int{1, 4, 3, 5, 2, 3, 2, 12, 9})}
 		case path == "/vpn/wireguard":
 			page.Series = map[string]*Series{"peers": newSeries("Phone peer handshake age", "min", rangeID, []int{1, 2, 3, 4, 5, 6, 7, 9, 12})}
 		case path == "/qos":
@@ -231,15 +269,15 @@ func interfacePage(name string) Page {
 		"pppoe0": {"Backup WAN", "Unavailable", "Standby", "Unavailable", "Unavailable", "Virtual"},
 	}[name]
 	sections := []Section{
-		{"overview", "Overview", []string{"RX", "TX", "Speed"}, []Record{row("rate", "Throughput snapshot", data.state, "Receive and transmit rates from the latest fixture sample.", "/interfaces", data.rx, data.tx, data.speed)}},
-		{"counters", "Counters", []string{"Errors", "Drops"}, []Record{
+		{ID: "overview", Title: "Overview", Columns: []string{"RX", "TX", "Speed"}, Records: []Record{row("rate", "Throughput snapshot", data.state, "Receive and transmit rates from the latest fixture sample.", "/interfaces", data.rx, data.tx, data.speed)}},
+		{ID: "counters", Title: "Counters", Columns: []string{"Errors", "Drops"}, Records: []Record{
 			row("rx", "Receive counters", "OK", "Example receive errors and drops since boot.", "", "0", "0"),
 			row("tx", "Transmit counters", "OK", "Example transmit errors and drops since boot.", "", "0", "0"),
 		}},
-		{"addresses", "Addresses", []string{"Prefix"}, []Record{row("ipv4", "IPv4 address", data.state, "Interface addressing uses documentation ranges.", "/routing", data.address)}},
+		{ID: "addresses", Title: "Addresses", Columns: []string{"Prefix"}, Records: []Record{row("ipv4", "IPv4 address", data.state, "Interface addressing uses documentation ranges.", "/routing", data.address)}},
 	}
 	if name == "eth0" || name == "eth3" {
-		sections = append(sections, Section{"optics", "Optics", []string{"Reading", "Threshold"}, []Record{
+		sections = append(sections, Section{ID: "optics", Title: "Optics", Columns: []string{"Reading", "Threshold"}, Records: []Record{
 			row("rx-power", "Receive power", "OK", "Optical module diagnostic sample.", "", "-5.86 dBm", "-14 dBm"),
 			row("temp", "Module temperature", "OK", "Example module temperature.", "", "47.2 °C", "85 °C"),
 		}})
@@ -250,14 +288,14 @@ func interfacePage(name string) Page {
 func fixturePages() map[string]Page {
 	return map[string]Page{
 		"/health": {Title: "Health & Alerts", Description: "Active checks and recent health changes.", Source: "Health checks", Sections: []Section{
-			{"active", "Active", []string{"Observed", "Threshold"}, []Record{
+			{ID: "active", Title: "Active", Columns: []string{"Observed", "Threshold"}, Records: []Record{
 				row("vpn", "VPN handshake stale", "Warning", "The phone peer has not exchanged a handshake in 7 minutes.", "/vpn/wireguard", "7 min", "3 min"),
 				row("dhcp", "LAN DHCP pool", "Warning", "The LAN pool is close to exhaustion.", "/services", "91%", "90%"),
 			}},
-			{"history", "History", []string{"Time"}, []Record{row("link-flap", "WAN link recovered", "OK", "eth0 was down for 4 seconds.", "/interfaces/eth0", "14:58")}},
+			{ID: "history", Title: "History", Columns: []string{"Time"}, Records: []Record{row("link-flap", "WAN link recovered", "OK", "eth0 was down for 4 seconds.", "/interfaces/eth0", "14:58")}},
 		}},
 		"/interfaces": {Title: "Interfaces", Description: "Link inventory, rates, and errors.", Source: "Link statistics", Sections: []Section{
-			{"links", "All interfaces", []string{"Type", "Address", "Speed", "RX", "TX", "Errors"}, []Record{
+			{ID: "links", Title: "All interfaces", Columns: []string{"Type", "Address", "Speed", "RX", "TX", "Errors"}, Records: []Record{
 				row("eth0", "eth0", "Up", "Primary WAN on a 10 Gbps optical link.", "/interfaces/eth0", "Ethernet · WAN", "203.0.113.42/24", "10G", "420 Mb/s", "72 Mb/s", "0"),
 				row("br0", "br0", "Up", "Bridge for the example LAN.", "/interfaces/br0", "Bridge · LAN", "192.0.2.1/24", "—", "58 Mb/s", "690 Mb/s", "0"),
 				row("eth3", "eth3", "Up", "Lab SFP+ uplink.", "/interfaces/eth3", "Ethernet · Lab", "198.51.100.17/24", "10G", "1.2 Mb/s", "0.4 Mb/s", "2"),
@@ -266,72 +304,72 @@ func fixturePages() map[string]Page {
 			}},
 		}},
 		"/clients": {Title: "Traffic & Clients", Description: "Bandwidth consumers and identity evidence.", Source: "Flow accounting and DHCP leases", Sections: []Section{
-			{"talkers", "Top talkers", []string{"Address", "Segment", "Identity", "Received", "Sent", "Last seen"}, []Record{
+			{ID: "talkers", Title: "Top talkers", Columns: []string{"Address", "Segment", "Identity", "Received", "Sent", "Last seen"}, Records: []Record{
 				row("nas", "nas-01", "Wired", "Identity from a static DHCP lease; traffic is aggregated over the last hour.", "/conntrack", "192.0.2.20", "LAN", "Static lease", "41.2 GB", "3.1 GB", "Now"),
 				row("tv", "tv-livingroom", "Wired", "Identity from a DHCP hostname.", "/conntrack", "192.0.2.41", "IoT", "DHCP hostname", "18.7 GB", "0.2 GB", "Now"),
 				row("phone", "phone", "Wi-Fi", "Randomized MAC address hidden; identity from a mock lease.", "", "192.0.2.12", "LAN", "Private MAC", "2.4 GB", "0.4 GB", "2 min ago"),
 			}},
-			{"paths", "Traffic paths", []string{"From", "To", "Volume"}, []Record{
+			{ID: "paths", Title: "Traffic paths", Columns: []string{"From", "To", "Volume"}, Records: []Record{
 				row("wan-lan", "Internet to LAN", "Observed", "Aggregate downstream path through the primary WAN.", "/interfaces/eth0", "eth0", "br0", "72 GB"),
 				row("lan-wan", "LAN to Internet", "Observed", "Aggregate upstream path through the primary WAN.", "/topology", "br0", "eth0", "9 GB"),
 			}},
 		}},
 		"/firewall": {Title: "Firewall", Description: "Zones, rules grouped by chain, groups and flowtables.", Source: "Firewall counters", Sections: []Section{
-			{"zones", "Zones", []string{"Interfaces", "Default action", "From zones"}, []Record{
+			{ID: "zones", Title: "Zones", Columns: []string{"Interfaces", "Default action", "From zones"}, Records: []Record{
 				row("zone-lan", "LAN", "Drop", "LAN zone.", "", "br0", "drop", "WAN, VPN"),
 				row("zone-wan", "WAN", "Drop", "WAN zone.", "", "eth0", "drop", "LAN"),
 			}},
-			{"rules", "Rules", []string{"Match", "Verdict", "Packets", "Bytes"}, []Record{
+			{ID: "rules", Title: "Rules", Columns: []string{"Match", "Verdict", "Packets", "Bytes"}, Records: []Record{
 				inGroup("IPv4 WAN-IN", row("wan-10", "Rule 10", "Accept", "Accept established and related packets.", "/conntrack", "state established, related", "accept", "1.28M", "1.3 GB")),
 				inGroup("IPv4 WAN-IN", row("wan-90", "Rule 90", "Drop", "Default drop for unmatched input.", "/logs", "any", "drop", "407", "38 KiB")),
 				inGroup("IPv4 LAN-OUT", row("lan-20", "Rule 20", "Accept", "Permit LAN forwarding to the WAN.", "/topology", "source LAN", "accept", "813k", "900 MiB")),
 			}},
-			{"groups", "Groups", []string{"Members", "Description"}, []Record{
+			{ID: "groups", Title: "Groups", Columns: []string{"Members", "Description"}, Records: []Record{
 				inGroup("Network groups", row("grp-lan", "LAN-V4", "2 members", "Internal networks.", "", "192.0.2.0/25, 192.0.2.128/25", "Internal networks")),
 				inGroup("Port groups", row("grp-web", "WEB", "2 members", "Web ports.", "", "80, 443", "Web ports")),
 			}},
 		}},
 		"/conntrack": {Title: "conntrack", Description: "Example connection state and hardware path.", Source: "Connection-tracking snapshot", Sections: []Section{
-			{"flows", "Flows", []string{"Protocol", "Source", "Destination", "Path"}, []Record{
+			{ID: "flows", Title: "Flows", Columns: []string{"Protocol", "Source", "Destination", "Path"}, Records: []Record{
 				row("flow-41", "Flow 41", "Established", "Original 192.0.2.20:52646 → 198.51.100.80:443; reply 198.51.100.80:443 → 203.0.113.42:52646. Source NAT translates 192.0.2.20 to 203.0.113.42. Example hardware path.", "/dataplane", "TCP", "192.0.2.20:52646", "198.51.100.80:443", "Hardware"),
 				row("flow-42", "Flow 42", "Replied", "Original 192.0.2.12:50253 → 198.51.100.53:53; reply 198.51.100.53:53 → 203.0.113.42:50253. Example DNS query tracked in software.", "/services", "UDP", "192.0.2.12:50253", "198.51.100.53:53", "Software"),
 			}},
 		}},
 		"/nat": {Title: "nat", Description: "Example address translations observed in connection-tracking entries.", Source: "Connection-tracking snapshot", Sections: []Section{
-			{"translations", "Translations", []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}, []Record{
+			{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}, Records: []Record{
 				row("nat-flow-41", "SNAT", "Established", "Source address translation observed in the example conntrack entry.", "/conntrack", "SNAT", "TCP", "192.0.2.20:52646", "198.51.100.80:443", "203.0.113.42:52646", "Hardware"),
 			}},
 		}},
 		"/routing": {Title: "Routing", Description: "BGP/BFD neighbor state and route inventory. Filter routes by prefix.", Source: "FRR routing snapshot", Sections: []Section{
-			{"neighbors", "Neighbors", []string{"Peer", "ASN", "BFD"}, []Record{
+			{ID: "neighbors", Title: "Neighbors", Columns: []string{"Peer", "ASN", "BFD"}, Records: []Record{
 				row("edge-a", "edge-a", "Established", "Peer is exchanging prefixes and BFD is up.", "/interfaces/eth0", "198.51.100.9", "64512", "Up"),
 				row("edge-b", "edge-b", "Idle", "Backup neighbor has no active transport session.", "/interfaces/pppoe0", "198.51.100.10", "64513", "Down"),
 			}},
-			{"routes", "RIB / FIB", []string{"Next hop", "Protocol", "Interface"}, []Record{
+			{ID: "routes", Title: "RIB / FIB", Columns: []string{"Next hop", "Protocol", "Interface"}, Records: []Record{
 				row("default", "0.0.0.0/0", "Installed", "Default IPv4 route selected from BGP.", "/interfaces/eth0", "203.0.113.1", "BGP", "eth0"),
 				row("lan", "192.0.2.0/24", "Installed", "Connected route for LAN clients.", "/interfaces/eth4.20", "On-link", "Connected", "eth4.20"),
 			}},
 		}},
 		"/vpn/wireguard": {Title: "WireGuard", Description: "Tunnel inventory, public identities, and handshake health.", Source: "WireGuard peer snapshot", Sections: []Section{
-			{"peers", "Peers", []string{"Tunnel", "Public identity", "Endpoint", "Allowed IPs", "Handshake", "RX / TX", "Keepalive"}, []Record{
+			{ID: "peers", Title: "Peers", Columns: []string{"Tunnel", "Public identity", "Endpoint", "Allowed IPs", "Handshake", "RX / TX", "Keepalive"}, Records: []Record{
 				row("laptop", "laptop-peer", "Healthy", "Example public identity only. No private key is present.", "/interfaces/wg0", "wg0", "laptop-peer-demo", "198.51.100.20:51820", "192.0.2.130/32", "25 sec ago", "1.2 GB / 340 MB", "25 s"),
 				row("phone", "phone-peer", "Stale", "Example public identity only. Warning after 3 minutes; no private key is present.", "/health", "wg0", "phone-peer-demo", "198.51.100.21:51820", "192.0.2.131/32", "7 min ago", "280 MB / 88 MB", "25 s"),
 			}},
-			{"tunnels", "Tunnels", []string{"Listen port", "Peers"}, []Record{row("wg0", "wg0", "Up", "Remote access tunnel; no private key is present.", "/interfaces/wg0", "51820", "2 illustrated")}},
+			{ID: "tunnels", Title: "Tunnels", Columns: []string{"Listen port", "Peers"}, Records: []Record{row("wg0", "wg0", "Up", "Remote access tunnel; no private key is present.", "/interfaces/wg0", "51820", "2 illustrated")}},
 		}},
 		"/qos": {Title: "QoS", Description: "Queue delay, CAKE tins, and scheduled probe comparisons.", Source: "Queue and probe snapshots", Sections: []Section{
-			{"queues", "CAKE tins", []string{"Backlog", "Drops", "Peak delay"}, []Record{
+			{ID: "queues", Title: "CAKE tins", Columns: []string{"Backlog", "Drops", "Peak delay"}, Records: []Record{
 				row("best-effort", "Best effort", "Healthy", "WAN egress queue, best effort tin.", "/interfaces/eth0", "24 KiB", "15", "8 ms"),
 				row("bulk", "Bulk", "Warning", "Bulk traffic added queueing delay during the sample.", "/diagnostics", "61 KiB", "72", "19 ms"),
 			}},
-			{"probes", "Probe comparison", []string{"Idle", "Loaded", "Grade"}, []Record{row("wan-latency", "WAN latency", "Healthy", "Example bufferbloat grade is based on the difference between idle and loaded RTT.", "/diagnostics", "8.4 ms", "16.2 ms", "A")}},
+			{ID: "probes", Title: "Probe comparison", Columns: []string{"Idle", "Loaded", "Grade"}, Records: []Record{row("wan-latency", "WAN latency", "Healthy", "Example bufferbloat grade is based on the difference between idle and loaded RTT.", "/diagnostics", "8.4 ms", "16.2 ms", "A")}},
 		}},
 		"/dataplane": {Title: "Dataplane", Description: "Simulated optional acceleration module; no hardware is attached.", Source: "ASK2 capability snapshot", Sections: []Section{
-			{"offload", "Offload", []string{"Flows", "Share"}, []Record{
+			{ID: "offload", Title: "Offload", Columns: []string{"Flows", "Share"}, Records: []Record{
 				row("hardware", "Hardware path", "Active", "Example traffic handled by the accelerated path.", "/conntrack", "9.9k", "93.8%"),
 				row("software", "Software path", "Active", "Example flows handled by the kernel.", "/conntrack", "654", "6.2%"),
 			}},
-			{"queues", "Queues & pools", []string{"Used", "Capacity"}, []Record{
+			{ID: "queues", Title: "Queues & pools", Columns: []string{"Used", "Capacity"}, Records: []Record{
 				row("ceetm", "CEETM queue 0", "Healthy", "Illustrative egress scheduling queue.", "/qos", "18", "128"),
 				row("ceetm-1", "CEETM queue 1", "Healthy", "Illustrative bulk egress scheduling queue.", "/qos", "36", "128"),
 				row("bman", "BMan buffer pool", "Healthy", "Example buffer allocation.", "", "112", "512"),
@@ -339,44 +377,44 @@ func fixturePages() map[string]Page {
 			}},
 		}},
 		"/system": {Title: "System", Description: "Example CPU, memory, thermal, storage and boot evidence.", Source: "System resource snapshots", Sections: []Section{
-			{"resources", "Resources", []string{"Reading", "Detail"}, []Record{
+			{ID: "resources", Title: "Resources", Columns: []string{"Reading", "Detail"}, Records: []Record{
 				row("cpu", "CPU", "Healthy", "Example core utilization: 12%, 17%, 15%, 12%.", "", "14%", "4 × Cortex-A72"),
 				row("memory", "Memory", "Healthy", "Example memory usage from the router's system snapshot.", "", "1.9 GiB", "8 GiB total"),
 				row("thermal", "SoC temperature", "Healthy", "Critical threshold is 95 °C.", "", "58 °C", "Fan 1,650 rpm"),
 			}},
-			{"storage", "Storage & images", []string{"Reading", "Detail"}, []Record{
+			{ID: "storage", Title: "Storage & images", Columns: []string{"Reading", "Detail"}, Records: []Record{
 				row("emmc", "eMMC wear", "Healthy", "Example EXT_CSD wear indicator.", "", "0x03", "20–30% used"),
 				row("boot", "Active boot image", "Running", "Example prior boot: VyOS 1.5 rolling, revision r40.", "/logs", "VyOS 1.5 rolling", "12 d 4 h uptime"),
 			}},
 		}},
 		"/config": {Title: "Configuration", Description: "Read-only fixture tree, set commands, redacted diff, and history.", Source: "Redacted configuration archive", Sections: []Section{
-			{"tree", "Tree", []string{"Value"}, []Record{
+			{ID: "tree", Title: "Tree", Columns: []string{"Value"}, Records: []Record{
 				row("wan", "interfaces / ethernet / eth0", "Configured", "Primary WAN address and interface description.", "/interfaces/eth0", "203.0.113.42/24"),
 				row("auth", "system / login / authentication", "Redacted", "No original secret exists in the demo data.", "", "[REDACTED]"),
 			}},
 			{ID: "set", Title: "Set commands"},
-			{"diff", "Diff", []string{"Before", "After"}, []Record{
+			{ID: "diff", Title: "Diff", Columns: []string{"Before", "After"}, Records: []Record{
 				row("ntp", "NTP source", "Changed", "Compare r40 with r41: example time source changed.", "/services", "198.51.100.123", "192.0.2.123"),
 				row("auth", "Authentication value", "Redacted", "Change detected without revealing the old or new value.", "", "[REDACTED]", "[REDACTED]"),
 			}},
-			{"history", "History", []string{"When", "Summary"}, []Record{
+			{ID: "history", Title: "History", Columns: []string{"When", "Summary"}, Records: []Record{
 				row("r41", "Revision r41", "Current", "Example commit by demo-admin.", "/logs", "15:12", "Update NTP source"),
 				row("r40", "Revision r40", "Previous", "Example prior revision.", "", "Yesterday", "Set backup WAN"),
 			}},
 		}},
 		"/logs": {Title: "Logs & Events", Description: "Filter the captured example journal or browse correlated events. No live stream.", Source: "Journal and event fixtures", Sections: []Section{
-			{"journal", "Journal snapshot", []string{"Time", "Unit", "Message"}, []Record{
+			{ID: "journal", Title: "Journal snapshot", Columns: []string{"Time", "Unit", "Message"}, Records: []Record{
 				row("wg-stale", "WireGuard peer stale", "Warning", "Example handshake warning for phone-peer.", "/vpn/wireguard", "18:41", "wireguard", "Handshake older than threshold"),
 				row("dhcp-pool", "DHCP pool threshold", "Warning", "Example lease pool utilization exceeded 90%.", "/services", "17:02", "kea-dhcp4", "91% allocated"),
 				row("wan-link", "WAN link recovered", "Info", "Example link returned after 4 seconds.", "/interfaces/eth0", "14:58", "kernel", "eth0 carrier restored"),
 			}},
-			{"events", "Timeline", []string{"Time", "Category"}, []Record{
+			{ID: "events", Title: "Timeline", Columns: []string{"Time", "Category"}, Records: []Record{
 				row("r41", "Commit r41", "Info", "A fixture configuration revision was recorded.", "/config", "15:12", "Configuration"),
 				row("link", "WAN link flap", "Recovered", "The primary WAN recovered without intervention.", "/interfaces/eth0", "14:58", "Link"),
 			}},
 		}},
 		"/topology": {Title: "Topology", Description: "Example network links and peers. Select a node to inspect its evidence.", Source: "Link, LLDP and BGP snapshots", Sections: []Section{
-			{"nodes", "Nodes", []string{"Via", "Utilization"}, []Record{
+			{ID: "nodes", Title: "Nodes", Columns: []string{"Via", "Utilization"}, Records: []Record{
 				row("wan", "WAN uplink", "Up", "Primary physical WAN connection.", "/interfaces/eth0", "eth0 · 10G", "4.2%"),
 				row("lan", "LAN bridge", "Up", "Local bridge connected to the example switch.", "/interfaces/br0", "br0", "6.9%"),
 				row("vpn", "Remote peers", "Warning", "Logical WireGuard tunnel with a stale peer.", "/vpn/wireguard", "wg0 · tunnel", "2 peers"),
@@ -384,24 +422,24 @@ func fixturePages() map[string]Page {
 			}},
 		}},
 		"/services": {Title: "Services", Description: "Read-only service health and evidence.", Source: "Service status snapshots", Sections: []Section{
-			{"status", "Status", []string{"Reading"}, []Record{
+			{ID: "status", Title: "Status", Columns: []string{"Reading"}, Records: []Record{
 				row("dhcp", "DHCP", "Warning", "Example LAN pool exceeds its warning threshold.", "/health", "233 / 256 leases"),
 				row("dns", "DNS", "Healthy", "Example resolver is responding.", "/logs", "2.4 ms median"),
 				row("ntp", "NTP", "Healthy", "Example synchronized clock; upstream 192.0.2.123.", "/config", "0.5 ms offset"),
 			}},
-			{"leases", "leases", []string{"Pool", "Address"}, []Record{
+			{ID: "leases", Title: "leases", Columns: []string{"Pool", "Address"}, Records: []Record{
 				{ID: "lan-nas", Name: "nas-01", Status: "Active", Category: "LAN", Values: []string{"LAN", "192.0.2.20"}},
 				{ID: "iot-tv", Name: "tv-livingroom", Status: "Active", Category: "IoT", Values: []string{"IoT", "192.0.2.41"}},
 			}},
 		}},
 		"/diagnostics": {Title: "Diagnostics", Description: "Recorded example probes only; no commands or probes can be triggered.", Source: "Scheduled probe results", Sections: []Section{
-			{"results", "Probe results", []string{"When", "Result"}, []Record{
+			{ID: "results", Title: "Probe results", Columns: []string{"When", "Result"}, Records: []Record{
 				row("latency", "WAN latency", "Healthy", "Read-only result from an example scheduled probe.", "/qos", "18:00", "8.4 ms RTT"),
 				row("dns", "DNS resolution", "Healthy", "Example DNS probe result.", "/services", "18:01", "2.4 ms"),
 			}},
 		}},
 		"/settings": {Title: "Settings", Description: "Appearance and fixture scenario are URL preferences for this demo.", Source: "Local demo options", Sections: []Section{
-			{"display", "Display", nil, nil},
+			{ID: "display", Title: "Display", Columns: nil, Records: nil},
 		}, DataStore: &DataStore{Path: "/usr/lib/live/mount/persistence/vyview/vyview.ring", Profile: "lean", Size: "64.0 MiB",
 			Retention:    "1-minute for 14 d · 5-minute for 90 d · hourly for 2 y",
 			ResetCommand: "sudo bash /config/user-data/vyview/install.sh --reset-data --data-dir '/usr/lib/live/mount/persistence/vyview'"}},

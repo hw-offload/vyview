@@ -13,6 +13,7 @@ vyview is architected first for **on-router execution** on embedded ARM64 (`NXP 
 ### Target Files on the Router
 1. **`/usr/bin/vyview`** — Target package path for a static Go binary (`CGO_ENABLED=0`) containing the collectors, storage engine, SSE hub, HTTP handler, optional MCP interface, and embedded frontend assets. The current installer instead installs the prototype binary at `/usr/local/bin/vyview`; TLS is terminated by VyOS's Nginx reverse proxy.
 2. **`/usr/lib/live/mount/persistence/vyview/vyview.ring`** *(auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path`)* — Single pre-allocated, 4 KiB page-aligned multi-ring binary datastore sitting directly on the underlying physical persistence disk outside OverlayFS and `/config` (see [Storage Format](storage-format.md)).
+3. **`settings.json`** *(planned, same directory as `vyview.ring`)* — Small per-user display-preferences file, kept separate from the ring so history resets and ring format changes leave it intact (see [Storage Format §8](storage-format.md#8-preferences-file-settingsjson)).
 
 ### Least-Privilege Process Split
 The same single binary runs as three hardened systemd units:
@@ -180,7 +181,7 @@ Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench 
 | --- | --- |
 | `/usr/local/bin/vyview` (`vyview.service` + `vyview-probe.service`; installer path) | Go compiler, `govulncheck`, fuzzers |
 | `/usr/lib/live/mount/persistence/vyview/vyview.ring` (`--data-path`) | Node.js, npm, UnoCSS CLI, ECharts modular bundler |
-| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Carbon SVG subsetter & asset-license checks |
+| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Icon sprite builder (SVG validation, provenance) & asset-license checks |
 | Existing VyOS/Linux interfaces (netlink, `/proc`, `/sys`, FRR, Kea, VICI, Podman, `journalctl`) | Playwright + `axe-core`, `.deb` packager, CycloneDX SBOM |
 
 *Explicitly never on the router:* Node.js, SQLite, PostgreSQL, InfluxDB, ClickHouse, Grafana, custom Python web servers, `/bin/sh` execution, CDN links, or external font services.

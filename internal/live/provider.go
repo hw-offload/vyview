@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -40,13 +41,16 @@ type Provider struct {
 	Probe          *probe.Client
 	Diag           *diag.Collector
 	ConfigRoot     fs.FS
-	JournalFn      func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
+	JournalFn      func(ctx context.Context, lines int, rangeID string, sources ...string) (logs.Snapshot, error)
+	JournalCountFn func(ctx context.Context, window string) (logs.Counts, error)
 	RoutingFn      func(ctx context.Context) (routing.Snapshot, error)
 	ServicesFn     func(ctx context.Context) services.Snapshot
 	WAN            *wan.Service
 
 	cacheMu          sync.Mutex
 	journalCache     map[string]cachedJournal
+	countCache       map[string]cachedCounts
+	countScan        chan struct{} // holds one token while a journal count scan runs
 	configCache      vyosconfig.Snapshot
 	configCachedAt   time.Time
 	hasConfigCache   bool
@@ -100,13 +104,15 @@ func NewProvider(store *ring.Store) *Provider {
 
 func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
 	return &Provider{
-		store:        store,
-		hub:          hub,
-		ConfigRoot:   os.DirFS("/"),
-		JournalFn:    logs.Collect,
-		RoutingFn:    routing.Collect,
-		ServicesFn:   services.Collect,
-		journalCache: make(map[string]cachedJournal),
+		store:          store,
+		hub:            hub,
+		ConfigRoot:     os.DirFS("/"),
+		JournalFn:      logs.Collect,
+		JournalCountFn: logs.CountSources,
+		RoutingFn:      routing.Collect,
+		ServicesFn:     services.Collect,
+		journalCache:   make(map[string]cachedJournal),
+		countScan:      make(chan struct{}, 1),
 	}
 }
 
@@ -128,12 +134,17 @@ func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, 
 	}
 	if metric == "diag:rtt" && p.Diag != nil {
 		ts, gw, up, dns := p.Diag.QueryRTT()
+		window := ring.RangeDuration(rangeID)
+		// The collector keeps a short in-memory history; the chart still spans the selected range.
+		since := float64(time.Now().Add(-window).Unix())
+		first, _ := slices.BinarySearch(ts, since)
+		ts, gw, up, dns = ts[first:], gw[first:], up[first:], dns[first:]
 		return ring.ColumnarSeries{
 			Metric:    "diag:rtt",
 			Range:     rangeID,
 			Unit:      "ms",
 			Mode:      "line",
-			WindowSec: 1800,
+			WindowSec: int(window.Seconds()),
 			Series: []ring.ColumnarMeta{
 				{Label: "Gateway", Color: "--chart-1"},
 				{Label: "Upstream", Color: "--chart-6"},
@@ -672,7 +683,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/config":
 		return p.configPage(), nil
 	case path == "/logs":
-		return p.logsPage(ctx, rangeID), nil
+		return p.LogsPage(ctx, demo.DefaultLogWindow, nil, "")
 	case path == "/routing":
 		return p.routingPage(ctx), nil
 	case path == "/clients":
@@ -1675,9 +1686,15 @@ func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 	return snap, true
 }
 
-func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.Snapshot, bool) {
+const journalTailTTL = 5 * time.Second
+
+func (p *Provider) loadJournalCached(ctx context.Context, rangeID string, sources ...string) (logs.Snapshot, bool) {
+	key := rangeID
+	if len(sources) > 0 {
+		key += "|" + strings.Join(sources, ",")
+	}
 	p.cacheMu.Lock()
-	if c, ok := p.journalCache[rangeID]; ok && time.Since(c.at) < 5*time.Second {
+	if c, ok := p.journalCache[key]; ok && time.Since(c.at) < journalTailTTL {
 		p.cacheMu.Unlock()
 		return c.snap, true
 	}
@@ -1687,7 +1704,7 @@ func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.
 	if fn == nil {
 		return logs.Snapshot{}, false
 	}
-	snap, err := fn(ctx, 150, rangeID)
+	snap, err := fn(ctx, 150, rangeID, sources...)
 	if err != nil {
 		return logs.Snapshot{}, false
 	}
@@ -1695,9 +1712,85 @@ func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.
 	if p.journalCache == nil {
 		p.journalCache = make(map[string]cachedJournal)
 	}
-	p.journalCache[rangeID] = cachedJournal{snap: snap, at: time.Now()}
+	// Keys include visitor-chosen source sets, so drop expired ones instead of letting the map grow.
+	for k, c := range p.journalCache {
+		if time.Since(c.at) >= journalTailTTL {
+			delete(p.journalCache, k)
+		}
+	}
+	p.journalCache[key] = cachedJournal{snap: snap, at: time.Now()}
 	p.cacheMu.Unlock()
 	return snap, true
+}
+
+type cachedCounts struct {
+	counts logs.Counts
+	at     time.Time
+}
+
+const journalCountWait = 10 * time.Second
+
+// countTTL grows with the window: a 7 d scan reads about a million entries.
+func countTTL(window string) time.Duration {
+	switch window {
+	case "1m":
+		return 5 * time.Second
+	case "10m":
+		return 10 * time.Second
+	case "1h":
+		return 15 * time.Second
+	case "24h":
+		return time.Minute
+	}
+	return 5 * time.Minute
+}
+
+// loadCountsCached returns per-source counts for window, running at most one
+// journal scan at a time across all visitors and windows.
+func (p *Provider) loadCountsCached(ctx context.Context, window string) (logs.Counts, error) {
+	cached := func() (logs.Counts, bool) {
+		p.cacheMu.Lock()
+		defer p.cacheMu.Unlock()
+		c, ok := p.countCache[window]
+		return c.counts, ok && time.Since(c.at) < countTTL(window)
+	}
+	if c, ok := cached(); ok {
+		return c, nil
+	}
+	p.cacheMu.Lock()
+	fn, scan := p.JournalCountFn, p.countScan
+	if scan == nil {
+		p.countScan = make(chan struct{}, 1)
+		scan = p.countScan
+	}
+	p.cacheMu.Unlock()
+	if fn == nil {
+		return logs.Counts{}, errors.New("journal counting is not configured")
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, journalCountWait)
+	defer cancel()
+	select {
+	case scan <- struct{}{}:
+		defer func() { <-scan }()
+	case <-waitCtx.Done():
+		return logs.Counts{}, waitCtx.Err()
+	}
+	cancel()
+	// Another request may have filled the cache while this one waited.
+	if c, ok := cached(); ok {
+		return c, nil
+	}
+	counts, err := fn(ctx, window)
+	if err != nil {
+		return logs.Counts{}, err
+	}
+	p.cacheMu.Lock()
+	if p.countCache == nil {
+		p.countCache = make(map[string]cachedCounts)
+	}
+	p.countCache[window] = cachedCounts{counts: counts, at: time.Now()}
+	p.cacheMu.Unlock()
+	return counts, nil
 }
 
 func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []demo.Event {
@@ -1831,17 +1924,55 @@ func (p *Provider) configPage() demo.Page {
 	return page
 }
 
-func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
-	jSnap, hasJournal := p.loadJournalCached(ctx, rangeID)
+// LogsPage counts journal entries per source over window and lists the newest
+// entries, restricted to sources when any are given.
+func (p *Provider) LogsPage(ctx context.Context, window string, sources []string, _ string) (demo.Page, error) {
+	if !slices.Contains(logs.Windows, window) {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	jSnap, hasJournal := p.loadJournalCached(ctx, window, sources...)
+	timeline, _ := p.loadJournalCached(ctx, "24h")
 	cfg, _ := p.loadConfigCached()
-	return journalView(jSnap, hasJournal, cfg)
+	page := journalView(jSnap, hasJournal, timeline, cfg)
+	summary := &demo.LogSummary{Window: window, Selected: sources}
+	counts, err := p.loadCountsCached(ctx, window)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		summary.Note = "Per-source counts are unavailable: the journal scan queue timed out."
+	case err != nil:
+		summary.Note = "Per-source counts are unavailable: the journal could not be scanned."
+	case counts.Partial:
+		summary.Note = "The journal scan reached its time budget; counts are lower bounds."
+	}
+	for _, src := range counts.Sources {
+		summary.Sources = append(summary.Sources, demo.LogSource{Name: src.Name, Critical: src.Critical, Error: src.Error,
+			Warning: src.Warning, Info: src.Info, Debug: src.Debug, Selectable: src.Name != logs.OtherSources})
+	}
+	page.LogSummary = summary
+	if hasJournal {
+		scope := "all sources"
+		if len(sources) > 0 {
+			scope = strings.Join(sources, ", ")
+		}
+		summary.Scope = fmt.Sprintf("Newest %s from %s in the last %s.", demo.CountNoun(len(jSnap.Entries), "entry", "entries"), scope, logWindowLabel(window))
+	}
+	return page, nil
 }
 
-func journalView(jSnap logs.Snapshot, hasJournal bool, cfg vyosconfig.Snapshot) demo.Page {
+func logWindowLabel(window string) string {
+	for _, w := range demo.LogWindows {
+		if w.ID == window {
+			return w.Label
+		}
+	}
+	return window
+}
+
+func journalView(jSnap logs.Snapshot, hasJournal bool, timeline logs.Snapshot, cfg vyosconfig.Snapshot) demo.Page {
 	page := demo.Page{
 		Path:        "/logs",
 		Title:       "Logs & Events",
-		Description: "Live systemd journald snapshot and curated commit/fault timeline.",
+		Description: "Live systemd journald entries by source and curated commit/fault timeline.",
 		Source:      "journalctl (allowlisted read-only) & /config/archive/commits",
 		Sections:    slices.Clone(logSections),
 	}
@@ -1850,30 +1981,19 @@ func journalView(jSnap logs.Snapshot, hasJournal bool, cfg vyosconfig.Snapshot) 
 		jRecords := make([]demo.Record, 0, len(jSnap.Entries))
 		for i, e := range jSnap.Entries {
 			jRecords = append(jRecords, demo.Record{
-				ID:      fmt.Sprintf("j-%d", i),
-				Name:    e.Unit,
-				Status:  e.Severity,
-				Detail:  e.Message,
-				Related: e.Related,
-				Values:  []string{e.TimeLabel, e.Unit, e.Message},
+				ID:       fmt.Sprintf("j-%d", i),
+				Name:     e.Unit,
+				Status:   e.Severity,
+				Category: e.Source,
+				Detail:   e.Message,
+				Related:  e.Related,
+				Values:   []string{e.TimeLabel, e.Unit, e.Message},
 			})
 		}
 		page.Sections[0].Records = jRecords
-		maxB := 1
-		for _, b := range jSnap.Buckets {
-			maxB = max(maxB, b)
-		}
-		page.Series = map[string]*demo.Series{
-			"journal": {
-				Title:  "Journal entries per bucket",
-				Unit:   "entries",
-				Max:    maxB,
-				Points: jSnap.Buckets,
-			},
-		}
 	}
 
-	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, jSnap, 40))
+	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, timeline, 40))
 	return page
 }
 

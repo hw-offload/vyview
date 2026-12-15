@@ -18,11 +18,11 @@ func TestNativeNavigation(t *testing.T) {
 	for _, entry := range s.Mobile {
 		mobile = append(mobile, entry.Title)
 	}
-	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"overview", "wan", "hosts", "log"}) ||
+	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"overview", "wan", "hosts", "logs"}) ||
 		!slices.IsSorted(rail[4:len(rail)-2]) || !slices.Equal(rail[len(rail)-2:], []string{"configuration", "settings"}) {
 		t.Errorf("unexpected lens/root order: %v", rail)
 	}
-	if !slices.Equal(mobile, []string{"overview", "wan", "hosts", "log", "more"}) {
+	if !slices.Equal(mobile, []string{"overview", "wan", "hosts", "logs", "more"}) {
 		t.Errorf("mobile navigation: %v", mobile)
 	}
 	live := shellWithMeta("/", "Overview", "", "live", "", ShellMeta{Live: true})

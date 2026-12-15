@@ -173,7 +173,7 @@ const speedAveragePeriod = 10
 // across all providers, and each provider's own values as dots. The averages
 // run over every held test, so a range starts with its history settled.
 func (s *Store) SpeedtestSeries(rangeID string) NullableSeries {
-	dur := max(rangeDuration(rangeID), minSpeedWindow)
+	dur := max(RangeDuration(rangeID), minSpeedWindow)
 	now := time.Now().UTC()
 	since := now.Add(-dur)
 

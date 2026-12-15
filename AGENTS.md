@@ -24,7 +24,7 @@ Toolchain versions are pinned in `mise.toml`.
 ## Boundaries
 
 Always:
-- Keep the web UI read-only by construction: no mutating HTTP endpoints, no write collectors, no shell execution.
+- Keep the web UI read-only by construction: no endpoint that changes router state, no write collectors, no shell execution. The exceptions are `POST /api/preferences`, which writes only the signed-in user's display preferences to vyview's `settings.json` (`docs/architecture/security-and-mcp.md` §1.1), and `POST /api/speedtest/run`, which asks the scheduler for one provider run within its limits (§1); never widen either.
 - Route MCP configuration changes only through VyOS's native `set -> commit-confirm -> save` workflow, audit-logged.
 - Stage changes and present them for review.
 - Deploy the staged tree to the user's AMD64 test router as soon as changes are staged, without waiting to be asked (see Deployment).
@@ -32,7 +32,7 @@ Always:
 Never:
 - Commit or push without an explicit request from the user.
 - Commit secrets, Font Awesome Pro assets (`/icons/pro/`, `/internal/demo/pro_templates/`), tokens, or lab addresses.
-- Hand-edit generated files (`internal/demo/assets/utilities.css`, `dist/`).
+- Hand-edit generated files (`internal/demo/assets/utilities.css`, `internal/demo/templates/icons.html`, `dist/`).
 - Disable dead code with `if (0)`-style guards. Delete it; git keeps the history.
 - Reintroduce a mutating endpoint "temporarily".
 - Call VyOS op-mode/Python wrappers or a shell from collectors. Read the underlying source (netlink, `/proc`, `/sys`, unix sockets); see `docs/architecture/collector-source-map.md`.
@@ -78,5 +78,5 @@ Once changes are staged, deploy them to the user's AMD64 test router without wai
 - Backend: `cmd/vyview`, `internal/` (collectors, ring storage, SSE, auth and dashboard).
 - Frontend and design: `docs/ui/design-system.md`, `docs/ui/information-architecture.md`, `docs/ui/pages/`.
 - Architecture: `docs/architecture/`. Roadmap: `docs/roadmap.md`.
-- Icons: Carbon SVG subset via `make icons`; see `docs/ui/design-system.md` and `docs/ui/visual-asset-inventory.md`.
+- Icons: one Carbon-style SVG source per semantic ID in `icons/` (workflow in `icons/README.md`), built into the sprite by `make icons`; rules in `docs/ui/design-system.md`.
 - Installer: `scripts/install.sh`.

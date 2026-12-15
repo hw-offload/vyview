@@ -25,12 +25,13 @@ Preferences belonging strictly to vyview itself (never VyOS router configuration
 
 ## Data Sources & Cadence
 
-- Client display preferences persist in browser `localStorage`.
+- Signed-in users' display preferences (Appearance and Display & Formatting) are stored per user in `settings.json` beside `vyview.ring` and saved through the narrow preferences endpoint ([Security & MCP §1.1](../../architecture/security-and-mcp.md#11-preferences-write-exception), [Storage Format §8](../../architecture/storage-format.md#8-preferences-file-settingsjson)), so they persist across browsers, service restarts and image upgrades. *Planned*; until then, and whenever there is no signed-in identity (`-auth off`), they persist in browser `localStorage`. Pinned-view export/import stays browser-local.
 - Operational summaries read once on page load from vyview runtime config and `vyview.ring` metadata.
 
 ---
 
 ## UX & Consistency Constraints
 
-- Never imply that changing a setting on this page modifies VyOS router configuration.
+- Never imply that changing a setting on this page modifies VyOS router configuration. Saved preferences change only vyview's own `settings.json`.
+- Show where preferences are kept: saved for the signed-in user on this router, saved in this browser (no identity), or kept until vyview restarts (no persistent data directory). A rejected or failed save says so and keeps the previous value.
 - Original field table: [brief-extracted.txt](../../reference/brief-extracted.txt) (p. 24).

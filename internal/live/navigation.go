@@ -38,7 +38,7 @@ var (
 )
 
 func wanSections(probes []demo.Section, hasWAN bool) []demo.Section {
-	sections := append([]demo.Section{{ID: "vitals", Title: "Vitals"}, bandwidthHeader}, probes...)
+	sections := append([]demo.Section{{ID: "vitals", Title: "Vitals", Root: true}, bandwidthHeader}, probes...)
 	if hasWAN {
 		sections = append(sections, demo.Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}})
 	}

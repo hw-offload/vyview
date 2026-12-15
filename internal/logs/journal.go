@@ -22,6 +22,7 @@ type Entry struct {
 	Severity  string // "Critical", "Error", "Warning", "Info", "Debug"
 	Status    string // "warning", "ok", "info" (for overview event dot)
 	Unit      string
+	Source    string // SYSLOG_IDENTIFIER as written; the key of SourceCounts
 	Message   string
 	Related   string // deep link into vyview (e.g. /interfaces/eth0, /system)
 }
@@ -34,8 +35,9 @@ type Snapshot struct {
 }
 
 // Collect queries systemd journald via the allowlisted internal/exec runner.
-func Collect(ctx context.Context, lines int, rangeID string) (Snapshot, error) {
-	raw, err := vyexec.RunJournalJSON(ctx, lines, rangeID)
+// Identifiers, when given, keep only entries from those SYSLOG_IDENTIFIER values.
+func Collect(ctx context.Context, lines int, rangeID string, identifiers ...string) (Snapshot, error) {
+	raw, err := vyexec.RunJournalJSON(ctx, lines, rangeID, identifiers...)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -73,8 +75,9 @@ func ParseJSONLines(raw []byte, now time.Time) Snapshot {
 				ts = time.UnixMicro(usec).UTC()
 			}
 		}
+		source := extractString(fields["SYSLOG_IDENTIFIER"])
 		unit := firstNonEmpty(
-			extractString(fields["SYSLOG_IDENTIFIER"]),
+			source,
 			strings.TrimSuffix(extractString(fields["_SYSTEMD_UNIT"]), ".service"),
 			extractString(fields["_COMM"]),
 			"system",
@@ -88,6 +91,7 @@ func ParseJSONLines(raw []byte, now time.Time) Snapshot {
 			Severity:  sev,
 			Status:    st,
 			Unit:      unit,
+			Source:    source,
 			Message:   msg,
 			Related:   inferRelatedLink(unit, msg),
 		})

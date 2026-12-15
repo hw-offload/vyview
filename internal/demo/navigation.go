@@ -12,7 +12,7 @@ import (
 
 var lenses = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/internet", "WAN", "icon-internet"},
-	{"/clients", "Hosts", "icon-clients"}, {"/logs", "Log", "icon-logs"},
+	{"/clients", "Hosts", "icon-clients"}, {"/logs", "Logs", "icon-logs"},
 }
 
 // These map existing operational views, not the inventory of configuration roots.
@@ -101,7 +101,9 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 		}
 		var tabs []Tab
 		for _, sec := range meta.RootSections[p] {
-			tabs = append(tabs, Tab{Title: sec.Title, Href: link(p, "tab", sec.ID), Icon: subviewIcon(sec.ID)})
+			if !sec.Root {
+				tabs = append(tabs, Tab{Title: sec.Title, Href: link(p, "tab", sec.ID), Icon: subviewIcon(sec.ID)})
+			}
 		}
 		return tabs
 	}
@@ -241,10 +243,11 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 }
 
 // A deep link can open a page (such as Health) without a corresponding rail root.
-func (s *Shell) placeSubviews(route, href string, views []Tab) {
+func (s *Shell) placeSubviews(route, href string, views []Tab, landing bool) {
 	for i := range s.Rail {
 		if s.Rail[i].Primary || s.Rail[i].Current {
 			s.Rail[i].Subviews = views
+			s.Rail[i].Landing = landing && s.Rail[i].Primary
 			return
 		}
 	}
@@ -255,7 +258,7 @@ func (s *Shell) placeSubviews(route, href string, views []Tab) {
 			break
 		}
 	}
-	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Subviews: views}
+	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Landing: landing, Subviews: views}
 }
 
 func subviewIcon(id string) string {

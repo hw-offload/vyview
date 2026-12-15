@@ -118,7 +118,7 @@ test('rail places lenses before operational sections and opens the selected sect
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(rail.locator('> a, > .nav-dock > a').locator('.nav-label')).toHaveText(
-    ['overview', 'wan', 'hosts', 'log', 'container', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
+    ['overview', 'wan', 'hosts', 'logs', 'container', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
   await expect(rail.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
   await expect(rail.getByRole('link', { name: 'wireguard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
@@ -171,6 +171,14 @@ test('expanded rail separates roots and children by size and indentation', async
     expect(guide).toBeLessThanOrEqual(9)
     expect(indicator).toBeCloseTo(guide, 0)
   }
+  const wan = named('wan').and(rail.locator('[data-branch-link]'))
+  await expect(wan).not.toHaveAttribute('aria-current', 'page')
+  await wan.click()
+  await expect(page).toHaveURL(/\/internet$/)
+  await expect(page.locator('#wan-vitals')).toBeVisible()
+  await expect(wan).toHaveAttribute('aria-current', 'page')
+  await expect(rail.locator('.nav-sub [aria-current="page"]')).toHaveCount(0)
+  await expect(rail.getByRole('link', { name: 'Vitals', exact: true })).toHaveCount(0)
 })
 
 const guideAlignment = link => link.evaluate(a => {
@@ -245,7 +253,7 @@ test('a collapsed root discloses smaller, named child icons in place', async ({ 
   await expect(page).toHaveURL(/\/nat$/)
   const bandwidth = rail.getByRole('link', { name: 'Bandwidth', exact: true })
   await expect(bandwidth.locator('use')).toHaveAttribute('href', '#icon-bandwidth')
-  await expect(rail.getByRole('link', { name: 'Vitals', exact: true }).locator('use')).toHaveAttribute('href', '#icon-health')
+  await expect(rail.getByRole('link', { name: 'Vitals', exact: true })).toHaveCount(0)
   await bandwidth.click()
   await expect(page).toHaveURL(/\/internet\?tab=bandwidth$/)
   await expect(bandwidth).toHaveAttribute('aria-current', 'page')

@@ -328,13 +328,13 @@ func interfaceDetail(name, rangeID string) (Page, bool) {
 			counters[i].Spark = trend
 		}
 		sections := []Section{
-			{"overview", "Overview", []string{"RX", "TX", "Speed", "VRF"}, []Record{
+			{ID: "overview", Title: "Overview", Columns: []string{"RX", "TX", "Speed", "VRF"}, Records: []Record{
 				row("rate", "Throughput snapshot", item.Status, item.Detail, "/interfaces", rxVal, txVal, mode, item.VRF),
 			}},
-			{"counters", "Counters", []string{"Value", "Delta", "Rate"}, counters},
+			{ID: "counters", Title: "Counters", Columns: []string{"Value", "Delta", "Rate"}, Records: counters},
 		}
 		if isSFP {
-			sections = append(sections, Section{"optics", "Optics · SFP+ DOM", []string{"Reading", "Operating range"}, []Record{
+			sections = append(sections, Section{ID: "optics", Title: "Optics · SFP+ DOM", Columns: []string{"Reading", "Operating range"}, Records: []Record{
 				row("rx-power", "Receive power", "OK", "Optical module diagnostic sample.", "", "-5.86 dBm", "-9.9 to 0 dBm"),
 				row("tx-power", "Transmit power", "OK", "Optical transmit power.", "", "-2.41 dBm", "-7.3 to 0 dBm"),
 				row("temp", "Module temperature", "OK", "Example module temperature.", "", "47.2 °C", "-5 to 75 °C"),
@@ -343,11 +343,12 @@ func interfaceDetail(name, rangeID string) (Page, bool) {
 			}})
 		}
 		sections = append(sections,
-			Section{"addresses", "Addresses", []string{"Address", "Scope"}, addrRecords},
-			Section{"queues", "Queues", []string{"Qdisc", "Backlog", "Drops"}, []Record{
+			Section{ID: "addresses", Title: "Addresses", Columns: []string{"Address", "Scope"}, Records: addrRecords},
+			Section{ID: "queues", Title: "Queues", Columns: []string{"Qdisc", "Backlog", "Drops"}, Records: []Record{
 				row("queue", "Egress queue", "Healthy", "Example interface queue.", "/qos", "CAKE", "24 KiB", "15"),
 			}},
-			Section{"config", "Config", []string{"Value"}, []Record{
+
+			Section{ID: "config", Title: "Config", Columns: []string{"Value"}, Records: []Record{
 				row("description", "Description", "Configured", "Read-only example configuration.", "/config", item.Detail),
 				row("mtu", "MTU", "Configured", "Read-only example configuration.", "/config", item.MTU),
 			}},
@@ -367,13 +368,13 @@ func interfaceDetail(name, rangeID string) (Page, bool) {
 		parentDetail += " · Active underlay: " + item.Underlay
 	}
 	page.Sections = []Section{
-		{"overview", "Overview", []string{"RX", "TX", "Link", "MTU", "VRF"}, []Record{
+		{ID: "overview", Title: "Overview", Columns: []string{"RX", "TX", "Link", "MTU", "VRF"}, Records: []Record{
 			row("rate", "Throughput snapshot", item.Status+" ("+item.SL+")", parentDetail, "/interfaces", item.RXLabel, item.TXLabel, item.Values[2], item.MTU, item.VRF),
 		}},
-		{"counters", "Counters", []string{"Errors", "Drops"}, []Record{
+		{ID: "counters", Title: "Counters", Columns: []string{"Errors", "Drops"}, Records: []Record{
 			row("errors", "Errors and drops", item.Status, "Example link counter deltas.", "", fmt.Sprint(item.Errors), fmt.Sprint(item.Drops)),
 		}},
-		{"addresses", "Addresses", []string{"Address", "Scope"}, addrRecords},
+		{ID: "addresses", Title: "Addresses", Columns: []string{"Address", "Scope"}, Records: addrRecords},
 	}
 	return page, true
 }

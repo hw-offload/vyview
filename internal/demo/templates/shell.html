@@ -46,7 +46,7 @@
 {{end}}
 {{define "rail-link"}}
   {{$branch := or .Items .Subviews}}
-  <a href="{{.Href}}" title="{{.Title}}" {{if $branch}}data-branch-link{{end}} {{if and .Primary (not .Subviews)}}class="nav-active" aria-current="page"{{else if or .Current .Primary}}class="nav-section-active"{{end}}>
+  <a href="{{.Href}}" title="{{.Title}}" {{if $branch}}data-branch-link{{end}} {{if and .Primary (or .Landing (not .Subviews))}}class="nav-active" aria-current="page"{{else if or .Current .Primary}}class="nav-section-active"{{end}}>
     {{template "root-icon" .}}<span class="nav-label">{{.Title}}</span>
   </a>
   {{if $branch}}

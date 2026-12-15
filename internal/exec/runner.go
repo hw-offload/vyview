@@ -1,12 +1,14 @@
 package exec
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -32,7 +34,9 @@ var (
 
 // RunJournalJSON executes the allowlisted read-only `journalctl -o json --no-pager`
 // command with strictly typed, bounded parameters (no shell invocation, minimal env).
-func RunJournalJSON(ctx context.Context, lines int, since string) ([]byte, error) {
+// Non-empty identifiers restrict output to entries whose SYSLOG_IDENTIFIER is
+// one of them.
+func RunJournalJSON(ctx context.Context, lines int, since string, identifiers ...string) ([]byte, error) {
 	if lines <= 0 {
 		lines = 100
 	}
@@ -41,14 +45,108 @@ func RunJournalJSON(ctx context.Context, lines int, since string) ([]byte, error
 	}
 	args := []string{"-o", "json", "--no-pager", "-n", strconv.Itoa(lines)}
 	if since != "" {
-		switch since {
-		case "1h", "6h", "24h", "7d":
-			args = append(args, "--since", "-"+since)
-		default:
+		if !validJournalWindow(since) {
 			return nil, fmt.Errorf("invalid journal window %q", since)
 		}
+		args = append(args, "--since", "-"+since)
+	}
+	if len(identifiers) > MaxJournalIdentifiers {
+		return nil, fmt.Errorf("too many journal identifiers (%d > %d)", len(identifiers), MaxJournalIdentifiers)
+	}
+	for _, id := range identifiers {
+		if !IsSafeJournalIdentifier(id) {
+			return nil, fmt.Errorf("invalid journal identifier %q", id)
+		}
+		// Repeated matches on one field are ORed by journalctl.
+		args = append(args, "SYSLOG_IDENTIFIER="+id)
 	}
 	return runAllowlisted(ctx, JournalctlPath, args)
+}
+
+// MaxJournalIdentifiers bounds how many SYSLOG_IDENTIFIER matches one query may carry.
+const MaxJournalIdentifiers = 16
+
+// JournalBands are the exact syslog priority ranges CountJournal accepts.
+// `-p N` alone means N and every more severe level, so each band is a closed range.
+var JournalBands = []string{"0..2", "3..3", "4..4", "5..6", "7..7"}
+
+const (
+	journalCountTimeout = 20 * time.Second
+	maxJournalCountLine = 4 << 10
+)
+
+// ErrJournalCountBudget reports that a count stopped at its time budget; the
+// lines delivered before it are valid but do not cover the whole window.
+var ErrJournalCountBudget = errors.New("journal count exceeded its time budget")
+
+// CountJournal streams one SYSLOG_IDENTIFIER per entry in the window and band
+// (`journalctl -o cat --output-fields=SYSLOG_IDENTIFIER`) to each without
+// buffering the output. Entries without the field print nothing.
+func CountJournal(ctx context.Context, since, band string, each func(identifier []byte)) error {
+	if !validJournalWindow(since) {
+		return fmt.Errorf("invalid journal window %q", since)
+	}
+	if !slices.Contains(JournalBands, band) {
+		return fmt.Errorf("invalid journal priority band %q", band)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, journalCountTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, JournalctlPath, "-o", "cat", "--no-pager", "--since", "-"+since,
+		"-p", band, "--output-fields=SYSLOG_IDENTIFIER")
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &limitedWriter{w: &stderr, limit: 4096}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, maxJournalCountLine), maxJournalCountLine)
+	for sc.Scan() {
+		each(sc.Bytes())
+	}
+	scanErr := sc.Err()
+	if scanErr != nil {
+		cancel() // stop journalctl rather than leave it blocked on a full pipe
+	}
+	waitErr := cmd.Wait()
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		return ErrJournalCountBudget
+	}
+	if scanErr != nil {
+		return fmt.Errorf("journal count: %w", scanErr)
+	}
+	if waitErr != nil {
+		return fmt.Errorf("%s failed: %w (%s)", JournalctlPath, waitErr, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return nil
+}
+
+func validJournalWindow(since string) bool {
+	switch since {
+	case "1m", "10m", "1h", "6h", "24h", "7d":
+		return true
+	}
+	return false
+}
+
+// IsSafeJournalIdentifier accepts SYSLOG_IDENTIFIER values that can be passed
+// as a journalctl match without being read as an option or operator.
+func IsSafeJournalIdentifier(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !alnum && (i == 0 || (c != '.' && c != '_' && c != '-' && c != '@' && c != ':')) {
+			return false
+		}
+	}
+	return true
 }
 
 // RunVtyshJSON executes one of the compile-time allowlisted read-only FRR JSON queries.
