@@ -14,7 +14,6 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
-	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -186,44 +185,20 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 				return "", nil, "", err
 			}
 			view := OverviewView{Overview: data, Shell: shellWithMeta("/", "Overview", scenario, rangeID, theme, meta), EvidenceLinks: make(map[string]string)}
-			view.Ranges = append([]RangeOption(nil), data.Ranges...)
-			for i := range data.Ranges {
-				view.Ranges[i].Href = viewURLMode(meta.Live, "/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
-			}
 			evidence := func(path string, pairs ...string) string {
 				return viewURLMode(meta.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 			}
 			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/internet", "/diagnostics", "/services", "/config", "/logs"} {
 				view.EvidenceLinks[target] = evidence(target)
 			}
+			view.EvidenceLinks["/logs-firewall"] = evidence("/logs", "window", "24h", "sources", "kernel-firewall")
 			for _, link := range data.Links {
 				view.EvidenceLinks["iface:"+link.Name] = evidence("/interfaces/" + url.PathEscape(link.Name))
 			}
 			for _, host := range data.Talkers {
 				view.EvidenceLinks["host:"+host.ID] = evidence("/clients", "tab", "talkers", "sel", host.ID) + "#details"
 			}
-			for _, event := range data.Events {
-				// Overview curates the last day's journal regardless of the chart range.
-				eventRange := rangeID
-				if meta.Live {
-					eventRange = "24h"
-				}
-				view.EvidenceLinks["event:"+event.ID] = viewURLMode(meta.Live, "/logs", scenario, eventRange, "tab", "events", "sel", event.ID, "scoutTheme", theme) + "#details"
-			}
-			links := make(map[string]string)
-			for _, branch := range branchChildren(meta.Config) {
-				links[branch.Name] = evidence("/config", "node", branch.Name)
-			}
-			for _, item := range view.Shell.Rail {
-				if item.TreeRoot {
-					links[item.Title] = item.Href
-				}
-			}
-			for _, name := range slices.Sorted(maps.Keys(links)) {
-				if data.RootDetails[name] != "" {
-					view.Roots = append(view.Roots, NavItem{Title: name, Href: links[name]})
-				}
-			}
+			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {

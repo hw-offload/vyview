@@ -67,7 +67,11 @@ type Overview struct {
 	Scenario, RangeID, RangeLabel                       string
 	Alert                                               string
 	Version, Kernel, Uptime, Refreshed, ConfigState, HA string
+	ConfigDetail                                        string
 	Verdict                                             Verdict
+	FirewallCount                                       string
+	FirewallCountAvailable, FirewallCountUnavailable    bool
+	FirewallPending                                     bool
 	WANRX, WANTX, CheckState                            string
 	WANChecks                                           []KPI
 	HostSummary, HostSource, EventsEmpty                string
@@ -77,7 +81,7 @@ type Overview struct {
 	WANPrefix, WANGateway                               string
 	WANLatency, WANLoss, WANLease                       string
 	Links                                               []Link
-	KPIs                                                []KPI
+	Clusters                                            []VitalGroup
 	Talkers                                             []Talker
 	Events                                              []Event
 	Points                                              []Point
@@ -100,7 +104,97 @@ type OverviewView struct {
 	Overview
 	Shell         Shell
 	EvidenceLinks map[string]string
-	Roots         []NavItem
+}
+
+// Overview cluster IDs, in the order the page shows them.
+const (
+	ClusterWAN      = "wan"
+	ClusterLAN      = "lan"
+	ClusterServices = "services"
+	ClusterSecurity = "security"
+	ClusterTunnels  = "tunnels"
+	ClusterSystem   = "system"
+)
+
+var clusterTitles = map[string]string{
+	ClusterWAN: "WAN & internet", ClusterLAN: "Interfaces & LAN", ClusterServices: "Network services",
+	ClusterSecurity: "Security & firewall", ClusterTunnels: "Tunnels & routing", ClusterSystem: "System & hardware",
+}
+
+var clusterOrder = []string{ClusterWAN, ClusterLAN, ClusterServices, ClusterSecurity, ClusterTunnels, ClusterSystem}
+
+// VitalGroup is one Overview cluster of vital cards.
+type VitalGroup struct {
+	ID, Title string
+	Vitals    []Vital
+}
+
+// Attention counts cards whose reading crossed a warning or critical threshold.
+func (g VitalGroup) Attention() int {
+	n := 0
+	for _, v := range g.Vitals {
+		if v.Status == "warning" || v.Status == "critical" {
+			n++
+		}
+	}
+	return n
+}
+
+// Vital is one Overview card: a measured reading and the view that explains it.
+// Path names the deep dive and Fallback replaces it when Path is hidden; Link, an
+// Overview evidence key such as "host:<id>", overrides both. Href is set by the server.
+type Vital struct {
+	Title, Icon, Value, Detail, Status string
+	Path, Fallback, Link, Href         string
+}
+
+// Clusters groups cards by cluster ID in page order, dropping empty clusters.
+func Clusters(cards map[string][]Vital) []VitalGroup {
+	var out []VitalGroup
+	for _, id := range clusterOrder {
+		if len(cards[id]) > 0 {
+			out = append(out, VitalGroup{ID: id, Title: clusterTitles[id], Vitals: cards[id]})
+		}
+	}
+	return out
+}
+
+// FirewallLogVital is the 24 h kernel-firewall line count; there is no card when
+// the count is unavailable, rather than a zero.
+func FirewallLogVital(o Overview) (Vital, bool) {
+	v := Vital{Title: "Firewall logs", Icon: "icon-logs", Link: "/logs-firewall"}
+	switch {
+	case o.FirewallCountAvailable:
+		v.Value, v.Detail, v.Status = o.FirewallCount, "packet log lines · last 24\u00a0h", "ok"
+	case o.FirewallPending:
+		v.Value, v.Detail, v.Status = "Counting…", "last 24\u00a0h of kernel-firewall lines", "unknown"
+	default:
+		return Vital{}, false
+	}
+	return v, true
+}
+
+// resolveVitalLinks returns a copy of groups with every card's Href set. A card
+// whose page is hidden and has no fallback keeps its reading but loses its link.
+func resolveVitalLinks(groups []VitalGroup, hidden map[string]bool, link func(string, ...string) string, evidence map[string]string) []VitalGroup {
+	out := make([]VitalGroup, len(groups))
+	for i, g := range groups {
+		out[i] = g
+		out[i].Vitals = append([]Vital(nil), g.Vitals...)
+		for j := range out[i].Vitals {
+			v := &out[i].Vitals[j]
+			switch {
+			case v.Link != "":
+				v.Href = evidence[v.Link]
+			case v.Path == "":
+			case !hidden[v.Path]:
+				v.Href = link(v.Path)
+			case v.Fallback != "" && !hidden[v.Fallback]:
+				v.Href = link(v.Fallback)
+			}
+		}
+	}
+	return out
 }
 
 func TimelineRecords(events []Event) []Record {

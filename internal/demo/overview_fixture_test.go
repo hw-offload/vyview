@@ -38,25 +38,17 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 		Scenario:   scenario, RangeID: rangeID, RangeLabel: selected.Label, Points: selected.Points, Ranges: options,
 		WANName: "eth0", WANState: "Up", WANAddress: "203.0.113.42", WANPrefix: "2001:db8:4f2a::/56", WANGateway: "203.0.113.1",
 		Version: "VyOS 1.5 rolling", Uptime: "12 d 4 h", Refreshed: "2026-01-15 18:42:00 UTC", ConfigState: "Saved",
+		ConfigDetail:  "Example state; running-versus-saved parity is simulated.",
+		FirewallCount: "12,400", FirewallCountAvailable: true,
 		WANLatency: "8.4 ms", WANLoss: "0.0%", WANLease: "21 h",
 		CheckState:  "Scheduled sample · 2026-01-15 18:01:00 UTC",
 		WANChecks:   []KPI{{Name: "DNS", Value: "2.4 ms"}},
 		HostSummary: "47 clients · 31 wired · 16 Wi-Fi", HostSource: "Example accounting · last hour",
 		ChartUnit: "Mb/s", ChartMax: 1000, AxisLabels: [5]string{"1,000", "500", "0", "500", "1,000"},
-		KPIs: []KPI{
-			{"CPU", "14%", "4 cores · load 0.42", "ok"},
-			{"Memory", "1.9 GiB", "of 8 GiB · 24%", "ok"},
-			{"Temperature", "58 °C", "critical 95 °C", "ok"},
-			{"Conntrack", "12.4k", "of 262k · 4.7%", "ok"},
-			{"Clients", "47", "31 wired · 16 Wi-Fi", "ok"},
-			{"VPN peers", "5 / 6", "1 stale handshake", "warning"},
-			{"Offload hit", "93.8%", "ASK2 · 9.9k flows", "ok"},
-		},
 		RootDetails: map[string]string{
-			"protocols": "BGP: 1 of 2 peers established · edge-b idle",
+			"protocols": "BGP: 2 of 2 peers established",
 			"firewall":  "WAN-IN · default drop",
 			"nat":       "Source NAT 100 · masquerade",
-			"system":    "CPU 14% · memory 1.9 GiB · 58 °C · conntrack 4.7%",
 			"qos":       "Bulk queue · peak delay 19 ms",
 			"service":   "DNS 2.4 ms · NTP offset 0.5 ms",
 		},
@@ -72,7 +64,6 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 		}
 		o.Links = append(o.Links, l)
 	}
-	o.RootDetails["interfaces"] = fmt.Sprintf("%d interfaces · loopback excluded", len(o.Links))
 	for _, r := range fixturePages()["/clients"].Sections[0].Records {
 		o.Talkers = append(o.Talkers, Talker{ID: r.ID, Name: r.Name, Address: r.Values[0], Received: r.Values[3], Sent: r.Values[4]})
 	}
@@ -82,20 +73,20 @@ func Fixture(rangeID, scenario string) (Overview, error) {
 		o.Verdict = Verdict{"Degraded", "warning", "The LAN DHCP pool is nearly full.", []VerdictReason{{"233 of 256 leases allocated (91%).", "service dhcp-server · LAN", "/services", "2026-01-15 17:02:00 UTC"}}}
 		o.RootDetails["service"] += " · LAN DHCP pool 91% allocated"
 	case "normal":
-		o.KPIs[5] = KPI{"VPN peers", "6 / 6", "All peers healthy", "ok"}
 		o.Verdict = Verdict{State: "Healthy", Status: "ok", Detail: "No active fixture health checks are reporting a fault."}
 	case "unavailable":
 		o.Alert = "Example data source unavailable. Some values cannot be displayed."
-		o.Verdict = Verdict{State: "Unknown", Status: "unknown", Detail: "No current fixture evidence."}
-		o.Version, o.Uptime, o.Refreshed, o.ConfigState, o.CheckState, o.HostSummary, o.HostSource = "", "", "", "Unknown", "Unavailable", "", ""
+		o.Verdict = Verdict{State: "Unknown", Status: "unknown", Detail: "No current fixture sample is available.", Reasons: []VerdictReason{{Text: "No current fixture sample is available.", Object: "WAN diagnostics", Path: "/diagnostics"}}}
+		o.Version, o.Uptime, o.Refreshed, o.ConfigState, o.ConfigDetail, o.CheckState, o.HostSummary, o.HostSource = "", "", "", "Unknown", "Fixture configuration parity is unavailable.", "Unavailable", "", ""
+		o.FirewallCount, o.FirewallCountAvailable = "", false
 		o.RootDetails, o.WANChecks = nil, nil
 		o.EventsEmpty = "Event data unavailable"
 		o.WANName, o.WANState, o.WANAddress = "", "Unknown", "Unavailable"
 		o.WANPrefix, o.WANGateway, o.WANLatency, o.WANLoss, o.WANLease = "", "", "", "", ""
 		o.Links = nil
-		o.KPIs = []KPI{{"CPU", "Unavailable", "No demo sample", "unknown"}, {"Memory", "Unavailable", "No demo sample", "unknown"}, {"Temperature", "Unavailable", "No demo sample", "unknown"}, {"Conntrack", "Unavailable", "No demo sample", "unknown"}, {"Clients", "Unavailable", "No demo sample", "unknown"}, {"VPN peers", "Unavailable", "No demo sample", "unknown"}, {"Offload hit", "Unavailable", "No demo sample", "unknown"}}
 		o.Points, o.Talkers, o.Events = nil, nil, nil
 	}
+	o.Clusters = fixtureClusters(o)
 	if len(o.Points) > 0 {
 		last := o.Points[len(o.Points)-1]
 		o.WANRX, o.WANTX = fmt.Sprintf("%d %s", last.RX, o.ChartUnit), fmt.Sprintf("%d %s", last.TX, o.ChartUnit)
@@ -118,4 +109,68 @@ func fixtureOverviewEvents() []Event {
 		{at(14, 58, 0), "link", "WAN link recovered", "Carrier returned after four seconds.", "Info", "ok", "interfaces ethernet eth0", "/interfaces/eth0"},
 		{at(14, 57, 56), "wan-down", "WAN link down", "Carrier lost.", "Warning", "warning", "interfaces ethernet eth0", "/interfaces/eth0"},
 	}, 5)
+}
+
+// fixtureClusters mirrors the live cluster cards; the warning scenario breaches
+// one services card (DHCP pool) and one tunnels card (stale WireGuard peer).
+func fixtureClusters(o Overview) []VitalGroup {
+	if o.Scenario == "unavailable" {
+		return Clusters(map[string][]Vital{ClusterWAN: {{Title: "WAN link", Icon: "icon-internet", Value: "Unknown", Status: "unknown",
+			Detail: "No current default route identifies the WAN.", Path: "/internet"}}})
+	}
+	dhcp := Vital{Title: "DHCP pools", Icon: "icon-records", Value: "78\u00a0%", Detail: "LAN 200 / 256 leases · fullest of 2 pools", Status: "ok", Path: "/services"}
+	wg := Vital{Title: "WireGuard", Icon: "icon-vpn", Value: "6 / 6", Detail: "peers with a handshake in the last 3\u00a0min", Status: "ok", Path: "/vpn/wireguard", Fallback: "/interfaces"}
+	if o.Scenario == "warning" {
+		dhcp.Value, dhcp.Detail, dhcp.Status = "91\u00a0%", "LAN 233 / 256 leases · fullest of 2 pools", "warning"
+		wg.Value, wg.Detail, wg.Status = "5 / 6", "1 peer stale · no handshake for 3\u00a0min", "warning"
+	}
+	security := []Vital{
+		{Title: "Firewall", Icon: "icon-firewall", Value: "184 rules", Detail: "filter and NAT rulesets loaded · 3 NAT rules", Status: "ok", Path: "/firewall"},
+		{Title: "Firewall drops", Icon: "icon-shield", Value: "3 /s", Detail: "1.2M dropped since the ruleset loaded", Status: "ok", Path: "/firewall"},
+		{Title: "Conntrack", Icon: "icon-connections", Value: "4.7\u00a0%", Detail: "12.4k of 262k entries · 2.1k NAT", Status: "ok", Path: "/conntrack", Fallback: "/system"},
+		{Title: "Offload", Icon: "icon-acceleration", Value: "93.8\u00a0%", Detail: "ASK2 fast path · 9.9k flows", Status: "ok", Path: "/dataplane", Fallback: "/conntrack"},
+	}
+	if v, ok := FirewallLogVital(o); ok {
+		security = append(security, v)
+	}
+	lan := []Vital{
+		{Title: "Ports", Icon: "icon-ethernet", Value: "4 / 4 up", Detail: "eth0 1G · eth1 2.5G · eth2 1G · eth3 1G", Status: "ok", Path: "/interfaces"},
+		{Title: "Errors & drops", Icon: "icon-counters", Value: "0 errors", Detail: "12 drops · last hour", Status: "ok", Path: "/interfaces"},
+		{Title: "LAN hosts", Icon: "icon-topology", Value: "47", Detail: "41 reachable · ARP/NDP", Status: "ok", Path: "/clients"},
+	}
+	if len(o.Talkers) > 0 {
+		t := o.Talkers[0]
+		lan = append(lan, Vital{Title: "Top talker", Icon: "icon-clients", Value: t.Name, Detail: t.Address + " · RX " + t.Received + " · TX " + t.Sent, Status: "ok", Link: "host:" + t.ID})
+	}
+	return Clusters(map[string][]Vital{
+		ClusterWAN: {
+			{Title: "WAN link", Icon: "icon-internet", Value: "Up", Detail: "eth0 · 1G", Status: "ok", Path: "/internet"},
+			{Title: "WAN identity", Icon: "icon-internet", Value: "203.0.113.42", Detail: "matches eth0 · no NAT · checked 4m ago · unchanged ≥\u00a03h · IPv6 2001:db8::42", Status: "ok", Path: "/internet"},
+			{Title: "DHCP lease", Icon: "icon-clock", Value: "Renews in 9h", Detail: "rebind in 18h · expires in 21h · 1d lease obtained 2h ago", Status: "ok", Link: "iface:eth0"},
+			{Title: "Default route", Icon: "icon-routing", Value: "IPv4 + IPv6", Detail: "eth0 via 203.0.113.1 · IPv6 via fe80::1", Status: "ok", Path: "/routing", Fallback: "/internet"},
+			{Title: "Reachability", Icon: "icon-diagnostics", Value: "8.4\u00a0ms", Detail: "upstream · loss 0\u00a0% · range 7.9–9.6\u00a0ms", Status: "ok", Path: "/diagnostics"},
+			{Title: "WAN load", Icon: "icon-bandwidth", Value: "42\u00a0%", Detail: "RX 420\u00a0Mb/s · TX 72\u00a0Mb/s · 10\u00a0s of 1G link", Status: "ok", Path: "/internet"},
+			{Title: "Speed test", Icon: "icon-history", Value: "938 / 412", Detail: "Mb/s down / up · 47\u00a0min ago · −2\u00a0% vs median", Status: "ok", Path: "/internet"},
+		},
+		ClusterLAN: lan,
+		ClusterServices: {
+			{Title: "DNS", Icon: "icon-tree", Value: "2.4\u00a0ms", Detail: "scheduled lookup answered", Status: "ok", Path: "/internet"},
+			dhcp,
+			{Title: "NTP", Icon: "icon-clock", Value: "Synced", Detail: "stratum 2 · offset 0.5\u00a0ms", Status: "ok", Path: "/services"},
+			{Title: "Daemons", Icon: "icon-services", Value: "All 9 up", Detail: "no failed service units", Status: "ok", Path: "/services"},
+			{Title: "Containers", Icon: "icon-container", Value: "2 / 2", Detail: "running", Status: "ok", Path: ContainersPath},
+		},
+		ClusterSecurity: security,
+		ClusterTunnels: {
+			wg,
+			{Title: "Routing peers", Icon: "icon-routing", Value: "2 / 2", Detail: "BGP established · 14 routes", Status: "ok", Path: "/routing"},
+			{Title: "QoS", Icon: "icon-qos", Value: "No drops", Detail: "cake on eth0", Status: "ok", Path: "/qos"},
+		},
+		ClusterSystem: {
+			{Title: "CPU", Icon: "icon-resources", Value: "14\u00a0%", Detail: "hottest core 31\u00a0% · softirq 9\u00a0%", Status: "ok", Path: "/system"},
+			{Title: "Memory", Icon: "icon-resources", Value: "24\u00a0%", Detail: "1.9 of 8\u00a0GiB · no swap", Status: "ok", Path: "/system"},
+			{Title: "Disk", Icon: "icon-storage", Value: "41\u00a0%", Detail: "/ fullest · eMMC wear 10–20\u00a0%", Status: "ok", Path: "/system"},
+			{Title: "Temperature", Icon: "icon-system", Value: "58\u00a0°C", Detail: "SoC · fan 2,100\u00a0RPM", Status: "ok", Path: "/system"},
+		},
+	})
 }
