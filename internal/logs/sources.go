@@ -25,12 +25,18 @@ const countBudget = 20 * time.Second
 
 // SourceCounts are the entries one SYSLOG_IDENTIFIER wrote in a window, by severity.
 type SourceCounts struct {
-	Name                                  string
-	Critical, Error, Warning, Info, Debug int
+	Name   string
+	Levels [8]int
 }
 
 // Total is every counted entry of the source.
-func (s SourceCounts) Total() int { return s.Critical + s.Error + s.Warning + s.Info + s.Debug }
+func (s SourceCounts) Total() int {
+	var total int
+	for _, n := range s.Levels {
+		total += n
+	}
+	return total
+}
 
 // Counts is the per-source summary of one window.
 type Counts struct {
@@ -38,14 +44,30 @@ type Counts struct {
 	Sources []SourceCounts
 	// Partial reports that the scan stopped at its time budget; its counts are lower bounds.
 	Partial bool
+	// KernelSplit reports that firewall log lines were moved out of the kernel
+	// source into KernelFirewallSource.
+	KernelSplit bool
 }
 
 // CountSources counts journal entries per SYSLOG_IDENTIFIER and severity
-// band over window, streaming one band at a time.
-func CountSources(ctx context.Context, window string) (Counts, error) {
+// band over window of the running or an archived image's journal, streaming
+// one band at a time.
+func CountSources(ctx context.Context, image, window string) (Counts, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, countBudget, vyexec.ErrJournalCountBudget)
 	defer cancel()
-	return countSources(ctx, window, vyexec.CountJournal)
+	scope, err := ImageScope(ctx, image)
+	if err != nil {
+		return Counts{}, err
+	}
+	out, err := countSources(ctx, window, func(ctx context.Context, since, band string, each func([]byte)) error {
+		return vyexec.CountJournal(ctx, scope, since, band, each)
+	})
+	if err != nil {
+		return out, err
+	}
+	return splitKernel(ctx, out, func(ctx context.Context, since, band string, each func([]byte)) error {
+		return vyexec.CountKernelMessages(ctx, scope, since, band, each)
+	}), nil
 }
 
 type countFunc func(ctx context.Context, since, band string, each func([]byte)) error
@@ -56,7 +78,7 @@ func countSources(ctx context.Context, window string, count countFunc) (Counts, 
 	}
 	out := Counts{Window: window}
 	index := map[string]int{}
-	for _, band := range vyexec.JournalBands {
+	for priority, band := range vyexec.JournalBands {
 		err := count(ctx, window, band, func(id []byte) {
 			i, ok := index[string(id)]
 			if !ok {
@@ -73,19 +95,7 @@ func countSources(ctx context.Context, window string, count countFunc) (Counts, 
 					index[string(id)] = i
 				}
 			}
-			s := &out.Sources[i]
-			switch band {
-			case "0..2":
-				s.Critical++
-			case "3..3":
-				s.Error++
-			case "4..4":
-				s.Warning++
-			case "5..6":
-				s.Info++
-			default:
-				s.Debug++
-			}
+			out.Sources[i].Levels[priority]++
 		})
 		if errors.Is(context.Cause(ctx), vyexec.ErrJournalCountBudget) {
 			out.Partial = true
@@ -106,10 +116,12 @@ func countSources(ctx context.Context, window string, count countFunc) (Counts, 
 // SortSources orders the most severe sources first, then the busiest, then by name.
 func SortSources(s []SourceCounts) {
 	slices.SortFunc(s, func(a, b SourceCounts) int {
+		for priority := range 5 {
+			if order := cmp.Compare(b.Levels[priority], a.Levels[priority]); order != 0 {
+				return order
+			}
+		}
 		return cmp.Or(
-			cmp.Compare(b.Critical, a.Critical),
-			cmp.Compare(b.Error, a.Error),
-			cmp.Compare(b.Warning, a.Warning),
 			cmp.Compare(b.Total(), a.Total()),
 			cmp.Compare(a.Name, b.Name),
 		)

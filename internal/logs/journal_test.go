@@ -1,9 +1,34 @@
 package logs
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
+
+func TestJournalPageLookahead(t *testing.T) {
+	entries := make([]Entry, PageSize+1)
+	for i := range entries {
+		entries[i].Cursor = fmt.Sprintf("i=%d", i)
+	}
+	for _, tc := range []struct {
+		name                                      string
+		q                                         PageQuery
+		wantFirst, wantLast, wantOlder, wantNewer string
+	}{
+		{"latest", PageQuery{}, "i=0", "i=99", "i=99", ""},
+		{"older", PageQuery{Older: "i=999"}, "i=0", "i=99", "i=99", "i=0"},
+		{"newer", PageQuery{Newer: "i=999"}, "i=1", "i=100", "i=100", "i=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := journalPage(entries, tc.q)
+			if len(got.Entries) != PageSize || got.Entries[0].Cursor != tc.wantFirst || got.Entries[PageSize-1].Cursor != tc.wantLast ||
+				got.Older != tc.wantOlder || got.Newer != tc.wantNewer {
+				t.Fatalf("entries=%d older=%q newer=%q", len(got.Entries), got.Older, got.Newer)
+			}
+		})
+	}
+}
 
 func TestParseJSONLines(t *testing.T) {
 	raw := []byte(`{"PRIORITY":"6","__REALTIME_TIMESTAMP":"1795840000000000","SYSLOG_IDENTIFIER":"kernel","MESSAGE":"eth3: Link is Up - 10Gbps/Full"}

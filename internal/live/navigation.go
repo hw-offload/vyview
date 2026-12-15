@@ -12,7 +12,7 @@ var (
 		{ID: "history", Title: "History", Columns: []string{"Timestamp", "User", "Source", "Comment"}},
 	}
 	logSections = []demo.Section{
-		{ID: "journal", Title: "Journal", Columns: []string{"Timestamp", "Unit", "Message"}},
+		{ID: "journal", Title: "Journal", Root: true, Columns: []string{"Timestamp", "Unit", "Message"}},
 		{ID: "events", Title: "Timeline", Columns: []string{"Timestamp", "Category", "Detail"}},
 	}
 	hostSections = []demo.Section{
