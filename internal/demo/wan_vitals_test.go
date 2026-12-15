@@ -106,7 +106,7 @@ func (bandwidthChartProvider) Page(ctx context.Context, path, rangeID, scenario 
 	page, err := (Fixtures{}).Page(ctx, path, "24h", "normal")
 	if path == "/internet" {
 		page.Series = map[string]*Series{"bandwidth": {
-			Title: "Speed tests · JMA(10) average and every test", Metric: "wan:speedtest",
+			Title: "Speed tests", Metric: "wan:speedtest",
 			Unit: "bps", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"},
 		}}
 	}

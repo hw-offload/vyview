@@ -13,7 +13,13 @@ IBM Plex Sans and IBM Plex Mono fonts
   Copyright 2017 IBM Corp. with Reserved Font Name "Plex"
   SIL Open Font License 1.1: internal/demo/assets/fonts/LICENSE.txt
 
-IBM Carbon icons (@carbon/icons), subset as SVG symbols
+IBM Carbon icons (@carbon/icons), subset as SVG symbols; some drawings are
+modified by vyview, as recorded in icons/manifest.json and the sprite notice
+  Copyright IBM Corp.
+  Apache License 2.0: internal/demo/assets/CARBON-LICENSE.txt
+
+IBM Carbon icon animations (@carbon/icons-motion 2.3.0), CopyMotion keyframes
+adapted as CSS in internal/demo/assets/app.css
   Copyright IBM Corp.
   Apache License 2.0: internal/demo/assets/CARBON-LICENSE.txt
 

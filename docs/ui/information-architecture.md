@@ -1,6 +1,6 @@
 # Information Architecture
 
-> One read-only navigation stack contains four cross-tree lenses, operational views, Configuration, and Settings. Configuration browses the saved VyOS tree; the CLI palette uses installed command metadata. The contract below also describes release goals; see [migration status](#5-evidence-and-migration-status).
+> One read-only navigation stack contains four cross-tree lenses, operational views, Configuration, AI Diagnostics, and Settings. Configuration browses the saved VyOS tree; the CLI palette uses installed command metadata. The contract below also describes release goals; see [migration status](#5-evidence-and-migration-status).
 
 ---
 
@@ -11,18 +11,18 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 ### Binding Principles
 
 1. **Keep the VyOS map.** Configuration roots use the exact lowercase, hyphenated tokens from `show configuration`; alphabetical order is the proposal's target and must be checked against the supported image. Expand configured branches to their actual path and values, for example `interfaces › ethernet › eth0 › vif 20`.
-2. **Four cross-tree lenses.** `overview`, `wan`, `hosts`, and `log` sit above the tree. They are summaries, not a second taxonomy of every router subsystem.
+2. **Four cross-tree lenses.** `overview`, `wan`, `hosts`, and `logs` sit above the tree. They are summaries, not a second taxonomy of every router subsystem.
 3. **Configuration is a destination, not a mode.** The navigation stack stays available while browsing saved configuration. Expanding or collapsing a branch changes only the display. There is no edit buffer, commit, save, discard, rollback, or other router mutation control.
 4. **Discover from the image.** Show only configured roots and children that are supported by the installed image and have valid backing sources. `interfaces`, `protocols`, and `system` may have useful runtime views without explicit configuration. Never turn an absent sensor or unsupported accelerator into a placeholder or zero.
 5. **Navigate vertically; adjust locally.** Pages and subviews belong to one hierarchy. Use op-mode vocabulary for a subview that corresponds to an installed `show` leaf and hide unsupported leaves. Keep chart ranges and table filters next to the data they affect. Vyview-only derived views identify their source and derivation.
 6. **Keep data sources native.** The configuration tree and op-mode definitions can supply navigation metadata; they are not permission to execute VyOS wrappers. Collectors continue to use native kernel interfaces, `/proc`, `/sys`, and approved local sockets as specified in the [Collector Source Map](../architecture/collector-source-map.md).
-7. **Read-only by construction.** The web UI has no mutating HTTP endpoint, arbitrary command runner, or action that changes router state. A displayed or copied CLI command is never executed by vyview.
+7. **Read-only by construction.** The web UI has no arbitrary command runner and no action that changes router state. Its only persisting write is the signed-in user's own display preferences in vyview's `settings.json` ([Security & MCP §1.1](../architecture/security-and-mcp.md#11-preferences-write-exception)). A displayed or copied CLI command is never executed by vyview.
 8. **Avoid fixed inventories.** Root counts, op-mode nouns, tabs, hardware, and sensors differ by image and release. Detect from the current image and validate on every supported VyOS family rather than encoding a rolling-branch count as product truth.
 
 ### Activity Rail
 
-- **Destinations:** The visible labels are lowercase: `overview`, `wan`, `hosts`, `log`, backed operational views, `configuration`, and `settings`. Configuration opens the saved tree; settings is for dashboard preferences. Saved roots without an operational view belong inside Configuration, not in the rail.
-- **Layout:** Lenses and operational sections cluster at the top. `Configuration` (including its open subviews) and `Settings` are docked in the bottom-left corner. On short windows the top cluster scrolls independently of the dock.
+- **Destinations:** The visible labels are lowercase: `overview`, `wan`, `hosts`, `logs`, backed operational views, `configuration`, `ai diagnostics`, and `settings`. Configuration opens the saved tree. Saved roots without an operational view belong inside Configuration, not in the rail.
+- **Layout:** A divider after the `system` branch starts a section for `configuration` and `ai diagnostics`, in that order. If System is unavailable, the section follows the available operational views. Only `settings` is docked at the bottom, without a divider above it. On short windows the rest of the rail scrolls independently of Settings.
 - **Rail toggle:** An icon-only control is fixed below Settings at the bottom edge, with a 48 px hit area and the `[` keyboard shortcut. There is no branded rail header. Switching rail width preserves the open branch; expanding or closing a branch updates both layouts.
 - **Root order:** Alphabetical is the target proposed by the report; verify its behavior against the installed image before claiming CLI parity. Only configured roots appear, except runtime roots explicitly allowed by the binding principles above.
 - **Branches:** Expand saved nodes and tag values in place on the Configuration page. Use the same path in breadcrumbs, object identity, and copied configuration paths.
@@ -31,18 +31,20 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 - **Icons and disclosure:** Every rail node has a named Carbon icon. Child rows are at least 40 px tall (44 px for coarse pointers) and hang from one slim branch guide 8 px from the rail's left edge, in both expanded and collapsed modes. The selected child's indicator is centred on that guide. A third level indents another 12 px. In the collapsed rail, activating a branch reveals its smaller icons centred below the root without widening the rail or leaving the page. Activating it again closes it. Leaf icons remain ordinary links.
 - **Single-view roots:** A root with only one view links straight to that view and has no child row (for example `container` opens the containers page). Its subviews, if any, appear directly under the root.
 - **Interfaces:** The `interfaces` root opens `/interfaces`, not the saved-tree index. Its children are `topology` first, then detected interfaces by name (including VLANs and tunnel interfaces), each linking to `/interfaces/<name>`. Each interface is a leaf: its available details are sections on one page, not nested rail links. Saved configuration alone does not create interface links; kernel-internal interfaces remain hidden as in the inventory.
-- **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `log`, and `more`. The current page's **View:** disclosure opens the same vertical list of named subviews and works without JavaScript. More lists operational views, configuration, and dashboard tools. It links to a standalone view index when JavaScript is off.
-- **Settings:** The `settings` item is docked directly below `configuration` in the rail and listed in the mobile menu. Its **Tools** card links AI Diagnostics, which has no rail entry of its own. The rail keeps `settings` highlighted while AI Diagnostics is open.
+- **Mobile:** Bottom navigation has `overview`, `wan`, `hosts`, `logs`, and `more`. The current page's **View:** disclosure opens the same vertical list of named subviews and works without JavaScript. More lists operational views and dashboard tools, including Configuration, AI Diagnostics, and Settings. It links to a standalone view index when JavaScript is off.
+- **Settings:** The `settings` item opens dashboard preferences directly, with no child entries.
 
 ```mermaid
 flowchart TD
     M[Read-only navigation] --> L[lenses]
     M --> R[Operational views]
-    M --> T[configuration]
+    M --> D[Dashboard tools]
+    D --> T[configuration]
+    D --> AI[ai diagnostics]
     L --> O[overview]
     L --> W[wan]
     L --> H[hosts]
-    L --> G[log]
+    L --> G[logs]
     T --> I[interfaces]
     T --> P[protocols]
     T --> S[service]
@@ -108,7 +110,7 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `overview` `/` | Verdict and cross-tree summaries, with full checks at [Health & Alerts](pages/14-health-alerts.md); [Overview](pages/01-overview.md) |
 | `wan` | Status, quality, usage, outages, public address, scheduled speed tests, and exposure checks; [WAN](pages/20-internet.md) currently uses `/internet` |
 | `hosts` | Device lookup and talkers; [Traffic & Clients](pages/04-traffic-clients.md) currently uses `/clients` |
-| `log` | Curated events, journal and audit views; [Logs & Events](pages/13-logs-events.md) currently uses `/logs` and `/events` |
+| `logs` | Curated events, journal and audit views; [Logs & Events](pages/13-logs-events.md) currently uses `/logs` and `/events` |
 | `interfaces` | Opens the interface inventory; children list `topology`, then detected interfaces with their own detail pages. Interface state, counters, neighbors, ports, optics, and supported tunnels; [Interfaces](pages/02-interfaces-list.md), [Interface Detail](pages/03-interface-detail.md), [VPN](pages/07-vpn.md), and [Topology](pages/16-topology.md) |
 | `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
 | `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
@@ -118,13 +120,14 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `system` | System identity and resources; the preview's separate `conntrack` and `nat` operational links require the connection-tracking source. `conntrack` lists flows and offload path; `nat` lists observed SNAT/DNAT translations from those same entries, not configured NAT rules. The target catalogue places conntrack under `system` and NAT under its own root. Supported acceleration/environment views remain capability-gated; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
 | `high-availability`, `load-balancing`, `vrf`, `vpn`, `vpp`, and other roots | Appear only when configured or explicitly allowed as runtime roots and when a supported view has valid data; [Redundancy](pages/18-redundancy.md) maps to `high-availability` where available |
 | `configuration` | Expandable [saved configuration tree](pages/12-configuration.md), redacted set commands, diff, and commit history. |
+| `ai diagnostics` | Advisory reviews of router evidence; [AI Diagnostics](pages/19-ai-diagnostics.md) at `/ai-diagnostics` |
 | `settings` | UI preferences and read-only integration status; [Settings](pages/17-settings.md), separate from the VyOS configuration tree |
 
-This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, and `Topology` to `interfaces › topology`. [AI Diagnostics](pages/19-ai-diagnostics.md) stays under `settings › Tools`. These are operational navigation paths, not fabricated configuration subtrees.
+This table maps existing page concepts, not a promise that every named VyOS root, tab, or feature exists on every image. `Diagnostics` maps to the WAN lens, `Redundancy` to `high-availability` where supported, and `Topology` to `interfaces › topology`. These are navigation paths, not fabricated configuration subtrees.
 
 ### Target Navigation Catalogue
 
-This catalogue adopts the supplied hierarchy as **target scope**, not as an implementation inventory or a verified command reference for every VyOS release. The order is four lenses, an operational-root group, Configuration, then Settings. The activity rail's existing docking and responsive rules still apply. Paths below name navigation destinations; they do not introduce HTTP routes or rename saved configuration nodes.
+This catalogue adopts the supplied hierarchy as **target scope**, not as an implementation inventory or a verified command reference for every VyOS release. The [activity rail](#activity-rail) defines ordering, docking, and responsive behavior. Paths below name navigation destinations; they do not introduce HTTP routes or rename saved configuration nodes.
 
 - **`◦` means vyview-derived or supplemental.** It marks history, aggregation, visualization, or a check without a direct CLI equivalent. A mark on a value applies to that value, not necessarily its whole page. It is not a delivery-status indicator.
 - **Commands are reference mappings only.** `<x>`, `<wan>`, `<n>`, `<m>`, `<hook>`, and `<chain>` are placeholders. Options name proposed subviews or filters, not executable command strings. Verify exact spelling, combinations, help, and output against the installed image before offering a CLI-equivalent copy control.
@@ -148,11 +151,11 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `hosts › new` ◦ | No single CLI equivalent | First-seen MACs |
 | `hosts › talkers` ◦ | `show flow-accounting interface <x> top <n>` | Conntrack accounting and source-labelled aggregation |
 | `hosts › usage` ◦ | No single CLI equivalent | Per-host daily/monthly bytes |
-| `log › events` ◦ | No single CLI equivalent | Curated timeline |
-| `log › all` | `show log all`; tail: `monitor log` | Category chips discovered from installed `show log` metadata |
-| `log › firewall` | `show log firewall ipv4\|ipv6\|bridge <hook> <chain> rule <n>` | Family, hook, chain, and rule filters |
-| `log › network-event` | `show log network-event` | Network-event log |
-| `log › audit` | `show log audit`, `show log authorization` | Audit and authorization sources remain distinguishable |
+| `logs › events` ◦ | No single CLI equivalent | Curated timeline |
+| `logs › all` | `show log all`; tail: `monitor log` | Category chips discovered from installed `show log` metadata |
+| `logs › firewall` | `show log firewall ipv4\|ipv6\|bridge <hook> <chain> rule <n>` | Family, hook, chain, and rule filters |
+| `logs › network-event` | `show log network-event` | Network-event log |
+| `logs › audit` | `show log audit`, `show log authorization` | Audit and authorization sources remain distinguishable |
 
 #### Operational Roots
 
@@ -197,7 +200,7 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `interfaces › bridge` | `show interfaces bridge`, `show bridge`; `monitor bridge` | `vlan`, `spanning-tree`, `vni`; bridge events |
 | `interfaces › ethernet` | `show interfaces ethernet <x>` | `brief`, `physical`, `offload`, `statistics`, `transceiver` |
 | `interfaces › openvpn` | `show interfaces openvpn` | `client`, `server`, `site-to-site`, `detail` |
-| `interfaces › pppoe` | `show interfaces pppoe <x>` | `detail`, `statistics`, `log` |
+| `interfaces › pppoe` | `show interfaces pppoe <x>` | `detail`, `statistics`, `logs` |
 | `interfaces › tunnel` | `show interfaces tunnel` | Also `vti`, `geneve`, `l2tpv3`, `vxlan`, with image-specific command mappings |
 | `interfaces › wireguard` | `show interfaces wireguard <x>` | `summary`, `peers`, `endpoints`, `allowed-ips` |
 | `interfaces › wireless` | `show interfaces wireless` | Wireless state |
@@ -246,7 +249,7 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `service › pppoe-server` | `show pppoe-server` | `interfaces`, `sessions`, `statistics` |
 | `service › snmp` | `show snmp` | `community`, `mib`, `v3`; redact credentials |
 | `service › ssh` | `show ssh` | `dynamic-protection`, `fingerprints` |
-| `service › webproxy` | `show webproxy` | `blacklist`, `log`, `update-log` |
+| `service › webproxy` | `show webproxy` | `blacklist`, `logs`, `update-log` |
 | `system › version` | `show version`, `show host`, `show date`, `show system uptime` | Version: `all`, `kernel`, `frr` |
 | `system › cpu` | `show system cpu`, `show hardware cpu` | CPU state and inventory |
 | `system › memory` | `show system memory`, `show hardware memory` | Memory state and inventory |
@@ -285,7 +288,7 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `configuration › history` | `show system commit` | `diff <n>`; `file <n> compare <m>` |
 | `configuration › saved vs running` ◦ | No single CLI equivalent | `/config/config.boot` against a verified running snapshot |
 | `configuration › secondary sync` | `show configuration secondary sync` | Config-sync peer state |
-| `settings` ◦ | No direct CLI equivalent | Read-only `service dashboard` overrides where supported; browser-local UI preferences |
+| `settings` ◦ | No direct CLI equivalent | Read-only `service dashboard` overrides where supported; per-user display preferences in vyview's `settings.json` |
 
 #### Interpretation and Validation Boundaries
 
@@ -300,7 +303,7 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 
 - URL paths identify stable views and entities; use real entity IDs and configuration paths. The current routes remain listed in the [route map](../reference/appendices.md#route-map).
 - Query parameters may preserve shareable state such as `range`, `from`, `to`, `filter`, `sort`, `tab`, `sel`, `zone`, and `cmp`. Do not encode credentials, prompts, secrets, or transient AI state in a URL.
-- Store personal presentation preferences (theme, density, units, timezone, selected columns, and pinned views) in browser storage, not router configuration.
+- Store personal presentation preferences (theme, density, units, timezone, default range, rail state and selected columns) per signed-in user in vyview's `settings.json` ([Storage Format §8](../architecture/storage-format.md#8-preferences-file-settingsjson)), never in router configuration. Without a signed-in identity, keep them in browser storage. Pinned views and other per-device state stay in browser storage.
 - A link into Configuration may select a saved path. If the path disappears, show a notice and its nearest saved parent. Expanding a tree node does not navigate away.
 
 ---

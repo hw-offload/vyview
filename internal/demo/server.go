@@ -19,11 +19,14 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/aidiag"
 	"github.com/mihakralj/vyview/internal/auth"
+	vyexec "github.com/mihakralj/vyview/internal/exec"
+	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/release"
 )
 
@@ -240,6 +243,12 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		var page Page
 		if reqPath == "/config" && shared.Node != "" {
 			page, err = scopedConfigPage(shared, meta)
+		} else if lp, ok := provider.(LogsProvider); ok && reqPath == "/logs" && q.Get("tab") != "events" {
+			scope, msg := parseLogScope(q)
+			if msg != "" {
+				return "", nil, msg, nil
+			}
+			page, err = lp.LogsPage(ctx, scope, scenario)
 		} else {
 			page, err = provider.Page(ctx, reqPath, rangeID, scenario)
 		}
@@ -256,9 +265,6 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			return "", nil, "", err
 		}
 		data.CLI = cliEquivalent(data, catalog(), q)
-		if data.CLI.ScopeKey == "priority" {
-			data.Chart = nil // The unfiltered volume histogram does not describe this selection.
-		}
 		return "page.html", data, "", nil
 	}
 
@@ -640,4 +646,57 @@ func extractMainInnerHTML(doc []byte) []byte {
 		return nil
 	}
 	return rest[:end]
+}
+
+// parseLogScope validates the /logs window and comma-separated source filter.
+func parseLogScope(q url.Values) (logs.PageQuery, string) {
+	scope := logs.PageQuery{Window: q.Get("window"), Priority: 7, Older: q.Get("older"), Newer: q.Get("newer")}
+	if scope.Window == "" {
+		scope.Window = DefaultLogWindow
+	}
+	if !slices.Contains(logs.Windows, scope.Window) {
+		return scope, "unknown log window"
+	}
+	if p := q.Get("priority"); p != "" {
+		scope.Priority = -1
+		for i, priority := range logs.Priorities {
+			if p == priority.Keyword || p == strconv.Itoa(i) {
+				scope.Priority = i
+				break
+			}
+		}
+		if scope.Priority < 0 {
+			return scope, "invalid log priority"
+		}
+	}
+	if scope.Older != "" && scope.Newer != "" ||
+		scope.Older != "" && !vyexec.IsSafeJournalCursor(scope.Older) ||
+		scope.Newer != "" && !vyexec.IsSafeJournalCursor(scope.Newer) {
+		return scope, "invalid log cursor"
+	}
+	if image := q.Get("image"); image != "" {
+		if _, ok := vyexec.ImageJournalDir(image); !ok {
+			return scope, "invalid image"
+		}
+		scope.Image = image
+	}
+	raw := q.Get("sources")
+	if raw == "" {
+		return scope, ""
+	}
+	for _, name := range strings.Split(raw, ",") {
+		if !vyexec.IsSafeJournalIdentifier(name) {
+			return scope, "invalid log source"
+		}
+		if !slices.Contains(scope.Sources, name) {
+			if len(scope.Sources) == MaxLogSources {
+				return scope, "too many log sources"
+			}
+			scope.Sources = append(scope.Sources, name)
+		}
+	}
+	if slices.Contains(scope.Sources, logs.KernelFirewallSource) && !slices.Contains(scope.Sources, vyexec.KernelIdentifier) && len(scope.Sources) > 1 {
+		return scope, "kernel-firewall combines only with kernel"
+	}
+	return scope, ""
 }

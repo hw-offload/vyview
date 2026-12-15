@@ -92,7 +92,7 @@ The physical front-panel strip and detailed optics belong in the interface views
 
 #### Log
 
-Show the five most relevant recent events, newest first, with full date/time/timezone, severity, affected config path or stable object ID, and a link to [Logs & Events](13-logs-events.md). Sources may include supported journal events, collector state changes, HA transitions, and configuration commits. Recent events and the `log` lens use one event identity and ordering rule.
+Show the five most relevant recent events, newest first, with full date/time/timezone, severity, affected config path or stable object ID, and a link to [Logs & Events](13-logs-events.md). Sources may include supported journal events, collector state changes, HA transitions, and configuration commits. Recent events and the `logs` lens use one event identity and ordering rule.
 
 ### 5. Compact Configured-Root Summaries
 
@@ -102,7 +102,7 @@ Do not create a fixed set of service/system/security tiles. Omit unconfigured ro
 
 ### Mobile Order
 
-The palette is pinned first, followed by: verdict, wan, log, hosts, interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `overview`, `wan`, `hosts`, `log`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
+The palette is pinned first, followed by: verdict, wan, logs, hosts, interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 
@@ -115,7 +115,7 @@ Sources are native: netlink, `/proc`, `/sys`, and approved local sockets, per th
 | Reachability (ISP hop, two anycast targets per family) | Own ICMP/UDP probes | Target `1 s` per target; Diagnostics currently specifies `10 s`, open decision |
 | Interface rates and link | `RTM_GETLINK` `IFLA_STATS64` / `/sys/class/net/*/statistics` | `1 s`; chart fast loop is separately budgeted |
 | Outage history | Persisted probe-state transitions | On change |
-| Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when WAN Vitals opens, cached `1 min` |
+| Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when the WAN page opens, cached `1 min` |
 | Speed test | Scheduled built-in providers, medians only ([WAN](20-internet.md)) | On by default: hourly once an internet connection is detected |
 | Hosts | `RTM_GETNEIGH` plus Kea control socket for leases/reservations | `5–10 s` |
 | New devices | First-seen MAC store | Event-driven |

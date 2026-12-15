@@ -18,11 +18,11 @@ func TestNativeNavigation(t *testing.T) {
 	for _, entry := range s.Mobile {
 		mobile = append(mobile, entry.Title)
 	}
-	if len(rail) < 6 || !slices.Equal(rail[:4], []string{"overview", "wan", "hosts", "log"}) ||
-		!slices.IsSorted(rail[4:len(rail)-2]) || !slices.Equal(rail[len(rail)-2:], []string{"configuration", "settings"}) {
+	if len(rail) < 8 || !slices.Equal(rail[:4], []string{"overview", "wan", "hosts", "logs"}) ||
+		!slices.IsSorted(rail[4:len(rail)-3]) || !slices.Equal(rail[len(rail)-4:], []string{"system", "configuration", "ai diagnostics", "settings"}) {
 		t.Errorf("unexpected lens/root order: %v", rail)
 	}
-	if !slices.Equal(mobile, []string{"overview", "wan", "hosts", "log", "more"}) {
+	if !slices.Equal(mobile, []string{"overview", "wan", "hosts", "logs", "more"}) {
 		t.Errorf("mobile navigation: %v", mobile)
 	}
 	live := shellWithMeta("/", "Overview", "", "live", "", ShellMeta{Live: true})
@@ -30,6 +30,9 @@ func TestNativeNavigation(t *testing.T) {
 		if entry.Title == "firewall" || entry.Title == "service" {
 			t.Errorf("fixture configuration leaked into live navigation: %+v", entry)
 		}
+	}
+	if got := live.Rail; len(got) < 3 || got[len(got)-3].Title != "configuration" || got[len(got)-2].Title != "ai diagnostics" || got[len(got)-1].Title != "settings" {
+		t.Errorf("dashboard destinations should remain available without System: %+v", got)
 	}
 }
 

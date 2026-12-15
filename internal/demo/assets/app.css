@@ -391,11 +391,6 @@ html[data-rail="collapsed"] .app {
   --child-padding: 20px;
 }
 
-.nav-dock .section-views {
-  max-height: 28dvh;
-  overflow-y: auto;
-}
-
 .compact-views {
   display: none;
   margin-bottom: 16px;
@@ -433,7 +428,6 @@ html[data-rail="collapsed"] .app {
   bottom: 0;
   margin-top: auto;
   background: var(--rail);
-  border-top: 1px solid var(--border);
 }
 
 .tree-index {
@@ -1187,6 +1181,16 @@ h3 {
   background: var(--surface);
   color: var(--text);
   border-bottom-color: var(--accent);
+}
+
+/* Cumulative threshold: every level up to the chosen one reads as included. */
+.log-priorities a.included {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.log-priorities a.included:not([aria-current]) {
+  border-bottom-color: var(--border-strong);
 }
 
 .alert {
@@ -1966,7 +1970,14 @@ button {
   margin-bottom: 8px;
 }
 
+.copy-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
 .copy-row code {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -2485,6 +2496,11 @@ footer {
     text-align: center;
   }
 
+  .log-priorities {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
   .analytics .card-heading {
     align-items: flex-start;
     flex-direction: column;
@@ -2927,6 +2943,43 @@ a.bw-name:hover {
   display: none;
 }
 
+/* Columns hug their content and the rightmost visible column takes the spare width,
+   so no gap opens between Provider and Download. Names wrap only once the table overflows;
+   then the table is tight and columns share the width normally. */
+.bw-table .tree-cell {
+  min-width: 0;
+}
+
+.bw-table-wrap:not([data-drop~="wrap"]) .bw-name,
+.bw-table .bw-value,
+.bw-table thead th {
+  white-space: nowrap;
+}
+
+.bw-table .bw-detail {
+  width: 0;
+  min-width: 100%;
+}
+
+.bw-table-wrap:not([data-drop~="1"]):not([data-drop~="wrap"]) [data-drop-at="1"],
+.bw-table-wrap[data-drop~="1"]:not([data-drop~="2"]):not([data-drop~="wrap"]) [data-drop-at="2"],
+.bw-table-wrap[data-drop~="2"]:not([data-drop~="3"]):not([data-drop~="wrap"]) [data-drop-at="3"],
+.bw-table-wrap[data-drop~="3"]:not([data-drop~="4"]):not([data-drop~="wrap"]) [data-drop-at="4"],
+.bw-table-wrap[data-drop~="4"]:not([data-drop~="5"]):not([data-drop~="wrap"]) [data-drop-at="5"],
+.bw-table-wrap[data-drop~="5"]:not([data-drop~="6"]):not([data-drop~="wrap"]) [data-drop-at="6"],
+.bw-table-wrap[data-drop~="6"]:not([data-drop~="wrap"]) [data-drop-at="0"] {
+  width: 100%;
+}
+
+.bw-table-wrap[data-drop~="1"] [data-drop-at="1"],
+.bw-table-wrap[data-drop~="2"] [data-drop-at="2"],
+.bw-table-wrap[data-drop~="3"] [data-drop-at="3"],
+.bw-table-wrap[data-drop~="4"] [data-drop-at="4"],
+.bw-table-wrap[data-drop~="5"] [data-drop-at="5"],
+.bw-table-wrap[data-drop~="6"] [data-drop-at="6"] {
+  display: none;
+}
+
 .sl-badge {
   display: inline-flex;
   align-items: center;
@@ -3014,8 +3067,8 @@ a.bw-name:hover {
 .copy-icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   margin: 0;
   border: 0;
@@ -3026,8 +3079,8 @@ a.bw-name:hover {
 }
 
 .copy-icon-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 20px;
+  height: 20px;
   display: block;
 }
 
@@ -3035,6 +3088,38 @@ a.bw-name:hover {
 .copy-icon-btn:focus-visible {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+@media (pointer: coarse) {
+  .copy-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Icon motion hooks. Sprite icons render as <use> clones that page selectors
+   cannot reach, so tagged parts (class="motion-a|b" in icons/*.svg) only
+   inherit an animation through these custom properties. Copy keyframes are
+   adapted from @carbon/icons-motion 2.3.0 CopyMotion (Apache-2.0, IBM), with
+   a 4-unit instead of 3-unit nudge so it reads at the 20 px control size. */
+.motion-a { animation: var(--icon-motion-a, none); }
+.motion-b { animation: var(--icon-motion-b, none); }
+
+@keyframes icon-copy-back {
+  10% { transform: translate(4px, 4px); }
+  20%, 100% { transform: none; }
+}
+
+@keyframes icon-copy-front {
+  10% { transform: translate(-4px, -4px); }
+  20%, 100% { transform: none; }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(button[data-copy], button[data-copy-target]):hover {
+    --icon-motion-a: icon-copy-back 2s cubic-bezier(0.4, 0.14, 0.3, 1);
+    --icon-motion-b: icon-copy-front 2s cubic-bezier(0.4, 0.14, 0.3, 1);
+  }
 }
 
 /* btop-style mirrored RX/TX throughput sparkline filling full row height
@@ -3338,4 +3423,159 @@ a.bw-name:hover {
 .datastore-facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.log-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.log-card:hover {
+  border-color: var(--border-strong);
+}
+
+a.log-card[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.log-card-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.log-card-name .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-card-selected {
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.log-card-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.log-card-counts > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.log-card-counts strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.log-card-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.log-card [data-log-count="warning"] strong {
+  color: var(--warn);
+}
+
+.log-card :is([data-log-count="emerg"], [data-log-count="alert"], [data-log-count="crit"], [data-log-count="err"]) strong {
+  color: var(--crit);
+}
+
+/* Journal picker: the running image or an archived image's persistent journal. */
+.log-images {
+  position: relative;
+}
+
+.log-images summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-images[open] summary {
+  background: var(--surface);
+  border-bottom-color: var(--accent);
+}
+
+.log-images nav {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+
+.log-images ul {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+
+.log-images a {
+  display: block;
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.log-images a:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+}
+
+.log-images a[aria-current] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.log-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.log-windows a {
+  white-space: nowrap;
 }

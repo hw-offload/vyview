@@ -15,7 +15,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.setViewportSize(viewport)
     await page.goto('/internet?scenario=normal&scoutTheme=light')
     if (viewport.width < 640) {
-      await page.getByText('View: Vitals', { exact: true }).click()
+      await page.getByText('View: wan', { exact: true }).click()
     } else {
       await expect(page.getByRole('main').getByRole('navigation', { name: 'Section views' })).toHaveCount(0)
     }
@@ -30,11 +30,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
 
     const table = page.getByRole('region', { name: 'Provider results' })
+    const rows = table.locator('tbody tr')
+    await expect(rows).toHaveCount(6)
+    if (viewport.width < 640) {
+      await expect(table.getByRole('columnheader')).toHaveText(['Provider', 'Download', 'Upload'])
+      await expect(rows.nth(0)).toContainText('918 Mb/s')
+      const results = await new AxeBuilder({ page }).include('#wan-bandwidth').analyze()
+      expect(results.violations).toEqual([])
+      return
+    }
     await expect(table.getByRole('columnheader')).toHaveText([
       'Provider', 'Download', 'Upload', 'Ping', 'Jitter', 'Last test', 'Next test', 'Run', 'History',
     ])
-    const rows = table.locator('tbody tr')
-    await expect(rows).toHaveCount(6)
     for (const [index, [name, href]] of providerLinks.entries()) {
       const link = rows.nth(index).getByRole('rowheader').getByRole('link', { name, exact: true })
       await expect(link).toHaveAttribute('href', href)
@@ -70,6 +77,48 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
+const bandwidthColumns = ['Provider', 'Download', 'Upload', 'Ping', 'Jitter', 'Last test', 'Next test', 'Run', 'History']
+
+test('provider column hugs the provider names instead of leaving a gap before Download', async ({ page }) => {
+  for (const width of [1600, 1100]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/internet?tab=bandwidth&scenario=normal')
+    const geometry = await page.locator('#wan-bandwidth table').evaluate((table) => {
+      const names = Array.from(table.querySelectorAll('tbody .bw-name'), (el) => el.getBoundingClientRect().right)
+      return {
+        nameRight: Math.max(...names),
+        downloadLeft: table.querySelectorAll('thead th')[1].getBoundingClientRect().left,
+        nameLines: Math.max(...Array.from(table.querySelectorAll('tbody .bw-name'), (el) => el.getClientRects().length)),
+      }
+    })
+    expect(geometry.downloadLeft - geometry.nameRight).toBeLessThan(48)
+    if (width === 1600) expect(geometry.nameLines).toBe(1)
+  }
+})
+
+test('narrow screens drop bandwidth columns from the right and always keep Download and Upload', async ({ page }) => {
+  let previous = bandwidthColumns.length
+  for (const width of [1600, 1280, 1100, 960, 820, 700, 560, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/internet?tab=bandwidth&scenario=normal')
+    const wrap = page.getByRole('region', { name: 'Provider results' })
+    const visible = await wrap.getByRole('columnheader').allTextContents()
+    expect(visible.map((text) => text.trim()), `${width}px`).toEqual(bandwidthColumns.slice(0, visible.length))
+    expect(visible.length).toBeGreaterThanOrEqual(3)
+    expect(visible.length).toBeLessThanOrEqual(previous)
+    previous = visible.length
+    for (const row of await wrap.locator('tbody tr').all()) {
+      await expect(row.getByRole('cell')).toHaveCount(visible.length - 1)
+    }
+    const fit = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(fit, `${width}px overflow`).toBeLessThanOrEqual(1)
+  }
+  expect(previous).toBe(3)
+
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await expect(page.getByRole('region', { name: 'Provider results' }).getByRole('columnheader')).toHaveCount(bandwidthColumns.length)
+})
+
 test('WAN bandwidth tab shows failed and unavailable scenarios', async ({ page }) => {
   await page.goto('/internet?tab=bandwidth&scenario=warning')
   const failed = page.locator('tbody tr', { hasText: 'Waveform Bufferbloat Test' })
@@ -89,7 +138,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.setViewportSize(viewport)
     await page.goto('/internet?scenario=normal')
     if (viewport.width < 640) {
-      await page.getByText('View: Vitals', { exact: true }).click()
+      await page.getByText('View: wan', { exact: true }).click()
     }
     const subpages = page.getByRole('navigation', { name: 'Section views' })
     await subpages.getByRole('link', { name: 'Bandwidth', exact: true }).click()
@@ -151,7 +200,7 @@ test('Run now asks vyview to start that provider and reports refusals', async ({
   const status = page.locator('[data-speedtest-status]')
   const run = page.getByRole('button', { name: 'Run now Cloudflare Speed Test', exact: true })
   const font = (el) => { const s = getComputedStyle(el); return `${s.fontSize} ${s.fontWeight}` }
-  expect(await run.evaluate(font)).toBe(await page.locator('.rail nav .nav-sub a').first().evaluate(font))
+  expect(await run.evaluate(font)).toBe(await page.locator('.rail nav .nav-sub a:not([aria-current])').first().evaluate(font))
   const ready = page.locator('button[data-speedtest-run]:enabled')
   const readyCount = await ready.count()
   await run.click()
