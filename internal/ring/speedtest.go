@@ -379,3 +379,28 @@ func (s *Store) ProviderSpeedHistory(providers []string, limit int) map[string][
 	}
 	return out
 }
+
+// SpeedBaseline returns the median download and upload of up to limit runs before
+// the newest one, so the newest run can be compared against it.
+func (s *Store) SpeedBaseline(limit int) (downBps, upBps float64, runs int) {
+	s.mu.RLock()
+	var down, up []float64
+	for i := len(s.speed) - 2; i >= 0 && len(down) < limit; i-- {
+		down = append(down, s.speed[i].DownBps)
+		up = append(up, s.speed[i].UpBps)
+	}
+	s.mu.RUnlock()
+	if len(down) == 0 {
+		return 0, 0, 0
+	}
+	return median(down), median(up), len(down)
+}
+
+func median(v []float64) float64 {
+	slices.Sort(v)
+	n := len(v)
+	if n%2 == 1 {
+		return v[n/2]
+	}
+	return (v[n/2-1] + v[n/2]) / 2
+}

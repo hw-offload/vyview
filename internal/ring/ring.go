@@ -23,7 +23,11 @@ type InterfaceRates struct {
 	TxErrWin  uint64
 	RxDropWin uint64
 	TxDropWin uint64
-	HasRate   bool
+	// Window is the time the *Win fault sums cover; zero with a single rated sample.
+	Window time.Duration
+	// Rolling averages over the rated samples of the last 10 s and 30 s.
+	RxBps10, TxBps10, RxBps30, TxBps30 float64
+	HasRate                            bool
 }
 
 // Snapshot is an immutable point-in-time read view of the latest live router state.
@@ -34,6 +38,7 @@ type Snapshot struct {
 	Interfaces    collect.InterfaceSnapshot
 	CPUTotal      float64
 	CPUCores      []float64
+	CoreSoftIRQ   []float64 // per-core softirq share of the last sample interval, percent
 	HasCPU        bool
 	HasThroughput bool
 	Rates         map[string]InterfaceRates
@@ -96,6 +101,7 @@ type Store struct {
 	hasCPU   bool
 	curCPU   float64
 	curCores []float64
+	curSoft  []float64
 
 	ifaces     map[string]*ifaceSeries
 	totalIface *ifaceSeries
@@ -252,7 +258,7 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 
 	// Compute CPU deltas (aggregate + per-core).
 	var aggPct float64
-	var corePcts []float64
+	var corePcts, coreSoft []float64
 	var gotCPU bool
 	if len(sys.CPUs) > 0 && len(s.lastCPUs) == len(sys.CPUs) {
 		for i := range sys.CPUs {
@@ -265,17 +271,24 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				gotCPU = true
 			} else {
 				corePcts = append(corePcts, pct)
+				prev, cur := s.lastCPUs[i], sys.CPUs[i]
+				soft := 0.0
+				if cur.SoftIRQ >= prev.SoftIRQ {
+					soft = min(100, 100*float64(cur.SoftIRQ-prev.SoftIRQ)/float64(cur.Total()-prev.Total()))
+				}
+				coreSoft = append(coreSoft, soft)
 			}
 		}
 	}
 	s.lastCPUs = append(s.lastCPUs[:0], sys.CPUs...)
 	s.hasCPU = gotCPU
 	if !gotCPU {
-		s.curCores = nil
+		s.curCores, s.curSoft = nil, nil
 	}
 	if gotCPU {
 		s.curCPU = aggPct
 		s.curCores = append(s.curCores[:0], corePcts...)
+		s.curSoft = append(s.curSoft[:0], coreSoft...)
 	}
 
 	// Ensure per-core SoA columns match detected core count.
@@ -454,8 +467,9 @@ func (s *Store) Latest() (Snapshot, bool) {
 		System:     s.latestSys,
 		Interfaces: s.latestNet,
 		CPUTotal:   s.curCPU,
-		CPUCores:   append([]float64(nil), s.curCores...),
-		HasCPU:     s.hasCPU,
+		CPUCores:    append([]float64(nil), s.curCores...),
+		CoreSoftIRQ: append([]float64(nil), s.curSoft...),
+		HasCPU:      s.hasCPU,
 		Rates:      make(map[string]InterfaceRates, len(s.ifaces)),
 	}
 	for name, ser := range s.ifaces {
@@ -464,14 +478,33 @@ func (s *Store) Latest() (Snapshot, bool) {
 		}
 		lastIdx := (ser.head - 1 + s.capacity) % s.capacity
 		var rxErr, txErr, rxDrop, txDrop uint64
+		var rx10, tx10, rx30, tx30 float64
+		var n10, n30 int
 		for i := 0; i < ser.count; i++ {
 			slot := (ser.head - ser.count + i + s.capacity) % s.capacity
 			rxErr += ser.rxErr[slot]
 			txErr += ser.txErr[slot]
 			rxDrop += ser.rxDrop[slot]
 			txDrop += ser.txDrop[slot]
+			if age := s.latestTS.Sub(ser.timestamps[slot]); age < 30*time.Second {
+				rx30, tx30, n30 = rx30+ser.rxBps[slot], tx30+ser.txBps[slot], n30+1
+				if age < 10*time.Second {
+					rx10, tx10, n10 = rx10+ser.rxBps[slot], tx10+ser.txBps[slot], n10+1
+				}
+			}
+		}
+		var window time.Duration
+		if ser.count > 1 {
+			// Each rated sample covers the interval before it, so n samples span n intervals.
+			oldest := ser.timestamps[(ser.head-ser.count+s.capacity)%s.capacity]
+			window = s.latestTS.Sub(oldest) * time.Duration(ser.count) / time.Duration(ser.count-1)
 		}
 		snap.Rates[name] = InterfaceRates{
+			Window:    window,
+			RxBps10:   rx10 / float64(max(n10, 1)),
+			TxBps10:   tx10 / float64(max(n10, 1)),
+			RxBps30:   rx30 / float64(max(n30, 1)),
+			TxBps30:   tx30 / float64(max(n30, 1)),
 			RxBps:     ser.rxBps[lastIdx],
 			TxBps:     ser.txBps[lastIdx],
 			RxPps:     ser.rxPps[lastIdx],

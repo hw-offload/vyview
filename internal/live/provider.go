@@ -20,6 +20,7 @@ import (
 	"github.com/mihakralj/vyview/internal/containers"
 	"github.com/mihakralj/vyview/internal/demo"
 	"github.com/mihakralj/vyview/internal/diag"
+	vyexec "github.com/mihakralj/vyview/internal/exec"
 	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/release"
@@ -81,6 +82,8 @@ type Provider struct {
 	hasWGCache       bool
 	podCache         containers.Snapshot
 	podCachedAt      time.Time
+	counterPrev      map[string]counterSample
+	addrSeen         map[string]seenAddr
 	hasPodCache      bool
 	dpCache          probe.DataplaneSnapshot
 	dpCachedAt       time.Time
@@ -111,7 +114,7 @@ func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
 		store:           store,
 		hub:             hub,
 		ConfigRoot:      os.DirFS("/"),
-		JournalFn:       logs.Collect,
+		JournalFn:       logs.CollectEvents,
 		JournalPageFn:   logs.CollectPage,
 		JournalCountFn:  logs.CountSources,
 		JournalImagesFn: logs.ArchivedImages,
@@ -274,21 +277,58 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 
 	snap, ok := p.store.Latest()
 	o := demo.Overview{
-		Scenario:    scenario,
-		RangeID:     rangeID,
-		RangeLabel:  rangeLabel,
-		Ranges:      ranges,
-		WANState:    "Unknown",
-		ConfigState: "Not compared",
-		RootDetails: make(map[string]string),
-		Verdict:     demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Waiting for a current router sample."},
+		Scenario:     scenario,
+		RangeID:      rangeID,
+		RangeLabel:   rangeLabel,
+		Ranges:       ranges,
+		WANState:     "Unknown",
+		ConfigState:  "Parity unknown",
+		ConfigDetail: "The read-only collector can read saved configuration, but does not compare it with the running configuration.",
+		RootDetails:  make(map[string]string),
+		Verdict:      demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Waiting for a current router sample."},
 	}
 	cfg, hasConfig := p.loadConfigCached()
 	journal, hasJournal := p.loadJournalCached(ctx, "24h")
-	o.Events = curatedEvents(cfg, journal, 5)
-	o.EventsEmpty = "No dated events in the available sources."
-	if !hasConfig && !hasJournal {
+	o.Events = curatedEvents(cfg, journal, 5, time.Now().Add(-24*time.Hour))
+	switch {
+	case !hasConfig && !hasJournal:
 		o.EventsEmpty = "Journal and commit history unavailable."
+	case !hasConfig || !hasJournal:
+		o.EventsEmpty = "No recent events in the available source · journal or commit history unavailable."
+	default:
+		o.EventsEmpty = "No events in the last 24 h."
+		if len(o.Events) == 0 {
+			if latest := curatedEvents(cfg, journal, 1, time.Time{}); len(latest) > 0 {
+				o.EventsEmpty += " Most recent recorded event: " + latest[0].Time() + "."
+			}
+		}
+	}
+	counts, countErr, countPending := p.countsFor("", "24h")
+	p.cacheMu.Lock()
+	countRefreshing := p.countRunning["|24h"]
+	p.cacheMu.Unlock()
+	o.FirewallPending = countPending || countRefreshing
+	if !o.FirewallPending {
+		switch {
+		case countErr != nil || counts.Partial:
+			o.FirewallCountUnavailable = true
+		default:
+			hasKernel := false
+			o.FirewallCount = "0"
+			for _, source := range counts.Sources {
+				if source.Name == vyexec.KernelIdentifier {
+					hasKernel = true
+				}
+				if source.Name == logs.KernelFirewallSource {
+					o.FirewallCount = formatCount(uint64(source.Total()))
+				}
+			}
+			if counts.KernelSplit || !hasKernel {
+				o.FirewallCountAvailable = true
+			} else {
+				o.FirewallCountUnavailable = true
+			}
+		}
 	}
 	o.Refreshed = demo.EvidenceTime(snap.Timestamp)
 	interval := p.SampleInterval
@@ -377,22 +417,6 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		o.Links = append(o.Links, link)
 	}
 
-	o.KPIs = buildOverviewKPIs(snap)
-	var resources []string
-	for _, k := range o.KPIs {
-		switch k.Name {
-		case "CPU", "Memory", "Temperature", "Power":
-			resources = append(resources, k.Name+" "+k.Value)
-		case "Conntrack":
-			resources = append(resources, k.Name+" "+k.Value+" "+k.Detail)
-		case "Interfaces":
-			o.RootDetails["interfaces"] = k.Value + " links up"
-		}
-	}
-	o.RootDetails["system"] = strings.Join(resources, " · ")
-	if o.RootDetails["system"] == "" && o.Uptime != "" {
-		o.RootDetails["system"] = "Uptime " + o.Uptime
-	}
 	var d diag.Snapshot
 	if p.Diag != nil {
 		d = p.Diag.Latest()
@@ -405,6 +429,7 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		p.overviewConfigured(ctx, &o, cfg, snap)
 	}
 	p.overviewHosts(ctx, snap, &o)
+	o.Clusters = p.overviewClusters(ctx, &o, snap, ok && !stale, wan, d, cfg)
 	return o, nil
 }
 
@@ -424,9 +449,6 @@ func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg
 		if !root.Block || root.Redacted {
 			continue
 		}
-		if o.RootDetails[root.Name] == "" {
-			o.RootDetails[root.Name] = fmt.Sprintf("%d entries in saved configuration", len(root.Children))
-		}
 		switch root.Name {
 		case "service":
 			p.overviewServices(ctx, o, cfg, root)
@@ -443,9 +465,8 @@ func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg
 				o.RootDetails[root.Name] = o.HA
 			}
 		case "firewall":
-			rules, tables, _ := vyosconfig.ExtractFirewall(cfg.Root)
-			if len(rules) > 0 || len(tables) > 0 {
-				o.RootDetails[root.Name] = fmt.Sprintf("%d saved rules · %d flowtables", len(rules), len(tables))
+			if o.FirewallCountAvailable {
+				o.RootDetails[root.Name] = o.FirewallCount + " firewall packet logs · last 24 h"
 			}
 		case "protocols":
 			if overviewChild(root, "bgp") != nil || overviewChild(root, "bfd") != nil {
@@ -588,6 +609,8 @@ func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node)
 func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now time.Time) {
 	v := demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Current WAN, gateway, upstream and DNS evidence is needed."}
 	o.CheckState = "Not run"
+	var missingChecks []string
+	var unknownDetail string
 	reason := func(text, object, path string, at time.Time) {
 		if len(v.Reasons) < 3 {
 			v.Reasons = append(v.Reasons, demo.VerdictReason{Text: text, Object: object, Path: path, Observed: demo.EvidenceTime(at)})
@@ -598,6 +621,14 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 		gw, up, dns := d.Gateway, d.Upstream, d.DNS
 		if gw.Target != o.WANGateway || o.WANGateway == "" {
 			gw.HasData = false
+		}
+		for _, check := range []struct {
+			name string
+			got  diag.ProbeResult
+		}{{"gateway", gw}, {"upstream", up}, {"DNS", dns}} {
+			if !check.got.HasData {
+				missingChecks = append(missingChecks, check.name)
+			}
 		}
 		checkLevel := func(pr diag.ProbeResult) int {
 			if !pr.HasData {
@@ -631,7 +662,7 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 		}
 		gl, ul := checkLevel(gw), checkLevel(up)
 		if gl >= 1 || ul >= 1 {
-			v.Detail = "Reachability is not confirmed by two distinct targets."
+			unknownDetail = "One reachability check crossed its threshold; a second independent check is needed to classify WAN health."
 		}
 		if gl >= 1 && ul >= 1 && gw.Target != up.Target {
 			v.State, v.Status = "Degraded", "warning"
@@ -639,6 +670,8 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 				v.State, v.Status = "Down", "critical"
 			}
 			reason("Gateway and upstream reachability checks crossed their thresholds.", gw.Target+" / "+up.Target, "/diagnostics", d.Timestamp)
+		} else if gl >= 1 && ul >= 1 {
+			unknownDetail = "Gateway and upstream checks target the same address; independent reachability evidence is missing."
 		}
 		if dns.HasData && !dns.Reachable {
 			if v.State != "Down" {
@@ -669,6 +702,26 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 	}
 	if len(v.Reasons) > 0 {
 		v.Detail = "Current evidence requires attention."
+	}
+	if v.State == "Unknown" && len(v.Reasons) == 0 {
+		observed := d.Timestamp
+		switch {
+		case !d.HasRun:
+			v.Detail = "No scheduled WAN checks have run yet."
+		case d.Timestamp.IsZero() || now.Sub(d.Timestamp) > 30*time.Second:
+			v.Detail = "The latest scheduled WAN checks are stale; waiting for fresh results."
+		case len(missingChecks) > 0:
+			v.Detail = "Missing current " + strings.Join(missingChecks, ", ") + " evidence."
+		case unknownDetail != "":
+			v.Detail = unknownDetail
+		case o.WANName == "":
+			v.Detail = "No current default-route interface is available to verify WAN health."
+		case o.WANState == "" || o.WANState == "Unknown":
+			v.Detail = "WAN interface link state is not available from the current sample."
+		default:
+			v.Detail = "The available WAN checks do not yet establish a healthy or failed state."
+		}
+		reason(v.Detail, "WAN diagnostics", "/diagnostics", observed)
 	}
 	o.Verdict = v
 }
@@ -1559,121 +1612,6 @@ func activeAlerts(snap ring.Snapshot) []demo.Record {
 	return alerts
 }
 
-func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
-	var kpis []demo.KPI
-
-	// CPU
-	if snap.HasCPU {
-		st := "ok"
-		if snap.CPUTotal >= 85 {
-			st = "warning"
-		}
-		det := fmt.Sprintf("%d cores", len(snap.CPUCores))
-		if snap.System.Load != nil {
-			det += fmt.Sprintf(" · load %.2f", snap.System.Load[0])
-		}
-		kpis = append(kpis, demo.KPI{Name: "CPU", Value: fmt.Sprintf("%.0f%%", snap.CPUTotal), Detail: det, Status: st})
-	}
-
-	// Memory
-	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
-		used := m.TotalBytes - m.AvailableBytes
-		pct := 100.0 * float64(used) / float64(m.TotalBytes)
-		st := "ok"
-		if pct >= 85 {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{
-			Name: "Memory", Value: formatGiB(used),
-			Detail: fmt.Sprintf("of %s · %.0f%%", formatGiB(m.TotalBytes), pct), Status: st,
-		})
-	}
-
-	// Temperature
-	if len(snap.System.Thermals) > 0 {
-		hottest := snap.System.Thermals[0]
-		for _, t := range snap.System.Thermals[1:] {
-			if t.TempC > hottest.TempC {
-				hottest = t
-			}
-		}
-		st := "ok"
-		det := hottest.Name
-		if hottest.CritC != nil {
-			det = fmt.Sprintf("%s · crit %.0f °C", hottest.Name, *hottest.CritC)
-		}
-		if hottest.TempC >= hottest.WarnC() {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: fmt.Sprintf("%.0f °C", hottest.TempC), Detail: det, Status: st})
-	}
-
-	// Conntrack
-	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
-		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
-		st := "ok"
-		if pct >= 80 {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{
-			Name: "Conntrack", Value: formatCompact(ct.Count),
-			Detail: fmt.Sprintf("of %s · %.1f%%", formatCompact(ct.Max), pct), Status: st,
-		})
-	}
-
-	// Interfaces up/total
-	var up, total int
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal || iface.Kind == "Loopback" {
-			continue
-		}
-		total++
-		if iface.LinkUp {
-			up++
-		}
-	}
-	if total > 0 {
-		kpis = append(kpis, demo.KPI{
-			Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
-			Detail: "links up", Status: "ok",
-		})
-	}
-
-	// Power (if board exposes hwmon power rail such as INA234 USB-PD)
-	if len(snap.System.PowerRails) > 0 {
-		rail := snap.System.PowerRails[0]
-		kpis = append(kpis, demo.KPI{
-			Name: "Power", Value: fmt.Sprintf("%.1f W", rail.Watts),
-			Detail: rail.Name, Status: "ok",
-		})
-	}
-
-	// Neighbors / Clients count (from live RTM_GETNEIGH)
-	if len(snap.Interfaces.Neighbors) > 0 {
-		reach := 0
-		for _, n := range snap.Interfaces.Neighbors {
-			if n.State == "Reachable" || n.State == "Delay" {
-				reach++
-			}
-		}
-		kpis = append(kpis, demo.KPI{
-			Name:   "Neighbors",
-			Value:  fmt.Sprintf("%d", len(snap.Interfaces.Neighbors)),
-			Detail: fmt.Sprintf("%d active · ARP/NDP", reach),
-			Status: "ok",
-		})
-	}
-
-	// Uptime
-	if snap.System.UptimeSeconds != nil {
-		kpis = append(kpis, demo.KPI{
-			Name: "Uptime", Value: system.FormatUptime(*snap.System.UptimeSeconds),
-			Detail: snap.System.OSPrettyName, Status: "ok",
-		})
-	}
-	return kpis
-}
-
 func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
@@ -1825,11 +1763,11 @@ func (p *Provider) scanCounts(image, window string, fn func(context.Context, str
 // maxCountCache bounds cached counts: every running-journal window plus a few archived ones.
 const maxCountCache = 16
 
-func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []demo.Event {
+func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int, since time.Time) []demo.Event {
 	var events []demo.Event
 	var other []demo.Event
 	for _, c := range cfg.Commits {
-		if c.Timestamp.IsZero() {
+		if c.Timestamp.IsZero() || c.Timestamp.Before(since) {
 			continue
 		}
 		desc := fmt.Sprintf("by %s via %s", c.User, c.Source)
@@ -1842,7 +1780,10 @@ func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []
 		})
 	}
 	for _, e := range journal.Entries {
-		if e.Priority > 6 || e.Timestamp.IsZero() {
+		if e.Priority > 6 || e.Timestamp.IsZero() || e.Timestamp.Before(since) {
+			continue
+		}
+		if vyexec.KernelFirewallMessage([]byte(e.Message)) {
 			continue
 		}
 		// Journal array indices change every time a new message arrives.
@@ -2070,7 +2011,7 @@ func journalView(jSnap logs.Snapshot, hasJournal bool, timeline logs.Snapshot, c
 		page.Sections[0].Records = jRecords
 	}
 
-	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, timeline, 40))
+	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, timeline, 40, time.Time{}))
 	return page
 }
 
@@ -2214,13 +2155,14 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 		}
 		return
 	}
-	o.HostSummary = fmt.Sprintf("%d active clients · conntrack endpoints", len(ct.Talkers))
+	talkers := filterOverviewTalkers(ct.Talkers, snap.Interfaces)
+	o.HostSummary = fmt.Sprintf("%d tracked endpoints · conntrack", len(talkers))
 	if ct.AcctEnabled {
 		o.HostSource = "Byte totals for currently tracked flows"
 	} else {
 		o.HostSource = "Flow counts only · byte accounting disabled"
 	}
-	if len(ct.Talkers) == 0 {
+	if len(talkers) == 0 {
 		return
 	}
 	names := p.loadClientNamesCached()
@@ -2228,7 +2170,7 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 	for _, n := range snap.Interfaces.Neighbors {
 		neighByIP[n.IP] = n
 	}
-	for _, tk := range ct.Talkers[:min(len(ct.Talkers), 5)] {
+	for _, tk := range talkers[:min(len(talkers), 5)] {
 		var mac string
 		if n, ok := neighByIP[tk.IP]; ok {
 			mac = n.MAC
@@ -2250,6 +2192,43 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 			Sent:     sent,
 		})
 	}
+}
+
+func filterOverviewTalkers(talkers []probe.ClientTalker, interfaces collect.InterfaceSnapshot) []probe.ClientTalker {
+	local := make(map[netip.Addr]struct{})
+	normalize := func(addr netip.Addr) netip.Addr { return addr.WithZone("").Unmap() }
+	addAddress := func(value string) {
+		if addr, err := netip.ParseAddr(value); err == nil {
+			local[normalize(addr)] = struct{}{}
+			return
+		}
+		if prefix, err := netip.ParsePrefix(value); err == nil {
+			local[normalize(prefix.Addr())] = struct{}{}
+		}
+	}
+	for _, iface := range interfaces.Interfaces {
+		for _, address := range iface.Addresses {
+			addAddress(address.CIDR)
+			addAddress(address.Peer)
+		}
+	}
+	if interfaces.DefaultRoute != nil {
+		addAddress(interfaces.DefaultRoute.Gateway)
+	}
+	if interfaces.DefaultRoute6 != nil {
+		addAddress(interfaces.DefaultRoute6.Gateway)
+	}
+	filtered := make([]probe.ClientTalker, 0, len(talkers))
+	for _, talker := range talkers {
+		addr, err := netip.ParseAddr(talker.IP)
+		if err == nil {
+			if _, isRouter := local[normalize(addr)]; isRouter {
+				continue
+			}
+		}
+		filtered = append(filtered, talker)
+	}
+	return filtered
 }
 
 func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {

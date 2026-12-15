@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -398,9 +399,9 @@ func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
 		}
 		for _, name := range []string{"Memory", "Temperature", "Power"} {
 			found := false
-			for _, kpi := range overview.KPIs {
-				if kpi.Name == name {
-					found = true
+			for _, g := range overview.Clusters {
+				for _, v := range g.Vitals {
+					found = found || v.Title == name
 				}
 			}
 			if found != available {
@@ -612,8 +613,8 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 	}{
 		{
 			path:   "/",
-			want:   []string{"vyos-mono", "Live", "Interfaces", "eth0", "eth3", "pppoe10", "54 °C", "10.8 W", `data-metric="iface:pppoe10"`},
-			forbid: []string{"Demo data", "Example gateway", "demo-router", `data-metric="iface:all"`},
+			want:   []string{"vyos-mono", "Live", "Interfaces", "eth0", "eth3", "pppoe10", "54\u00a0°C", "10.8\u00a0W"},
+			forbid: []string{"Demo data", "Example gateway", "demo-router", `data-metric="iface:`},
 		},
 		{
 			path:   "/interfaces",
@@ -725,8 +726,9 @@ func TestLiveSSEPatchStream(t *testing.T) {
 }
 
 func TestLiveConfigAndLogsPages(t *testing.T) {
+	now := time.Now()
 	store := ring.NewStore(10)
-	store.Record(time.Now(), system.Snapshot{Hostname: "vyos-cfg"}, collect.InterfaceSnapshot{})
+	store.Record(now, system.Snapshot{Hostname: "vyos-cfg"}, collect.InterfaceSnapshot{})
 
 	priorCfg := "interfaces {\n  ethernet eth0 {\n    description \"Old\"\n  }\n}\nsystem {\n  login {\n    user vyos {\n      authentication {\n        encrypted-password \"OLD-SECRET\"\n      }\n    }\n  }\n}\n"
 	activeCfg := "interfaces {\n  ethernet eth0 {\n    description \"New\"\n  }\n}\nsystem {\n  login {\n    user vyos {\n      authentication {\n        encrypted-password \"NEW-SECRET\"\n      }\n    }\n  }\n}\n"
@@ -737,12 +739,14 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 
 	prov := NewProvider(store)
 	prov.ConfigRoot = fstest.MapFS{
-		"config/config.boot":              {Data: []byte(activeCfg)},
-		"config/archive/commits":          {Data: []byte("|1795752057|vyos|cli|Update description|\n|1795751707|root|vyos-boot-config-loader|commit|\n")},
+		"config/config.boot": {Data: []byte(activeCfg)},
+		"config/archive/commits": {Data: fmt.Appendf(nil, "|%d|vyos|cli|Update description|\n|%d|root|vyos-boot-config-loader|commit|\n",
+			now.Add(-time.Hour).Unix(), now.Add(-2*time.Hour).Unix())},
 		"config/archive/config.boot.1.gz": {Data: gzBuf.Bytes()},
 	}
 	prov.JournalFn = func(_ context.Context, _ int, _ string, _ ...string) (logs.Snapshot, error) {
-		return logs.ParseJSONLines([]byte(`{"PRIORITY":"4","__REALTIME_TIMESTAMP":"1795840300000000","_SYSTEMD_UNIT":"kea-dhcp4.service","MESSAGE":"Pool warning"}`+"\n"), time.Now().UTC()), nil
+		return logs.ParseJSONLines(fmt.Appendf(nil, `{"PRIORITY":"4","__REALTIME_TIMESTAMP":"%d","_SYSTEMD_UNIT":"kea-dhcp4.service","MESSAGE":"Pool warning"}`+"\n",
+			now.Add(-time.Minute).UnixMicro()), now.UTC()), nil
 	}
 	prov.JournalPageFn = func(ctx context.Context, q logs.PageQuery) (logs.Page, error) {
 		snap, err := prov.JournalFn(ctx, logs.PageSize, q.Window, q.Sources...)
@@ -769,7 +773,7 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},
 		{"/logs", []string{"kea-dhcp4", "Pool warning", `id="log-sources"`}, []string{"Journal entries per bucket"}},
 		{"/logs?tab=events", []string{"Commit r0", "Pool warning"}, nil},
-		{"/", []string{"Commit r0", "kea-dhcp4"}, nil},
+		{"/", []string{`id="cluster-wan"`}, []string{`id="events"`, "Commit r0"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -920,7 +924,7 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB", "0.7 ms", "0%"}},
+		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB"}},
 		{"/clients", []string{"workstation", "192.168.1.101", "500.0 KiB", "1/1 offloaded"}},
 		{"/clients?tab=neighbors", []string{"workstation", "aa:bb:cc:dd:ee:01"}},
 		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}},
