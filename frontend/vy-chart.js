@@ -163,6 +163,8 @@ class VyChart extends HTMLElement {
       if (this._negative[i]) vals[i] = col.map((v) => v == null ? null : -Math.abs(v))
     })
     this._data = [ts, ...vals]
+    this._padded = { head: false, tail: false }
+    this._frame(Date.now() / 1000)
     this._unit = unit
     // RX/TX pairs keep their fixed order; other series sort by value.
     this._fixedOrder = isMirrored || mode === 'dual' || isSpeed
@@ -484,6 +486,28 @@ class VyChart extends HTMLElement {
     ctx.restore()
   }
 
+  // _frame pads the data with empty points at the start and end of the selected
+  // range, so the time axis always spans the whole range and nothing (not even
+  // zero) is drawn before the first sample or after the last.
+  _frame(now) {
+    this._unframe()
+    const windowSec = Number(this._meta.windowSec)
+    if (!(windowSec > 0)) return
+    const ts = this._data[0]
+    const end = Math.max(now, ts.length ? ts[ts.length - 1] : now)
+    const start = end - windowSec
+    this._end = end
+    this._padded = { head: !(ts.length && ts[0] <= start), tail: !(ts.length && ts[ts.length - 1] >= end) }
+    if (this._padded.head) this._data.forEach((col, s) => col.unshift(s === 0 ? start : null))
+    if (this._padded.tail) this._data.forEach((col, s) => col.push(s === 0 ? end : null))
+  }
+
+  _unframe() {
+    if (this._padded.tail) this._data.forEach((col) => col.pop())
+    if (this._padded.head) this._data.forEach((col) => col.shift())
+    this._padded = { head: false, tail: false }
+  }
+
   _span() {
     const ts = this._data[0]
     return ts.length > 1 ? ts[ts.length - 1] - ts[0] : 0
@@ -558,6 +582,10 @@ class VyChart extends HTMLElement {
       const v = this._data[s][idx]
       if (v != null) rows.push({ s: s - 1, v: Math.abs(v) })
     }
+    if (rows.length === 0) {
+      tip.hidden = true
+      return
+    }
     if (!this._fixedOrder) rows.sort((a, b) => b.v - a.v)
     const time = document.createElement('div')
     time.className = 'vy-tip-time'
@@ -595,8 +623,12 @@ class VyChart extends HTMLElement {
     const ts = Number(tick.ts)
     if (!Number.isFinite(ts)) return
 
+    this._unframe()
     const tsArr = this._data[0]
-    if (tsArr.length > 0 && ts <= tsArr[tsArr.length - 1]) return
+    if (tsArr.length > 0 && ts <= tsArr[tsArr.length - 1]) {
+      this._frame(this._end)
+      return
+    }
 
     tsArr.push(ts)
     for (let s = 1; s < this._data.length; s++) {
@@ -608,19 +640,12 @@ class VyChart extends HTMLElement {
       this._data[s].push(v)
     }
 
-    // Keep sliding window bounded in live mode (and cap historical arrays).
-    const range = this.dataset.range || 'live'
-    const windowSec = this._meta.windowSec || 300
-    if (range === 'live') {
-      const cutoff = ts - windowSec
-      while (tsArr.length > 2 && tsArr[0] < cutoff) {
-        tsArr.shift()
-        for (let s = 1; s < this._data.length; s++) this._data[s].shift()
-      }
-    } else if (tsArr.length > 1200) {
-      tsArr.shift()
-      for (let s = 1; s < this._data.length; s++) this._data[s].shift()
+    // The window slides with the newest sample; older samples leave the chart.
+    const cutoff = ts - (Number(this._meta.windowSec) || 300)
+    while (tsArr.length > 1 && (tsArr[0] < cutoff || tsArr.length > 1200)) {
+      for (let s = 0; s < this._data.length; s++) this._data[s].shift()
     }
+    this._frame(ts)
 
     if (!this._zoomed) {
       this._uplot.setData(this._data, true)

@@ -8,6 +8,7 @@ VERSION := $(or $(VERSION),dev)
 LDFLAGS := -s -w -X github.com/mihakralj/vyview/internal/release.Version=$(VERSION)
 
 check: css
+	npm run test:icons
 	go test ./...
 
 css: icons

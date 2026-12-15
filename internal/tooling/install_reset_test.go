@@ -132,3 +132,19 @@ func TestInstallerResetDataRefusesRingHeldOpenByAnotherProcess(t *testing.T) {
 		t.Fatalf("ring moved although still open: %v", err)
 	}
 }
+
+// Journald names a source after the executable, so a renamed or versioned
+// binary would split vyview's entries across several /logs source cards.
+func TestInstallerUnitsLogAsVyview(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range []string{"PODMAN_UNIT", "PROBE_UNIT", "WEB_UNIT"} {
+		_, body, ok := strings.Cut(string(script), `cat > "$`+unit+`" <<EOF`)
+		body, _, _ = strings.Cut(body, "\nEOF\n")
+		if !ok || !strings.Contains(body, "\nSyslogIdentifier=vyview\n") {
+			t.Errorf("%s does not pin SyslogIdentifier=vyview", unit)
+		}
+	}
+}

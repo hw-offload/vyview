@@ -24,7 +24,7 @@ Toolchain versions are pinned in `mise.toml`.
 ## Boundaries
 
 Always:
-- Keep the web UI read-only by construction: no mutating HTTP endpoints, no write collectors, no shell execution.
+- Keep the web UI read-only by construction: no endpoint that changes router state, no write collectors, no shell execution. The exceptions are `POST /api/preferences`, which writes only the signed-in user's display preferences to vyview's `settings.json` (`docs/architecture/security-and-mcp.md` §1.1), and `POST /api/speedtest/run`, which asks the scheduler for one provider run within its limits (§1); never widen either.
 - Route MCP configuration changes only through VyOS's native `set -> commit-confirm -> save` workflow, audit-logged.
 - Stage changes and present them for review.
 - Deploy the staged tree to the user's AMD64 test router as soon as changes are staged, without waiting to be asked (see Deployment).
@@ -32,7 +32,7 @@ Always:
 Never:
 - Commit or push without an explicit request from the user.
 - Commit secrets, Font Awesome Pro assets (`/icons/pro/`, `/internal/demo/pro_templates/`), tokens, or lab addresses.
-- Hand-edit generated files (`internal/demo/assets/utilities.css`, `dist/`).
+- Hand-edit generated files (`internal/demo/assets/utilities.css`, `internal/demo/templates/icons.html`, `dist/`).
 - Disable dead code with `if (0)`-style guards. Delete it; git keeps the history.
 - Reintroduce a mutating endpoint "temporarily".
 - Call VyOS op-mode/Python wrappers or a shell from collectors. Read the underlying source (netlink, `/proc`, `/sys`, unix sockets); see `docs/architecture/collector-source-map.md`.
@@ -59,7 +59,7 @@ Once changes are staged, deploy them to the user's AMD64 test router without wai
 
 - Build the exact staged tree, never the working tree: export it with `git checkout-index -a --prefix=<tmp>/`, then run the linux/amd64 `go build` line of `release-binaries` in `<tmp>` (skip its `css` prerequisite) with `$(LDFLAGS)` expanded for `VERSION=<last tag>+tree.<12-hex tree id>`; the export has no `.git`, so it would otherwise report `dev`. Generated assets are tracked, so regenerate them with `make css` and stage them first.
 - The build is static, `-trimpath` and reproducible under the pinned toolchain. If its SHA-256 equals the digest already running on the router, the staged tree is already deployed: say so instead of redeploying.
-- Upload over SSH, compare SHA-256 before and after install, and install as `vyview-tree-<12-hex tree id>` in `/usr/local/lib/vyview-amd64-preview/`. Keep the previous binaries as rollback.
+- Upload over SSH, compare SHA-256 before and after install, and install as `vyview-tree-<12-hex tree id>` in `/usr/local/lib/vyview-amd64-preview/`. Keep the previous binaries as rollback. Run every unit with `SyslogIdentifier=vyview` so the journal does not split vyview into one `/logs` source per build.
 - Preflight the live dashboard on a scratch loopback port, then replace only the transient `vyview-native-preview-*` web units, recreating each with its existing flags and hardening (non-root user, `ProtectSystem=strict`, `NoNewPrivileges`, `UMask=0077`, `MemoryMax`). Leave the probe unit and the permanent VyOS configuration alone. Do not set a runtime deadline on any preview unit. Keep `BindsTo` and `After` from HTTPS to login and from login to probe.
 - Deploy only the live dashboard. It listens on loopback or a private UNIX socket and is published, without SSH tunnels, by a router-local TLS proxy unit bound to the router's LAN and Tailscale addresses, never WAN. The proxy admits only LAN and Tailscale source ranges, and the router firewall must admit its port only from LAN and Tailscale: verify the input or local-zone rules, and where they do not restrict it, add an nftables guard started and removed with the proxy unit rather than changing permanent VyOS configuration. Password login (`-auth vyos`) is served only through that proxy.
 - Verify before reporting: every running process's `/proc/<pid>/exe` digest equals the build, each unit answers its HTTP checks, and for auth changes a synthetic sign-in succeeds against a throwaway fake probe with random credentials. Never use real passwords or create router accounts.
@@ -78,5 +78,5 @@ Once changes are staged, deploy them to the user's AMD64 test router without wai
 - Backend: `cmd/vyview`, `internal/` (collectors, ring storage, SSE, auth and dashboard).
 - Frontend and design: `docs/ui/design-system.md`, `docs/ui/information-architecture.md`, `docs/ui/pages/`.
 - Architecture: `docs/architecture/`. Roadmap: `docs/roadmap.md`.
-- Icons: Carbon SVG subset via `make icons`; see `docs/ui/design-system.md` and `docs/ui/visual-asset-inventory.md`.
+- Icons: one Carbon-style SVG source per semantic ID in `icons/` (workflow in `icons/README.md`), built into the sprite by `make icons`; rules in `docs/ui/design-system.md`.
 - Installer: `scripts/install.sh`.

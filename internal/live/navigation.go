@@ -12,7 +12,7 @@ var (
 		{ID: "history", Title: "History", Columns: []string{"Timestamp", "User", "Source", "Comment"}},
 	}
 	logSections = []demo.Section{
-		{ID: "journal", Title: "Journal", Columns: []string{"Timestamp", "Unit", "Message"}},
+		{ID: "journal", Title: "Journal", Root: true, Columns: []string{"Timestamp", "Unit", "Message"}},
 		{ID: "events", Title: "Timeline", Columns: []string{"Timestamp", "Category", "Detail"}},
 	}
 	hostSections = []demo.Section{
@@ -38,7 +38,7 @@ var (
 )
 
 func wanSections(probes []demo.Section, hasWAN bool) []demo.Section {
-	sections := append([]demo.Section{{ID: "vitals", Title: "Vitals"}, bandwidthHeader}, probes...)
+	sections := append([]demo.Section{{ID: "vitals", Title: "Vitals", Root: true}, bandwidthHeader}, probes...)
 	if hasWAN {
 		sections = append(sections, demo.Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}})
 	}

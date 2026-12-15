@@ -15,6 +15,11 @@ test('mobile navigation opens Configuration without switching modes', async ({ p
   await tree.click()
   await page.getByRole('dialog').getByRole('link', { name: 'configuration', exact: true }).click()
   await expect(page.getByRole('main').getByRole('heading', { name: 'Saved configuration tree' })).toBeVisible()
+  await tree.click()
+  const tools = page.getByRole('dialog').getByRole('list', { name: 'Dashboard tools' })
+  expect((await tools.getByRole('link').allTextContents()).slice(0, 2)).toEqual(['configuration', 'ai diagnostics'])
+  await tools.getByRole('link', { name: 'ai diagnostics', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'AI Diagnostics' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
@@ -118,7 +123,7 @@ test('rail places lenses before operational sections and opens the selected sect
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(rail.locator('> a, > .nav-dock > a').locator('.nav-label')).toHaveText(
-    ['overview', 'wan', 'hosts', 'log', 'container', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'settings'])
+    ['overview', 'wan', 'hosts', 'logs', 'container', 'firewall', 'interfaces', 'protocols', 'qos', 'service', 'system', 'configuration', 'ai diagnostics', 'settings'])
   await expect(rail.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
   await expect(rail.getByRole('link', { name: 'wireguard' })).toHaveCount(0)
   await expect(rail.getByRole('link', { name: 'Links' })).toHaveCount(0)
@@ -171,6 +176,14 @@ test('expanded rail separates roots and children by size and indentation', async
     expect(guide).toBeLessThanOrEqual(9)
     expect(indicator).toBeCloseTo(guide, 0)
   }
+  const wan = named('wan').and(rail.locator('[data-branch-link]'))
+  await expect(wan).not.toHaveAttribute('aria-current', 'page')
+  await wan.click()
+  await expect(page).toHaveURL(/\/internet$/)
+  await expect(page.locator('#wan-vitals')).toBeVisible()
+  await expect(wan).toHaveAttribute('aria-current', 'page')
+  await expect(rail.locator('.nav-sub [aria-current="page"]')).toHaveCount(0)
+  await expect(rail.getByRole('link', { name: 'Vitals', exact: true })).toHaveCount(0)
 })
 
 const guideAlignment = link => link.evaluate(a => {
@@ -245,14 +258,13 @@ test('a collapsed root discloses smaller, named child icons in place', async ({ 
   await expect(page).toHaveURL(/\/nat$/)
   const bandwidth = rail.getByRole('link', { name: 'Bandwidth', exact: true })
   await expect(bandwidth.locator('use')).toHaveAttribute('href', '#icon-bandwidth')
-  await expect(rail.getByRole('link', { name: 'Vitals', exact: true }).locator('use')).toHaveAttribute('href', '#icon-health')
+  await expect(rail.getByRole('link', { name: 'Vitals', exact: true })).toHaveCount(0)
   await bandwidth.click()
   await expect(page).toHaveURL(/\/internet\?tab=bandwidth$/)
   await expect(bandwidth).toHaveAttribute('aria-current', 'page')
-  await rail.getByRole('button', { name: 'settings', exact: true }).click()
-  await expect(page).toHaveURL(/\/internet\?tab=bandwidth$/)
   await rail.getByRole('link', { name: 'ai diagnostics', exact: true }).click()
   await expect(page).toHaveURL(/\/ai-diagnostics$/)
+  await expect(rail.getByRole('link', { name: 'ai diagnostics', exact: true })).toHaveAttribute('aria-current', 'page')
   await rail.getByRole('link', { name: 'overview', exact: true }).click()
   await expect(page).toHaveURL(/\/$/)
 })
@@ -305,28 +317,32 @@ const railGeometry = async page => {
   })
 }
 
-test('rail docks Configuration above Settings in the bottom corner like an activity bar', async ({ page }) => {
+test('rail groups Configuration and AI Diagnostics after System and docks Settings alone', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  for (const route of ['/', '/settings', '/ai-diagnostics', '/tree?node=interfaces', '/config']) {
+  const rail = page.getByRole('navigation', { name: 'Main navigation' })
+  const dock = rail.locator('.nav-dock')
+  for (const route of ['/', '/settings', '/ai-diagnostics', '/system', '/config']) {
     await page.goto(route)
     const { byLabel: at, dockBottom: bottom } = await railGeometry(page)
-    if (['/settings', '/ai-diagnostics'].includes(route)) {
-      const last = await page.locator('.nav-dock').getByRole('link', { name: 'ai diagnostics' }).boundingBox()
-      expect(Math.abs(last.y + last.height - bottom), route).toBeLessThanOrEqual(1)
-    } else {
-      expect(Math.abs(at.settings.bottom - bottom), route).toBeLessThanOrEqual(1)
+    await expect(dock.getByRole('link')).toHaveText(['settings'])
+    await expect(dock).toHaveCSS('border-top-width', '0px')
+    await expect(rail.locator('.nav-divider + a[title="configuration"]')).toBeVisible()
+    if (route === '/system') {
+      await expect(rail.locator('#rail-children-system.nav-open + .nav-divider + a[title="configuration"]')).toBeVisible()
     }
+    expect(Math.abs(at.settings.bottom - bottom), route).toBeLessThanOrEqual(1)
     if (route === '/config') {
-      await expect(page.locator('.nav-dock').getByRole('link', { name: 'Tree', exact: true })).toBeVisible()
-      expect(at.configuration.bottom).toBeLessThan(at.settings.top)
+      const tree = rail.locator('#rail-children-configuration').getByRole('link', { name: 'Tree', exact: true })
+      await expect(tree).toBeVisible()
+      expect((await tree.boundingBox()).y).toBeGreaterThanOrEqual(at.configuration.bottom)
     } else {
-      expect(Math.abs(at.configuration.bottom - at.settings.top), route).toBeLessThanOrEqual(1)
+      expect(Math.abs(at.configuration.bottom - at['ai diagnostics'].top), route).toBeLessThanOrEqual(1)
     }
     expect(at.overview.top, route).toBeLessThan(120)
-    await page.locator('.rail > nav').evaluate(nav => { nav.scrollTop = nav.scrollHeight })
+    expect(at.system.bottom, route).toBeLessThan(at.configuration.top)
+    await rail.evaluate(nav => { nav.scrollTop = nav.scrollHeight })
     const scrolled = (await railGeometry(page)).byLabel
-    expect(scrolled.system.bottom, route).toBeLessThanOrEqual(scrolled.configuration.top)
-    expect(scrolled.configuration.top, route).toBeCloseTo(at.configuration.top, 0)
+    expect(scrolled['ai diagnostics'].bottom, route).toBeLessThanOrEqual(scrolled.settings.top)
   }
   await page.getByRole('button', { name: 'Toggle sidebar' }).click()
   const collapsed = await railGeometry(page)
@@ -370,28 +386,31 @@ test('rail is as narrow as its widest word allows, with equal gaps beside icon a
   expect((await railGeometry(page)).iconLefts).toEqual(home.iconLefts)
 })
 
-test('rail keeps the docked pair visible while the top cluster scrolls on short windows', async ({ page }) => {
+test('rail keeps Settings visible while the rest of the rail scrolls on short windows', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/tree?node=interfaces')
   await page.setViewportSize({ width: 1280, height: 420 })
   const before = await railGeometry(page)
-  expect(before.byLabel.settings.bottom).toBeLessThanOrEqual(420)
-  expect(Math.abs(before.byLabel.configuration.bottom - before.byLabel.settings.top)).toBeLessThanOrEqual(1)
   await page.getByRole('navigation', { name: 'Main navigation' }).evaluate(nav => { nav.scrollTop = nav.scrollHeight })
   const after = await railGeometry(page)
-  expect(after.byLabel.settings.bottom).toBeLessThanOrEqual(420)
-  expect(after.byLabel.system.bottom).toBeLessThanOrEqual(after.byLabel.configuration.top + 1)
+  expect(before.byLabel.settings.bottom).toBeCloseTo(before.dockBottom, 0)
+  expect(after.byLabel.settings.bottom).toBeCloseTo(after.dockBottom, 0)
+  expect(after.byLabel.configuration.top).toBeLessThan(before.byLabel.configuration.top)
+  expect(after.byLabel['ai diagnostics'].bottom).toBeLessThanOrEqual(after.byLabel.settings.top)
 })
 
-test('Settings links to AI Diagnostics and stays highlighted there', async ({ page }) => {
+test('Settings and AI Diagnostics are separate root destinations', async ({ page }) => {
   await page.goto('/settings')
-  const cards = page.getByRole('main').locator('section.card')
-  const [prefs, tools] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()])
-  expect(tools.y - (prefs.y + prefs.height)).toBeGreaterThanOrEqual(12)
-  await page.getByRole('main').getByRole('link', { name: 'ai diagnostics' }).click()
-  await expect(page).toHaveURL(/\/ai-diagnostics/)
   const rail = page.getByRole('navigation', { name: 'Main navigation' })
-  await expect(rail.getByRole('link', { name: 'settings', exact: true })).toHaveClass(/nav-section-active/)
+  const settings = rail.getByRole('link', { name: 'settings', exact: true })
+  const ai = rail.getByRole('link', { name: 'ai diagnostics', exact: true })
+  await expect(settings).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('main').getByRole('link', { name: 'ai diagnostics' })).toHaveCount(0)
+  await expect(rail.getByRole('link', { name: 'preferences', exact: true })).toHaveCount(0)
+  await ai.click()
+  await expect(page).toHaveURL(/\/ai-diagnostics$/)
+  await expect(ai).toHaveAttribute('aria-current', 'page')
+  await expect(settings).not.toHaveAttribute('aria-current', 'page')
 })
 
 test('interfaces support filtering, counter shortcuts, data ranges and reading details', async ({ page, context }) => {

@@ -12,7 +12,7 @@ import (
 
 var lenses = []Destination{
 	{"/", "Overview", "icon-overview"}, {"/internet", "WAN", "icon-internet"},
-	{"/clients", "Hosts", "icon-clients"}, {"/logs", "Log", "icon-logs"},
+	{"/clients", "Hosts", "icon-clients"}, {"/logs", "Logs", "icon-logs"},
 }
 
 // These map existing operational views, not the inventory of configuration roots.
@@ -101,7 +101,9 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 		}
 		var tabs []Tab
 		for _, sec := range meta.RootSections[p] {
-			tabs = append(tabs, Tab{Title: sec.Title, Href: link(p, "tab", sec.ID), Icon: subviewIcon(sec.ID)})
+			if !sec.Root {
+				tabs = append(tabs, Tab{Title: sec.Title, Href: link(p, "tab", sec.ID), Icon: subviewIcon(sec.ID)})
+			}
 		}
 		return tabs
 	}
@@ -225,26 +227,31 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 			s.Rail = append(s.Rail, entry)
 		}
 	}
-	s.Rail = append(s.Rail, NavSection{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", Dock: true, Subviews: rootViews("/config")})
-	for _, p := range []string{"/config", "/health", "/ai-diagnostics", "/search", "/settings"} {
+	tools := []NavSection{{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", DividerBefore: true, Subviews: rootViews("/config")}}
+	if d, ok := items["/ai-diagnostics"]; ok {
+		tools = append(tools, NavSection{Title: strings.ToLower(d.Title), Icon: d.Icon, Href: link(d.Path), Primary: route == d.Path})
+	}
+	afterSystem := len(s.Rail)
+	if i := slices.IndexFunc(s.Rail, func(entry NavSection) bool { return entry.TreeRoot && entry.Title == "system" }); i >= 0 {
+		afterSystem = i + 1
+	}
+	s.Rail = slices.Insert(s.Rail, afterSystem, tools...)
+	for _, p := range []string{"/config", "/ai-diagnostics", "/health", "/search", "/settings"} {
 		if p == "/search" {
 			s.Tools = append(s.Tools, NavItem{Title: "search", Href: s.SearchURL})
 		} else if d, ok := items[p]; ok {
 			s.Tools = append(s.Tools, NavItem{Title: strings.ToLower(d.Title), Href: link(p), Current: route == p})
 		}
 	}
-	settings := route == "/settings" || route == "/ai-diagnostics"
-	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Current: settings, Open: settings, Dock: true, Items: []NavItem{
-		{Title: "preferences", Href: link("/settings"), Icon: "icon-settings", Current: route == "/settings"},
-		{Title: "ai diagnostics", Href: link("/ai-diagnostics"), Icon: items["/ai-diagnostics"].Icon, Current: route == "/ai-diagnostics"},
-	}})
+	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Primary: route == "/settings", Dock: true})
 }
 
 // A deep link can open a page (such as Health) without a corresponding rail root.
-func (s *Shell) placeSubviews(route, href string, views []Tab) {
+func (s *Shell) placeSubviews(route, href string, views []Tab, landing bool) {
 	for i := range s.Rail {
 		if s.Rail[i].Primary || s.Rail[i].Current {
 			s.Rail[i].Subviews = views
+			s.Rail[i].Landing = landing && s.Rail[i].Primary
 			return
 		}
 	}
@@ -255,7 +262,7 @@ func (s *Shell) placeSubviews(route, href string, views []Tab) {
 			break
 		}
 	}
-	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Subviews: views}
+	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Landing: landing, Subviews: views}
 }
 
 func subviewIcon(id string) string {

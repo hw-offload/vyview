@@ -12,8 +12,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -266,7 +270,7 @@ func TestLiveHardwareSensors(t *testing.T) {
 	p := NewProvider(store)
 	p.Probe = probe.NewClient(sock)
 	p.ConfigRoot = fstest.MapFS{}
-	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
+	p.JournalFn = func(context.Context, int, string, ...string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	dp, dpOK := p.loadDataplaneCached(ctx)
@@ -375,7 +379,7 @@ func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
 	store := ring.NewStore(10)
 	p := NewProvider(store)
 	p.ConfigRoot = fstest.MapFS{}
-	p.JournalFn = func(context.Context, int, string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
+	p.JournalFn = func(context.Context, int, string, ...string) (logs.Snapshot, error) { return logs.Snapshot{}, nil }
 	handler, err := demo.HandlerWithProvider(p)
 	if err != nil {
 		t.Fatal(err)
@@ -737,8 +741,15 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		"config/archive/commits":          {Data: []byte("|1795752057|vyos|cli|Update description|\n|1795751707|root|vyos-boot-config-loader|commit|\n")},
 		"config/archive/config.boot.1.gz": {Data: gzBuf.Bytes()},
 	}
-	prov.JournalFn = func(_ context.Context, _ int, _ string) (logs.Snapshot, error) {
+	prov.JournalFn = func(_ context.Context, _ int, _ string, _ ...string) (logs.Snapshot, error) {
 		return logs.ParseJSONLines([]byte(`{"PRIORITY":"4","__REALTIME_TIMESTAMP":"1795840300000000","_SYSTEMD_UNIT":"kea-dhcp4.service","MESSAGE":"Pool warning"}`+"\n"), time.Now().UTC()), nil
+	}
+	prov.JournalPageFn = func(ctx context.Context, q logs.PageQuery) (logs.Page, error) {
+		snap, err := prov.JournalFn(ctx, logs.PageSize, q.Window, q.Sources...)
+		return logs.Page{Entries: snap.Entries}, err
+	}
+	prov.JournalCountFn = func(context.Context, string, string) (logs.Counts, error) {
+		return logs.Counts{Sources: []logs.SourceCounts{{Name: "kea-dhcp4", Levels: [8]int{4: 1}}}}, nil
 	}
 
 	handler, err := demo.HandlerWithProvider(prov)
@@ -756,7 +767,7 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		{"/config?tab=set", []string{"set interfaces ethernet eth0 description", "\n\nset system login user vyos authentication encrypted-password", "[REDACTED]"}, []string{"NEW-SECRET", `id="records-title"`}},
 		{"/config?tab=diff", []string{"Old", "New", "•••••• (changed)"}, []string{"NEW-SECRET", "OLD-SECRET"}},
 		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},
-		{"/logs", []string{"kea-dhcp4", "Pool warning", "Journal entries per bucket"}, nil},
+		{"/logs", []string{"kea-dhcp4", "Pool warning", `id="log-sources"`}, []string{"Journal entries per bucket"}},
 		{"/logs?tab=events", []string{"Commit r0", "Pool warning"}, nil},
 		{"/", []string{"Commit r0", "kea-dhcp4"}, nil},
 	} {
@@ -915,7 +926,9 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}},
 		{"/diagnostics?tab=targets", []string{"Default gateway", "DNS resolver", "Upstream internet", "ICMP"}},
 		{"/diagnostics?tab=history", []string{"WAN connectivity check", "GW 0.7 ms"}},
-		{"/api/series?metric=diag:rtt&range=live", []string{`"metric":"diag:rtt"`, `"unit":"ms"`, `"Gateway"`, `"Upstream"`, `"DNS"`}},
+		{"/api/series?metric=diag:rtt&range=live", []string{`"metric":"diag:rtt"`, `"unit":"ms"`, `"windowSec":300`, `"Gateway"`, `"Upstream"`, `"DNS"`}},
+		// The chart spans the selected range even though the probe history is short.
+		{"/api/series?metric=diag:rtt&range=24h", []string{`"windowSec":86400`, `"values":[[0.7]`}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -1061,5 +1074,191 @@ vpn {
 				}
 			}
 		})
+	}
+}
+
+func TestLiveLogsPageCountsOncePerWindowAndFiltersSources(t *testing.T) {
+	prov := NewProvider(ring.NewStore(10))
+	prov.ConfigRoot = fstest.MapFS{}
+	var tails []logs.PageQuery
+	prov.JournalPageFn = func(_ context.Context, q logs.PageQuery) (logs.Page, error) {
+		tails = append(tails, q)
+		return logs.Page{}, nil
+	}
+	scans := map[string]int{}
+	prov.JournalCountFn = func(_ context.Context, _, window string) (logs.Counts, error) {
+		scans[window]++
+		return logs.Counts{Window: window, Partial: window == "7d", Sources: []logs.SourceCounts{
+			{Name: "kernel", Levels: [8]int{4: 3}}, {Name: logs.OtherSources, Levels: [8]int{6: 2}},
+		}}, nil
+	}
+	waitForCounts(t, prov, "10m")
+	for range 2 {
+		page, err := prov.LogsPage(context.Background(), logs.PageQuery{Window: "10m", Priority: 4, Sources: []string{"kernel", "sshd"}}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := page.LogSummary
+		if got == nil || got.Query.Window != "10m" || len(got.Sources) != 2 || !got.Sources[0].Selectable || got.Sources[1].Selectable || got.Note != "" {
+			t.Fatalf("summary = %+v", got)
+		}
+		if got.Scope != "Newest 0 entries from kernel, sshd in the last 10 min." {
+			t.Fatalf("scope = %q", got.Scope)
+		}
+		if page.Series["journal"] != nil {
+			t.Fatal("journal volume chart is still built")
+		}
+	}
+	if scans["10m"] != 1 {
+		t.Fatalf("10m scans = %d, want 1 cached scan", scans["10m"])
+	}
+	if len(tails) != 1 || tails[0].Window != "10m" || tails[0].Priority != 4 || !slices.Equal(tails[0].Sources, []string{"kernel", "sshd"}) {
+		t.Fatalf("journal tails = %v, want the 10m window filtered to kernel and sshd", tails)
+	}
+	waitForCounts(t, prov, "7d")
+	if page, _ := prov.LogsPage(context.Background(), logs.PageQuery{Window: "7d", Priority: 7}, ""); !strings.Contains(page.LogSummary.Note, "lower bounds") {
+		t.Fatalf("partial 7d note = %q", page.LogSummary.Note)
+	}
+	if _, err := prov.LogsPage(context.Background(), logs.PageQuery{Window: "30d", Priority: 7}, ""); err == nil {
+		t.Fatal("30d window accepted")
+	}
+}
+
+// waitForCounts starts the window's background scan and waits until its counts are cached.
+func waitForCounts(t *testing.T, prov *Provider, window string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, _, pending := prov.countsFor("", window); !pending {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s counts are still pending", window)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestLiveLogsCountsLoadInBackground(t *testing.T) {
+	prov := NewProvider(ring.NewStore(10))
+	prov.ConfigRoot = fstest.MapFS{}
+	prov.JournalPageFn = func(context.Context, logs.PageQuery) (logs.Page, error) { return logs.Page{}, nil }
+	release := make(chan struct{})
+	var scans atomic.Int32
+	prov.JournalCountFn = func(_ context.Context, _, window string) (logs.Counts, error) {
+		scans.Add(1)
+		<-release
+		return logs.Counts{Window: window, Sources: []logs.SourceCounts{{Name: "kernel", Levels: [8]int{6: int(scans.Load())}}}}, nil
+	}
+	q := logs.PageQuery{Window: "7d", Priority: 7}
+	for range 3 {
+		done := make(chan demo.Page, 1)
+		go func() {
+			page, _ := prov.LogsPage(context.Background(), q, "")
+			done <- page
+		}()
+		select {
+		case page := <-done:
+			if !page.LogSummary.Pending || len(page.LogSummary.Sources) != 0 {
+				t.Fatalf("summary while scanning = %+v, want pending without counts", page.LogSummary)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("LogsPage waited for the journal count scan")
+		}
+	}
+	close(release)
+	waitForCounts(t, prov, "7d")
+	if scans.Load() != 1 {
+		t.Fatalf("scans = %d, want concurrent requests to share one", scans.Load())
+	}
+	page, _ := prov.LogsPage(context.Background(), q, "")
+	if page.LogSummary.Pending || len(page.LogSummary.Sources) != 1 {
+		t.Fatalf("summary after scan = %+v", page.LogSummary)
+	}
+
+	prov.cacheMu.Lock()
+	c := prov.countCache["|7d"]
+	c.at = c.at.Add(-time.Hour)
+	prov.countCache["|7d"] = c
+	prov.cacheMu.Unlock()
+	page, _ = prov.LogsPage(context.Background(), q, "")
+	if page.LogSummary.Pending || page.LogSummary.Sources[0].Levels[6] != 1 {
+		t.Fatalf("stale summary = %+v, want the previous counts while refreshing", page.LogSummary)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		prov.cacheMu.Lock()
+		refreshed := prov.countCache["|7d"].counts.Sources[0].Levels[6] == 2
+		prov.cacheMu.Unlock()
+		if refreshed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stale counts were not refreshed in the background")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestLiveLogsReadAnArchivedImageJournal(t *testing.T) {
+	prov := NewProvider(ring.NewStore(10))
+	prov.ConfigRoot = fstest.MapFS{}
+	end := time.Date(2026, 10, 27, 20, 48, 37, 0, time.UTC)
+	prov.JournalImagesFn = func() []logs.Image { return []logs.Image{{Name: "y"}} }
+	var pages []logs.PageQuery
+	prov.JournalPageFn = func(_ context.Context, q logs.PageQuery) (logs.Page, error) {
+		pages = append(pages, q)
+		if q.Image != "" {
+			return logs.Page{End: end}, nil
+		}
+		return logs.Page{}, nil
+	}
+	var counted []string
+	var mu sync.Mutex
+	prov.JournalCountFn = func(_ context.Context, image, window string) (logs.Counts, error) {
+		mu.Lock()
+		counted = append(counted, image+"|"+window)
+		mu.Unlock()
+		return logs.Counts{Window: window, Sources: []logs.SourceCounts{{Name: "sshd", Levels: [8]int{6: len(image)}}}}, nil
+	}
+	running := logs.PageQuery{Window: "1h", Priority: 7}
+	archived := logs.PageQuery{Window: "1h", Priority: 7, Image: "y"}
+	if _, err := prov.LogsPage(context.Background(), running, ""); err != nil {
+		t.Fatal(err)
+	}
+	page, err := prov.LogsPage(context.Background(), archived, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[1].Image != "y" {
+		t.Fatalf("journal queries = %+v, want the archived page read rather than served from the running cache", pages)
+	}
+	if !reflect.DeepEqual(page.LogSummary.Images, []logs.Image{{Name: "y"}}) {
+		t.Fatalf("images = %+v", page.LogSummary.Images)
+	}
+	if want := "Newest 0 entries from all sources in the last 1 h of image y, which ended 2026-10-27 20:48:37 UTC."; page.LogSummary.Scope != want {
+		t.Fatalf("scope = %q\nwant    %q", page.LogSummary.Scope, want)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		counts, _, pending := prov.countsFor("y", "1h")
+		if !pending {
+			if len(counts.Sources) != 1 || counts.Sources[0].Levels[6] != 1 {
+				t.Fatalf("archived counts = %+v, want the image's own scan", counts)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("archived counts are still pending")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	if !slices.Contains(counted, "y|1h") || !slices.Contains(counted, "|1h") {
+		t.Fatalf("count scans = %v, want one per image", counted)
+	}
+	mu.Unlock()
+	if _, err := prov.LogsPage(context.Background(), logs.PageQuery{Window: "1h", Priority: 7, Image: "gone"}, ""); !errors.Is(err, demo.ErrNotFound) {
+		t.Fatalf("unknown image err = %v, want not found", err)
 	}
 }

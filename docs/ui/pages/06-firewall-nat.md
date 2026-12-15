@@ -20,6 +20,21 @@ Presents VyOS `nftables` policies in a familiar **FortiGate / OPNsense policy-ta
 
 ---
 
+## Policy-Reading Guardrails
+
+The views show the policy the router evaluates, in the order it evaluates it ([Firewall GUI Blueprint Analysis](../../reviews/firewall-gui-blueprint-analysis.md)):
+
+- **Effective policy by default.** Rules VyOS generates, such as `global-options state-policy` rules, zone jump rules, and each chain's default action, appear as labelled rows (`generated`) at their evaluation position, joined from the nftables ruleset. They are never hidden behind a toggle; a collapsed group states how many generated rows it holds.
+- **Order honesty.** No grouping, filter or sort hides first-match order. Groups other than chain cover only contiguous runs; a group that resumes later repeats its header. Any sort other than evaluation order shows a `not evaluation order` notice and keeps the rule number visible.
+- **Explicit router zone and posture.** The zone matrix shows the `local-zone` as its own row and column, labelled as the router itself. Each cell and chain header states its default action with symbol and text. Above `12` zones, the matrix becomes a filterable zone-pair list using the same `?zone=` state.
+- **Resolvable groups.** A group's drawer flattens nested `include` groups and shows the path to each member. Dynamic and domain groups show the members present in their nftables sets, with the read time. Where-used covers every configuration path that references the group, including NAT, policy routes and zones; a group is marked unused only when that scan is complete for the current saved configuration.
+- **NAT packet order.** Wherever filter and NAT rules appear together, including explain-this-drop, a packet-order cue shows DNAT (prerouting) before the filter and SNAT (postrouting) after it. Addresses carry `pre-NAT` or `post-NAT` labels: forward and input rules match the translated destination and the original source.
+- **Advisory analysis.** Rules fully covered by an earlier rule are marked `shadowed`, and rules that duplicate one are marked `redundant`, with a plain-language reason naming the earlier rule. When the outcome depends on runtime state such as conntrack, dynamic sets or interface groups, the marker says `cannot tell`. The same applies to NAT rules. Markers never imply an action.
+- **Plain-language rows.** Each rule has a one-line summary beside its technical columns, for example `Allow TCP 443 from LAN to web-servers, new connections`. Disabled rules stay in place, dimmed and labelled `disabled`.
+- **Log to rule.** A firewall log line links to its rule row; returning from the rule or the log keeps the table's scroll, filters and selection (URL state). A rule's drawer lists its recent log lines when the rule logs.
+
+---
+
 ## Data Sources & Cadence
 
 - **Rule & default-policy counters:** `google/nftables` netlink (`vyview-probe`) joined to VyOS rules by comment/handle every `5 s`. History capped at top `120` rules + pinned rules.

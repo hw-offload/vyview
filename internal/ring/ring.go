@@ -571,7 +571,7 @@ func (s *Store) InterfaceSeriesRange(name, rangeID string, buckets int) []Series
 	s.mu.RUnlock()
 
 	if rf != nil && buckets >= 2 {
-		dur := rangeDuration(rangeID)
+		dur := RangeDuration(rangeID)
 		now := time.Now().UTC()
 		if name == "all" {
 			tsP, rxP, txP := readPersistedTotal(rf, physNames, now.Add(-dur), now, buckets)
@@ -617,7 +617,7 @@ func (s *Store) CPUSeriesRange(rangeID string, buckets int) (labels []string, to
 	s.mu.RUnlock()
 
 	if rf != nil && buckets >= 2 {
-		dur := rangeDuration(rangeID)
+		dur := RangeDuration(rangeID)
 		now := time.Now().UTC()
 		keys := []string{"sys:cpu:total_pct"}
 		for c := 0; c < nCores; c++ {
@@ -743,7 +743,7 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 	if s.hasSnapshot && s.latestTS.After(now.Add(-5*time.Second)) {
 		now = s.latestTS.UTC()
 	}
-	dur := rangeDuration(rangeID)
+	dur := RangeDuration(rangeID)
 	windowSec := int(dur.Seconds())
 	since := now.Add(-dur)
 
@@ -981,7 +981,8 @@ func capTwoSeries(ts, a, b []float64, limit int) ([]float64, []float64, []float6
 	return outTS, outA, outB
 }
 
-func rangeDuration(rangeID string) time.Duration {
+// RangeDuration is the time span a chart range ID covers.
+func RangeDuration(rangeID string) time.Duration {
 	switch rangeID {
 	case "live":
 		return 5 * time.Minute

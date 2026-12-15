@@ -211,9 +211,19 @@
         ? 'No backed dashboard view for this installed command. Copy it for the router CLI.'
         : 'No backed dashboard view for this installed path. Copy the path for CLI help.')
       const line = make('code', result.text)
-      const button = make('button', 'Copy command')
+      const button = make('button', '')
       button.type = 'button'
+      button.className = 'copy-icon-btn'
+      button.title = 'Copy command'
+      button.setAttribute('aria-label', 'Copy command')
       button.dataset.copy = result.text
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      icon.setAttribute('aria-hidden', 'true')
+      icon.setAttribute('focusable', 'false')
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+      use.setAttribute('href', '#icon-copy')
+      icon.append(use)
+      button.prepend(icon)
       item(line)
       item(button)
       remember(result.text)
