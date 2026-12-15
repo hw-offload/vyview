@@ -112,13 +112,16 @@ test('editor exports are cleaned into themeable original artwork', (t) => {
   fs.writeFileSync(exported, `<?xml version="1.0" encoding="UTF-8"?>
 <!-- Generator: editor -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32px" height="32px" viewBox="0 0 32 32" version="1.1">
-  <title>sfp</title><defs/><g id="Layer_1" class="cls"><rect x="4" y="8" width="24" height="16" style="fill:#161616"/></g>
+  <title>sfp</title><style>.cls > rect { fill: none; stroke: #161616 }</style>
+  <g id="Layer_1" class="cls"><rect x="4" y="8" width="24" height="16"/></g>
 </svg>`)
   assert.throws(() => icons.importFile('icon-sfp', exported, { base }), /--author/)
   icons.importFile('icon-sfp', exported, { base, author: 'vyview contributors' })
   const text = fs.readFileSync(path.join(base, 'icons/sfp.svg'), 'utf8')
   assert.equal(icons.parse(text, 'sfp').children.length > 0, true)
-  assert.doesNotMatch(text, /#161616|id=|class=|width="32px"/)
+  assert.match(text, /fill="none"/)
+  assert.match(text, /stroke="currentColor"/)
+  assert.doesNotMatch(text, /#161616|id=|class=|width="32px"|<title|<style/)
   assert.deepEqual(icons.readManifest(path.join(base, 'icons'))['icon-sfp'], { origin: 'original', author: 'vyview contributors', license: 'Apache-2.0' })
   icons.build({ base })
   assert.match(fs.readFileSync(path.join(base, 'internal/demo/templates/icons.html'), 'utf8'), /Original vyview artwork, Apache-2.0: icon-sfp/)

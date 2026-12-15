@@ -227,19 +227,23 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 			s.Rail = append(s.Rail, entry)
 		}
 	}
-	s.Rail = append(s.Rail, NavSection{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", Dock: true, Subviews: rootViews("/config")})
-	for _, p := range []string{"/config", "/health", "/ai-diagnostics", "/search", "/settings"} {
+	tools := []NavSection{{Title: "configuration", Icon: "icon-configuration", Href: link("/config"), Primary: route == "/config", DividerBefore: true, Subviews: rootViews("/config")}}
+	if d, ok := items["/ai-diagnostics"]; ok {
+		tools = append(tools, NavSection{Title: strings.ToLower(d.Title), Icon: d.Icon, Href: link(d.Path), Primary: route == d.Path})
+	}
+	afterSystem := len(s.Rail)
+	if i := slices.IndexFunc(s.Rail, func(entry NavSection) bool { return entry.TreeRoot && entry.Title == "system" }); i >= 0 {
+		afterSystem = i + 1
+	}
+	s.Rail = slices.Insert(s.Rail, afterSystem, tools...)
+	for _, p := range []string{"/config", "/ai-diagnostics", "/health", "/search", "/settings"} {
 		if p == "/search" {
 			s.Tools = append(s.Tools, NavItem{Title: "search", Href: s.SearchURL})
 		} else if d, ok := items[p]; ok {
 			s.Tools = append(s.Tools, NavItem{Title: strings.ToLower(d.Title), Href: link(p), Current: route == p})
 		}
 	}
-	settings := route == "/settings" || route == "/ai-diagnostics"
-	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Current: settings, Open: settings, Dock: true, Items: []NavItem{
-		{Title: "preferences", Href: link("/settings"), Icon: "icon-settings", Current: route == "/settings"},
-		{Title: "ai diagnostics", Href: link("/ai-diagnostics"), Icon: items["/ai-diagnostics"].Icon, Current: route == "/ai-diagnostics"},
-	}})
+	s.Rail = append(s.Rail, NavSection{Title: "settings", Href: link("/settings"), Icon: "icon-settings", Primary: route == "/settings", Dock: true})
 }
 
 // A deep link can open a page (such as Health) without a corresponding rail root.

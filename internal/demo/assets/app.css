@@ -391,11 +391,6 @@ html[data-rail="collapsed"] .app {
   --child-padding: 20px;
 }
 
-.nav-dock .section-views {
-  max-height: 28dvh;
-  overflow-y: auto;
-}
-
 .compact-views {
   display: none;
   margin-bottom: 16px;
@@ -433,7 +428,6 @@ html[data-rail="collapsed"] .app {
   bottom: 0;
   margin-top: auto;
   background: var(--rail);
-  border-top: 1px solid var(--border);
 }
 
 .tree-index {
@@ -1187,6 +1181,16 @@ h3 {
   background: var(--surface);
   color: var(--text);
   border-bottom-color: var(--accent);
+}
+
+/* Cumulative threshold: every level up to the chosen one reads as included. */
+.log-priorities a.included {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.log-priorities a.included:not([aria-current]) {
+  border-bottom-color: var(--border-strong);
 }
 
 .alert {
@@ -2492,6 +2496,11 @@ footer {
     text-align: center;
   }
 
+  .log-priorities {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
   .analytics .card-heading {
     align-items: flex-start;
     flex-direction: column;
@@ -3432,18 +3441,9 @@ a.bw-name:hover {
   height: 100%;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--unknown);
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
-}
-
-.log-card.tone-warning {
-  border-left-color: var(--warn);
-}
-
-.log-card.tone-critical {
-  border-left-color: var(--crit);
 }
 
 a.log-card:hover {
@@ -3481,7 +3481,7 @@ a.log-card[aria-current] {
 
 .log-card-counts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -3494,21 +3494,86 @@ a.log-card[aria-current] {
 .log-card-counts strong {
   font-size: 16px;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
-.log-card-label,
-.log-card-detail {
+.log-card-label {
   color: var(--muted);
   font-size: 11px;
 }
 
-.tone-warning .log-count-warning strong {
+.log-card [data-log-count="warning"] strong {
   color: var(--warn);
 }
 
-.tone-critical .log-count-other strong {
+.log-card :is([data-log-count="emerg"], [data-log-count="alert"], [data-log-count="crit"], [data-log-count="err"]) strong {
   color: var(--crit);
+}
+
+/* Journal picker: the running image or an archived image's persistent journal. */
+.log-images {
+  position: relative;
+}
+
+.log-images summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-images[open] summary {
+  background: var(--surface);
+  border-bottom-color: var(--accent);
+}
+
+.log-images nav {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+
+.log-images ul {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+
+.log-images a {
+  display: block;
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: var(--type-small);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.log-images a:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+}
+
+.log-images a[aria-current] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.log-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .log-windows a {

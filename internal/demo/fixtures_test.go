@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
 
@@ -55,10 +59,19 @@ func (Fixtures) Overview(_ context.Context, rangeID, scenario string) (Overview,
 	return Fixture(rangeID, scenario)
 }
 
+var fixtureCountScans sync.Map
+
+var fixtureImages = []logs.Image{
+	{Name: "2026.09.01-0034-rolling", LastWrite: time.Date(2026, 10, 27, 20, 48, 0, 0, time.UTC)},
+	{Name: "2026.06.24-0045-rolling", LastWrite: time.Date(2026, 6, 28, 17, 24, 0, 0, time.UTC)},
+}
+
+const fixtureCountScan = 800 * time.Millisecond
+
 // LogsPage scales an hourly per-source profile to window and keeps the journal
 // rows written by sources, matching live /logs.
-func (f Fixtures) LogsPage(ctx context.Context, window string, sources []string, scenario string) (Page, error) {
-	scale := map[string][2]int{"1m": {1, 60}, "10m": {1, 6}, "1h": {1, 1}, "24h": {24, 1}, "7d": {168, 1}}[window]
+func (f Fixtures) LogsPage(ctx context.Context, q logs.PageQuery, scenario string) (Page, error) {
+	scale := map[string][2]int{"1m": {1, 60}, "10m": {1, 6}, "1h": {1, 1}, "24h": {24, 1}, "7d": {168, 1}}[q.Window]
 	if scale[0] == 0 {
 		return Page{}, ErrNotFound
 	}
@@ -67,26 +80,80 @@ func (f Fixtures) LogsPage(ctx context.Context, window string, sources []string,
 		return Page{}, err
 	}
 	n := func(perHour int) int { return perHour * scale[0] / scale[1] }
-	summary := &LogSummary{Window: window, Selected: sources}
-	for _, src := range []LogSource{
-		{Name: "kea-dhcp4", Error: 1, Warning: 2, Info: 40},
-		{Name: "kernel", Warning: 310, Info: 96, Debug: 540},
-		{Name: "wireguard", Warning: 4, Info: 12},
-		{Name: "pdns-recursor", Info: 58, Debug: 20},
-		{Name: "sshd", Info: 6},
+	summary := &LogSummary{Query: q}
+	// The normal 7 d example mimics a live cold scan: counts arrive shortly
+	// after the first request while the journal table renders immediately.
+	if q.Window == "7d" && scenario == "normal" {
+		started, _ := fixtureCountScans.LoadOrStore(q.Window, time.Now())
+		summary.Pending = time.Since(started.(time.Time)) < fixtureCountScan
+	}
+	for _, src := range []logs.SourceCounts{
+		{Name: "kea-dhcp4", Levels: [8]int{3: 1, 4: 2, 6: 40}},
+		{Name: "kernel", Levels: [8]int{4: 8, 5: 12, 6: 96, 7: 540}},
+		{Name: logs.KernelFirewallSource, Levels: [8]int{4: 302}},
+		{Name: "wireguard", Levels: [8]int{4: 4, 6: 12}},
+		{Name: "pdns-recursor", Levels: [8]int{6: 58, 7: 20}},
+		{Name: "sshd", Levels: [8]int{6: 6}},
 	} {
-		src.Critical, src.Error, src.Warning, src.Info, src.Debug = n(src.Critical), n(src.Error), n(src.Warning), n(src.Info), n(src.Debug)
-		src.Selectable = true
-		summary.Sources = append(summary.Sources, src)
+		for i, count := range src.Levels {
+			src.Levels[i] = n(count)
+		}
+		if src.Total() > 0 && scenario != "unavailable" && !summary.Pending {
+			summary.Sources = append(summary.Sources, LogSource{SourceCounts: src, Selectable: true})
+		}
+	}
+	summary.Images = fixtureImages
+	if q.Image != "" && !slices.ContainsFunc(fixtureImages, func(i logs.Image) bool { return i.Name == q.Image }) {
+		return Page{}, ErrNotFound
 	}
 	page.LogSummary = summary
 	journal := &page.Sections[0]
-	journal.Records = slices.DeleteFunc(slices.Clone(journal.Records), func(r Record) bool {
-		return len(sources) > 0 && !slices.Contains(sources, r.Values[1])
+	records := slices.Clone(journal.Records)
+	if scenario == "normal" {
+		for i := range 203 {
+			p := logs.Priorities[i%len(logs.Priorities)]
+			message := fmt.Sprintf("Example journal entry %03d", i+1)
+			records = append(records, row(fmt.Sprintf("log-%03d", i+1), "kernel", p.Label, message, "", "14:00", "kernel", message))
+		}
+		for i, message := range []string{
+			"[ipv4-NAM-INT-LOC-99-D]IN=eth1 OUT= SRC=192.168.1.194 DST=255.255.255.255 PROTO=UDP DPT=59387",
+			"[ipv4-NAM-EXT-LOC-40-A]IN=eth0 OUT= SRC=203.0.113.9 DST=198.51.100.2 PROTO=ICMP TYPE=8",
+		} {
+			records = append(records, row(fmt.Sprintf("fw-%d", i+1), "kernel", "Warning", message, "", "14:00", "kernel", message))
+		}
+	}
+	records = slices.DeleteFunc(records, func(r Record) bool {
+		source := r.Values[1]
+		if strings.HasPrefix(r.Values[2], "[ipv") {
+			source = logs.KernelFirewallSource
+		}
+		if len(q.Sources) > 0 && !slices.Contains(q.Sources, source) {
+			return true
+		}
+		return !slices.ContainsFunc(logs.Priorities[:q.Priority+1], func(p struct{ Keyword, Label string }) bool { return p.Label == r.Status })
 	})
+	start := 0
+	for _, cursor := range []string{q.Older, q.Newer} {
+		if raw, ok := strings.CutPrefix(cursor, "i="); ok {
+			if i, err := strconv.Atoi(raw); err == nil && i >= 0 && i < len(records) {
+				start = i
+			}
+		}
+	}
+	end := min(start+logs.PageSize, len(records))
+	journal.Records = records[start:end]
+	if start > 0 {
+		summary.Newer = fmt.Sprintf("i=%d", max(0, start-logs.PageSize))
+	}
+	if end < len(records) {
+		summary.Older = fmt.Sprintf("i=%d", end)
+	}
 	scope := "all sources"
-	if len(sources) > 0 {
-		scope = strings.Join(sources, ", ")
+	if len(q.Sources) > 0 {
+		scope = strings.Join(q.Sources, ", ")
+	}
+	if q.Image != "" {
+		scope += " of image " + q.Image
 	}
 	summary.Scope = fmt.Sprintf("Newest %s from %s in this example journal.", CountNoun(len(journal.Records), "entry", "entries"), scope)
 	return page, nil
@@ -403,7 +470,7 @@ func fixturePages() map[string]Page {
 			}},
 		}},
 		"/logs": {Title: "Logs & Events", Description: "Filter the captured example journal or browse correlated events. No live stream.", Source: "Journal and event fixtures", Sections: []Section{
-			{ID: "journal", Title: "Journal snapshot", Columns: []string{"Time", "Unit", "Message"}, Records: []Record{
+			{ID: "journal", Title: "Journal snapshot", Root: true, Columns: []string{"Time", "Unit", "Message"}, Records: []Record{
 				row("wg-stale", "WireGuard peer stale", "Warning", "Example handshake warning for phone-peer.", "/vpn/wireguard", "18:41", "wireguard", "Handshake older than threshold"),
 				row("dhcp-pool", "DHCP pool threshold", "Warning", "Example lease pool utilization exceeded 90%.", "/services", "17:02", "kea-dhcp4", "91% allocated"),
 				row("wan-link", "WAN link recovered", "Info", "Example link returned after 4 seconds.", "/interfaces/eth0", "14:58", "kernel", "eth0 carrier restored"),

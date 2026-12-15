@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 // Entry represents a single parsed systemd journal record.
 type Entry struct {
+	Cursor    string
 	Timestamp time.Time
 	TimeLabel string
 	ShortTime string
@@ -25,6 +27,78 @@ type Entry struct {
 	Source    string // SYSLOG_IDENTIFIER as written; the key of SourceCounts
 	Message   string
 	Related   string // deep link into vyview (e.g. /interfaces/eth0, /system)
+}
+
+// Priorities follow syslog's numeric ordering, most urgent first.
+var Priorities = [...]struct{ Keyword, Label string }{
+	{"emerg", "Emergency"}, {"alert", "Alert"}, {"crit", "Critical"}, {"err", "Error"},
+	{"warning", "Warning"}, {"notice", "Notice"}, {"info", "Info"}, {"debug", "Debug"},
+}
+
+const PageSize = 100
+
+type PageQuery struct {
+	Window, Older, Newer string
+	Priority             int
+	Sources              []string
+	// Image reads an archived image's journal instead of the running one.
+	Image string
+}
+
+type Page struct {
+	Entries      []Entry
+	Older, Newer string
+	// End is the archived image's last entry; windows end there. Zero for the running journal.
+	End time.Time
+}
+
+// CollectPage reads one bounded page plus a lookahead entry in the requested direction.
+func CollectPage(ctx context.Context, q PageQuery) (Page, error) {
+	cursor, older := q.Newer, q.Older != ""
+	if older {
+		cursor = q.Older
+	}
+	filter, ids, err := pageSelection(q.Sources)
+	if err != nil {
+		return Page{}, err
+	}
+	scope, err := ImageScope(ctx, q.Image)
+	if err != nil {
+		return Page{}, err
+	}
+	raw, err := vyexec.RunJournalPage(ctx, scope, PageSize+1, q.Window, q.Priority, cursor, older, filter, ids...)
+	if err != nil {
+		return Page{}, err
+	}
+	entries := decodeJournalEntries(raw, time.Now().UTC(), true)
+	if !older {
+		slices.Reverse(entries)
+	}
+	page := journalPage(entries, q)
+	page.End = scope.End
+	return page, nil
+}
+
+func journalPage(entries []Entry, q PageQuery) Page {
+	more := len(entries) > PageSize
+	if more {
+		if q.Newer != "" {
+			entries = entries[len(entries)-PageSize:]
+		} else {
+			entries = entries[:PageSize]
+		}
+	}
+	p := Page{Entries: entries}
+	if len(entries) == 0 {
+		return p
+	}
+	if q.Older != "" || q.Newer != "" && more {
+		p.Newer = entries[0].Cursor
+	}
+	if q.Newer != "" || more {
+		p.Older = entries[len(entries)-1].Cursor
+	}
+	return p
 }
 
 // Snapshot holds recent journal entries and a 7-bucket volume histogram.
@@ -44,9 +118,7 @@ func Collect(ctx context.Context, lines int, rangeID string, identifiers ...stri
 	return ParseJSONLines(raw, time.Now().UTC()), nil
 }
 
-// ParseJSONLines decodes newline-delimited `journalctl -o json` output into
-// newest-first Entry records and a 7-bucket count histogram.
-func ParseJSONLines(raw []byte, now time.Time) Snapshot {
+func decodeJournalEntries(raw []byte, now time.Time, includeEmptyMessages bool) []Entry {
 	var parsed []Entry
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
@@ -60,7 +132,7 @@ func ParseJSONLines(raw []byte, now time.Time) Snapshot {
 			continue
 		}
 		msg := extractString(fields["MESSAGE"])
-		if msg == "" {
+		if msg == "" && !includeEmptyMessages {
 			continue
 		}
 		prio := 6
@@ -84,6 +156,7 @@ func ParseJSONLines(raw []byte, now time.Time) Snapshot {
 		)
 		sev, st := mapPriority(prio)
 		parsed = append(parsed, Entry{
+			Cursor:    extractString(fields["__CURSOR"]),
 			Timestamp: ts,
 			TimeLabel: ts.Format("2006-01-02 15:04:05 UTC"),
 			ShortTime: ts.Format("15:04:05"),
@@ -96,7 +169,13 @@ func ParseJSONLines(raw []byte, now time.Time) Snapshot {
 			Related:   inferRelatedLink(unit, msg),
 		})
 	}
+	return parsed
+}
 
+// ParseJSONLines decodes newline-delimited `journalctl -o json` output into
+// newest-first Entry records and a 7-bucket count histogram.
+func ParseJSONLines(raw []byte, now time.Time) Snapshot {
+	parsed := decodeJournalEntries(raw, now, false)
 	// Build 7-bucket histogram spanning oldest..newest entry.
 	buckets := make([]int, 7)
 	errWarn := 0

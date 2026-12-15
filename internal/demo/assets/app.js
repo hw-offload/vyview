@@ -247,8 +247,11 @@ const initColumnChooser = () => {
 }
 initColumnChooser()
 
-const replay = document.querySelector('[data-replay]')
-if (replay) {
+let stopReplay = () => {}
+function initReplay() {
+  stopReplay()
+  const replay = document.querySelector('[data-replay]')
+  if (!replay) return
   const play = replay.querySelector('[data-replay-play]')
   const reset = replay.querySelector('[data-replay-reset]')
   const status = replay.querySelector('[data-replay-status]')
@@ -256,6 +259,7 @@ if (replay) {
   entries[0].parentElement.append(...entries)
   let index = 0
   let timer = null
+  stopReplay = () => window.clearInterval(timer)
   const stop = (message) => {
     window.clearInterval(timer)
     timer = null
@@ -287,6 +291,7 @@ if (replay) {
     entries.forEach((entry) => { entry.hidden = true })
   })
 }
+initReplay()
 
 // Sections rendered as placeholders fetch their data once the page is shown.
 // A fragment marked data-async-refresh="<seconds>" is fetched again after that delay.
@@ -357,19 +362,103 @@ const loadAsyncSections = () => {
 }
 loadAsyncSections()
 
+if (document.querySelector('#log-sources')) {
+  const main = document.querySelector('#main')
+  let pending
+  let countPoll
+  // A cold count scan renders a placeholder; refetch only the cards until it finishes.
+  const pollCounts = (attempt = 0) => {
+    clearTimeout(countPoll)
+    if (!main.querySelector('[data-log-pending]') || attempt >= 90) return
+    const href = window.location.href
+    countPoll = setTimeout(async () => {
+      try {
+        const response = await fetch(href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+        if (!response.ok || response.redirected) throw new Error(`HTTP ${response.status}`)
+        const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('#log-sources')
+        const current = main.querySelector('#log-sources')
+        if (pending || href !== window.location.href || !next || !current) return
+        if (!next.querySelector('[data-log-pending]')) {
+          const focused = document.activeElement?.closest('#log-sources') ? document.activeElement.dataset.logNav : ''
+          current.replaceWith(next)
+          if (focused) main.querySelector(`[data-log-nav="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
+        }
+      } catch {
+        // Keep the placeholder and try again.
+      }
+      pollCounts(attempt + 1)
+    }, attempt < 5 ? 600 : 1500)
+  }
+  const loadLogs = async (url, focus, push = true) => {
+    clearTimeout(countPoll)
+    pending?.abort()
+    const request = new AbortController()
+    pending = request
+    main.setAttribute('aria-busy', 'true')
+    document.dispatchEvent(new CustomEvent('vyview:log-navigation', { detail: true }))
+    try {
+      const response = await fetch(url, { signal: request.signal })
+      if (response.redirected) {
+        window.location.assign(response.url)
+        return
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('#main')
+      if (!next?.querySelector('#log-sources')) throw new Error('Missing journal view')
+      if (request.signal.aborted) return
+      main.replaceChildren(...next.childNodes)
+      initReplay()
+      if (push && url.href !== window.location.href) history.pushState(null, '', url)
+      if (focus) {
+        const replacement = main.querySelector(`[data-log-nav="${CSS.escape(focus)}"]`) || main.querySelector('.log-priorities [aria-current]')
+        replacement?.focus({ preventScroll: true })
+      }
+    } catch (error) {
+      if (request.signal.aborted) return
+      if (!push) {
+        window.location.reload()
+        return
+      }
+      const notice = main.querySelector('[data-log-error]')
+      notice.hidden = false
+      notice.textContent = 'Could not update the journal. Try the filter again.'
+    } finally {
+      if (pending === request) {
+        pending = null
+        main.removeAttribute('aria-busy')
+        document.dispatchEvent(new CustomEvent('vyview:log-navigation', { detail: false }))
+        pollCounts()
+      }
+    }
+  }
+  main.addEventListener('click', event => {
+    const link = event.target.closest('a[data-log-nav]')
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    loadLogs(new URL(link.href), link.dataset.logNav)
+  })
+  main.addEventListener('submit', event => {
+    if (!event.target.matches('[data-log-form]')) return
+    event.preventDefault()
+    const url = new URL(event.target.action)
+    for (const [key, value] of new FormData(event.target)) {
+      if (value) url.searchParams.set(key, value)
+    }
+    loadLogs(url, event.submitter?.dataset.logNav)
+  })
+  window.addEventListener('popstate', () => loadLogs(new URL(window.location.href), '', false))
+  pollCounts()
+}
+
 // Real-time SSE fragment updates in live router mode (strict CSP, zero eval).
 if (document.body.dataset.live === 'true' && typeof EventSource === 'function') {
   const path = window.location.pathname
   if (path !== '/settings' && path !== '/search' && path !== '/ai-diagnostics') {
     const main = document.getElementById('main')
     const badge = document.querySelector('[data-live-badge]')
-    const params = new URLSearchParams(window.location.search)
-    params.set('path', path)
-    const reconnectURL = '/events?' + params.toString()
-    params.set('skip_init', '1')
-    const initialURL = '/events?' + params.toString()
     let es = null
     let initialConnect = true
+    let navigatingLogs = false
 
     const setBadge = (label, ok) => {
       if (!badge) return
@@ -445,10 +534,13 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
     }
 
     const connect = () => {
-      if (es || document.hidden || !main) return
-      const url = initialConnect ? initialURL : reconnectURL
+      if (es || document.hidden || !main || navigatingLogs) return
+      const params = new URLSearchParams(window.location.search)
+      params.set('path', path)
+      if (initialConnect) params.set('skip_init', '1')
       initialConnect = false
-      es = new EventSource(url)
+      const stream = new EventSource('/events?' + params.toString())
+      es = stream
       es.addEventListener('open', () => setBadge('Live', true))
       es.addEventListener('error', () => setBadge('Reconnecting…', false))
       es.addEventListener('tick', (event) => {
@@ -458,6 +550,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         } catch {}
       })
       es.addEventListener('patch', (event) => {
+        if (es !== stream) return
         let payload
         try {
           payload = JSON.parse(event.data)
@@ -529,6 +622,14 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       es = null
     }
 
+    document.addEventListener('vyview:log-navigation', event => {
+      navigatingLogs = event.detail
+      if (navigatingLogs) disconnect()
+      else {
+        initialConnect = true
+        connect()
+      }
+    })
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) disconnect()
       else connect()

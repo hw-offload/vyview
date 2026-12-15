@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	vyexec "github.com/mihakralj/vyview/internal/exec"
+	"github.com/mihakralj/vyview/internal/logs"
 	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/vyosconfig"
 )
@@ -25,7 +27,7 @@ type Provider interface {
 // LogsProvider is optionally implemented by providers whose /logs page counts
 // journal entries per source over a window and filters the journal by source.
 type LogsProvider interface {
-	LogsPage(ctx context.Context, window string, sources []string, scenario string) (Page, error)
+	LogsPage(ctx context.Context, query logs.PageQuery, scenario string) (Page, error)
 }
 
 // LogWindows are the /logs counting windows in display order; DefaultLogWindow is preselected.
@@ -40,18 +42,19 @@ const (
 
 // LogSummary is the per-source severity count behind the /logs source cards.
 type LogSummary struct {
-	Window   string
-	Sources  []LogSource
-	Selected []string // sources the journal table is filtered to; empty = all
-	Note     string   // shown when counts are unavailable or partial
-	Scope    string   // what the journal table holds, e.g. "Newest 150 entries from kernel in the last 1 h."
+	Query        logs.PageQuery
+	Sources      []LogSource
+	Images       []logs.Image // archived images whose journal can be read instead
+	Note         string       // shown when counts are unavailable or partial
+	Pending      bool         // counts are still being scanned in the background
+	Scope        string
+	Older, Newer string
 }
 
 // LogSource counts one journal source's entries in the window by severity.
 type LogSource struct {
-	Name                                  string
-	Critical, Error, Warning, Info, Debug int
-	Selectable                            bool // false for folded remainders that cannot be filtered on
+	logs.SourceCounts
+	Selectable bool
 }
 
 // ShellMeta describes the router identity and available navigation sources.
@@ -331,6 +334,7 @@ type NavSection struct {
 	Open              bool
 	Dock              bool // pinned to the bottom corner of the rail, below the scrolling sections
 	TreeRoot          bool
+	DividerBefore     bool
 	Items             []NavItem
 	Subviews          []Tab
 	Landing           bool // Primary and showing the root's own content, so no subview is current
@@ -458,7 +462,6 @@ type PageView struct {
 	Selected                       *Record
 	Related, Close                 string
 	Options                        []NavItem
-	ToolLinks                      []NavItem
 	Chart                          *SeriesView
 	Heatmap                        *HeatmapView
 	Visual                         []VisualMark
@@ -491,20 +494,40 @@ type PageView struct {
 
 // LogCardsView is the /logs window switch and the source cards that toggle the journal filter.
 type LogCardsView struct {
-	Window, Sources string // current query values, carried by the filter form
-	Windows         []NavItem
-	Cards           []LogCard
-	Clear, Note     string
-	Scope           string
+	Window, Sources      string
+	Priority             int
+	Priorities           []LogPriority
+	Windows              []NavItem
+	Cards                []LogCard
+	Images               []LogImage // running image first, then archived images
+	Image                string     // label of the journal being read
+	Clear, Note          string
+	Pending              string // window label while its counts are scanned
+	Scope                string
+	Older, Newer, Latest string
+}
+
+// LogImage selects whose journal /logs reads; Name is "running" for the booted image.
+type LogImage struct {
+	Name, Title, Href string
+	Current           bool
+}
+
+type LogPriority struct {
+	Number                int
+	Keyword, Label, Count string
+	Exact                 string
+	Href                  string
+	Current, Included     bool
 }
 
 type LogCard struct {
 	LogSource
-	Href                         string
-	Selected                     bool
-	Tone                         string // worst severity present: critical, warning or info
-	InfoText, WarningText, Other string
-	OtherDetail                  string // breakdown of Other by severity, empty when Other is zero
+	Label    string
+	Href     string
+	Selected bool
+	Tone     string
+	Counts   []LogPriority
 }
 
 type VisualMark struct{ Name, Value, Href string }
@@ -598,7 +621,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	v.Columns = selectedTab.Columns
 	v.TabNote = page.TabNotes[v.TabID]
 	if page.LogSummary != nil && v.TabID == "journal" {
-		v.LogCards = logCardsView(page.LogSummary, link, page.Path)
+		v.LogCards = logCardsView(page.LogSummary, link, page.Path, query)
 	}
 	if page.Path == "/config" && v.TabID == "set" && shared.Node != "" {
 		v.AllSetURL = viewURLMode(shared.Live, page.Path, scenario, rangeID, "tab", "set", "scoutTheme", theme)
@@ -805,11 +828,6 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		return 0
 	})
 	if page.Path == "/settings" {
-		for _, tool := range shared.Tools {
-			if tool.Title == "ai diagnostics" {
-				v.ToolLinks = append(v.ToolLinks, tool)
-			}
-		}
 		if !shared.Live {
 			for _, candidate := range []string{"normal", "warning", "unavailable"} {
 				v.Options = append(v.Options, NavItem{Title: candidate + " scenario",
@@ -956,6 +974,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 
 // appendLogScope keeps the /logs window and source filter on links that do not set them.
 func appendLogScope(pairs []string, summary *LogSummary) []string {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i] == "tab" && pairs[i+1] == "events" {
+			return pairs
+		}
+	}
 	has := func(key string) bool {
 		for i := 0; i+1 < len(pairs); i += 2 {
 			if pairs[i] == key {
@@ -964,68 +987,156 @@ func appendLogScope(pairs []string, summary *LogSummary) []string {
 		}
 		return false
 	}
-	if !has("window") && summary.Window != DefaultLogWindow {
-		pairs = append(pairs, "window", summary.Window)
+	if !has("window") && summary.Query.Window != DefaultLogWindow {
+		pairs = append(pairs, "window", summary.Query.Window)
+	}
+	if !has("image") {
+		pairs = append(pairs, "image", summary.Query.Image)
 	}
 	if !has("sources") {
-		pairs = append(pairs, "sources", strings.Join(summary.Selected, ","))
+		pairs = append(pairs, "sources", strings.Join(summary.Query.Sources, ","))
+	}
+	if !has("priority") && summary.Query.Priority != 7 {
+		pairs = append(pairs, "priority", strconv.Itoa(summary.Query.Priority))
+	}
+	if !has("older") && !has("newer") {
+		pairs = append(pairs, "older", summary.Query.Older, "newer", summary.Query.Newer)
 	}
 	return pairs
 }
 
-func logCardsView(summary *LogSummary, link func(string, ...string) string, path string) *LogCardsView {
-	out := &LogCardsView{Window: summary.Window, Sources: strings.Join(summary.Selected, ","), Note: summary.Note, Scope: summary.Scope}
-	for _, w := range LogWindows {
-		// An empty sources value would be dropped, so pass the current one explicitly.
-		out.Windows = append(out.Windows, NavItem{Title: w.Label, Href: link(path, "tab", "journal", "window", w.ID, "sources", out.Sources),
-			Current: w.ID == summary.Window})
+// toggleLogSource adds or removes name from the selected sources. Firewall
+// lines are read with a grep that would hide every source but kernel, so
+// kernel-firewall pairs only with kernel and selecting either side of that
+// boundary drops the other.
+func toggleLogSource(selected []string, name string) []string {
+	if slices.Contains(selected, name) {
+		return slices.DeleteFunc(slices.Clone(selected), func(s string) bool { return s == name })
 	}
-	sources := summary.Sources
-	for _, name := range summary.Selected {
+	next := slices.Clone(selected)
+	switch {
+	case name == logs.KernelFirewallSource:
+		next = slices.DeleteFunc(next, func(s string) bool { return s != vyexec.KernelIdentifier })
+	case name != vyexec.KernelIdentifier && !slices.Contains(next, vyexec.KernelIdentifier):
+		next = slices.DeleteFunc(next, func(s string) bool { return s == logs.KernelFirewallSource })
+	}
+	return append(next, name)
+}
+
+func logCardsView(summary *LogSummary, link func(string, ...string) string, path string, query url.Values) *LogCardsView {
+	q := summary.Query
+	out := &LogCardsView{Window: q.Window, Sources: strings.Join(q.Sources, ","), Priority: q.Priority, Note: summary.Note, Scope: summary.Scope}
+	filter := func(pairs ...string) string {
+		return link(path, append(pairs, "q", query.Get("q"), "sort", query.Get("sort"))...)
+	}
+	for i, priority := range logs.Priorities {
+		value := strconv.Itoa(i)
+		if i == len(logs.Priorities)-1 {
+			value = ""
+		}
+		out.Priorities = append(out.Priorities, LogPriority{
+			Number: i, Keyword: priority.Keyword, Label: priority.Label,
+			Href: filter("priority", value, "older", ""), Current: i == q.Priority, Included: i <= q.Priority,
+		})
+	}
+	for _, w := range LogWindows {
+		out.Windows = append(out.Windows, NavItem{Title: w.Label, Href: filter("window", w.ID, "older", ""), Current: w.ID == q.Window})
+		if summary.Pending && w.ID == q.Window {
+			out.Pending = w.Label
+		}
+	}
+	sources := slices.Clone(summary.Sources)
+	for _, name := range q.Sources {
 		if !slices.ContainsFunc(sources, func(s LogSource) bool { return s.Name == name }) {
-			sources = append(sources, LogSource{Name: name, Selectable: true})
+			sources = append(sources, LogSource{SourceCounts: logs.SourceCounts{Name: name}, Selectable: true})
 		}
 	}
 	for _, src := range sources {
-		card := LogCard{LogSource: src, Selected: slices.Contains(summary.Selected, src.Name), Tone: "info",
-			InfoText: groupDigits(src.Info), WarningText: groupDigits(src.Warning), Other: groupDigits(src.Critical + src.Error + src.Debug)}
-		switch {
-		case src.Critical+src.Error > 0:
-			card.Tone = "critical"
-		case src.Warning > 0:
-			card.Tone = "warning"
+		// Cards count only the levels the priority filter includes.
+		for i := q.Priority + 1; i < len(src.Levels); i++ {
+			src.Levels[i] = 0
 		}
-		var detail []string
-		for _, part := range []struct {
-			n     int
-			label string
-		}{{src.Critical, "critical"}, {src.Error, "error"}, {src.Debug, "debug"}} {
-			if part.n > 0 {
-				detail = append(detail, groupDigits(part.n)+" "+part.label)
-			}
+		card := LogCard{LogSource: src, Selected: slices.Contains(q.Sources, src.Name), Tone: "info"}
+		if src.Total() == 0 && !card.Selected {
+			continue
 		}
-		card.OtherDetail = strings.Join(detail, " · ")
-		if src.Selectable {
-			next := slices.DeleteFunc(slices.Clone(summary.Selected), func(name string) bool { return name == src.Name })
-			if !card.Selected && len(next) < MaxLogSources {
-				next = append(next, src.Name)
-			}
-			card.Href = logSourcesLink(link, path, next)
+		card.Tone, card.Counts = levelCounts(src.Levels, out.Priorities)
+		if src.Selectable && (card.Selected || len(q.Sources) < MaxLogSources) {
+			card.Href = filter("sources", strings.Join(toggleLogSource(q.Sources, src.Name), ","), "older", "")
 		}
 		out.Cards = append(out.Cards, card)
 	}
-	if len(summary.Selected) > 0 {
-		out.Clear = logSourcesLink(link, path, nil)
+	out.Image = "Running image"
+	if len(summary.Images) > 0 || q.Image != "" {
+		out.Images = append(out.Images, LogImage{Name: "running", Title: "Running image", Href: filter("image", "", "older", ""), Current: q.Image == ""})
+		for _, image := range summary.Images {
+			title := image.Name
+			if !image.LastWrite.IsZero() {
+				title += " · " + image.LastWrite.Format("Jan 2, 2006")
+			}
+			out.Images = append(out.Images, LogImage{Name: image.Name, Title: title, Href: filter("image", image.Name, "older", ""), Current: image.Name == q.Image})
+		}
+		if q.Image != "" {
+			out.Image = q.Image
+		}
+	}
+	if len(q.Sources) > 0 {
+		out.Clear = filter("sources", "", "older", "")
+	}
+	if summary.Older != "" {
+		out.Older = filter("older", summary.Older)
+	}
+	if summary.Newer != "" {
+		out.Newer = filter("newer", summary.Newer)
+	}
+	if q.Older != "" || q.Newer != "" {
+		out.Latest = filter("older", "")
 	}
 	return out
 }
 
-func logSourcesLink(link func(string, ...string) string, path string, sources []string) string {
-	href := link(path, "tab", "journal", "sources", strings.Join(sources, ","))
-	return href + "#log-sources"
+// levelCounts returns the tone and the non-zero compact counts of one card.
+func levelCounts(levels [8]int, priorities []LogPriority) (string, []LogPriority) {
+	tone := "info"
+	switch {
+	case levels[0]+levels[1]+levels[2]+levels[3] > 0:
+		tone = "critical"
+	case levels[4] > 0:
+		tone = "warning"
+	}
+	var counts []LogPriority
+	for i, n := range levels {
+		if n > 0 {
+			level := priorities[i]
+			level.Count = compactCount(n)
+			level.Exact = groupDigits(n)
+			counts = append(counts, level)
+		}
+	}
+	return tone, counts
 }
 
 // groupDigits renders n with thin-space thousands separators, e.g. 1 069 999.
+// compactCount keeps card counts on one short line: 940, 9.4k, 294k, 1.3M.
+func compactCount(n int) string {
+	format := func(tenths int, unit string) string {
+		if tenths%10 == 0 || tenths >= 1000 {
+			return strconv.Itoa((tenths+5)/10) + unit
+		}
+		return strconv.Itoa(tenths/10) + "." + strconv.Itoa(tenths%10) + unit
+	}
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case (n+500)/1000 < 1000:
+		if tenths := (n + 50) / 100; tenths < 1000 {
+			return format(tenths, "k")
+		}
+		return strconv.Itoa((n+500)/1000) + "k"
+	}
+	return format((n+50_000)/100_000, "M")
+}
+
 func groupDigits(n int) string {
 	digits := strconv.Itoa(n)
 	if n < 0 || len(digits) <= 3 {

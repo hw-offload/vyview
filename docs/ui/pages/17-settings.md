@@ -1,6 +1,8 @@
 # Settings
 
 > **Primary Question:** *"How should vyview display themes, units, timezones, and what are its active thresholds, retention, and integrations?"* · **Route:** `/settings`
+>
+> **Reached from:** `settings` at the bottom of the activity rail or in More on mobile.
 
 ---
 
@@ -9,7 +11,6 @@
 Preferences belonging strictly to vyview itself (never VyOS router configuration), organized into **separate labelled controls** (WCAG 2.2 AA, consistent capitalization — never mixing independent settings inside one tab bar):
 
 - **Appearance:** Theme is a labelled dropdown (`Dark` / `Light` / `System`), applied on selection; System follows the device's appearance. Without JavaScript, an Apply theme button submits the preference. Density (`Comfortable` / `Compact` / `Wall`), Reduced motion toggle.
-- **Tools:** Link to [AI Diagnostics](19-ai-diagnostics.md) when it is available. Navigation only; it changes nothing on the router.
 - **Display & Formatting:**
   - **Units:** Rates in bits/s vs. bytes/s, traffic in SI vs. IEC, temperature in `°C` vs. `°F`
   - **Time Zone & 24-Hour Clock:** Drives unambiguous dated timestamps across Overview, Configuration, Logs & Events, and Diagnostics

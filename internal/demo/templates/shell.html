@@ -34,7 +34,10 @@
 {{define "rail"}}
   <aside class="rail" aria-label="Application">
     <nav aria-label="Main navigation">
-      {{$rootShown := false}}{{range .Rail}}{{if not .Dock}}{{if and .TreeRoot (not $rootShown)}}<span class="nav-divider" aria-hidden="true"></span>{{$rootShown = true}}{{end}}{{template "rail-link" .}}{{end}}{{end}}
+      {{$rootShown := false}}{{range .Rail}}{{if not .Dock}}
+        {{if or .DividerBefore (and .TreeRoot (not $rootShown))}}<span class="nav-divider" aria-hidden="true"></span>{{end}}
+        {{if .TreeRoot}}{{$rootShown = true}}{{end}}{{template "rail-link" .}}
+      {{end}}{{end}}
       {{with .ContextSection}}{{template "rail-link" .}}{{end}}
       <div class="nav-dock">{{range .Rail}}{{if .Dock}}{{template "rail-link" .}}{{end}}{{end}}</div>
     </nav>

@@ -27,6 +27,9 @@ converts every colour to `currentColor`. It rejects anything outside the
 contract below, writes a normalized file here and updates the manifest. Small
 hand edits to a file here are fine too; `make icons` validates them.
 
+The npm overrides keep SVGO on a patched CSS selector parser. Remove them when
+SVGO's own dependency ranges resolve to patched versions without overrides.
+
 ## Drawing contract
 
 - Artboard and `viewBox` are exactly `0 0 32 32`. Keep about 2 units of

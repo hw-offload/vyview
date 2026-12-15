@@ -1,11 +1,14 @@
 package wan
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -390,6 +393,32 @@ func TestSpeedTesterTimesOutProvider(t *testing.T) {
 	run := tester.RunOnce(context.Background())
 	if len(run.Results) != 1 || run.Results[0].Status != "error" || run.Results[0].Detail != "Timed out after 20ms" {
 		t.Fatalf("run = %+v", run)
+	}
+}
+
+func TestSpeedTesterLogsEveryScheduledRunOutcome(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	tester := NewSpeedTester([]speedtest.Provider{
+		{Name: "cloudflare", Run: func(ctx context.Context, sink output.Sink) error {
+			sink.Snapshot(output.Instrumentation{Phase: output.PhaseError, Status: output.StatusError, StopReason: "rate_limited"})
+			return &cloudflare.HTTPError{Status: http.StatusTooManyRequests}
+		}},
+		{Name: "fastly", Run: fastlyComplete},
+	}, time.Hour)
+	tester.RunOnce(context.Background())
+	tester.RunOnce(context.Background())
+	got := buf.String()
+	for _, want := range []string{
+		"WAN speed tests: scheduled cloudflare run started",
+		"WAN speed tests: cloudflare run failed: ",
+		"WAN speed tests: scheduled fastly run started",
+		"WAN speed tests: fastly run complete: ",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %q:\n%s", want, got)
+		}
 	}
 }
 

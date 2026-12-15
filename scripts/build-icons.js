@@ -325,13 +325,13 @@ function clean(text) {
     multipass: true,
     floatPrecision: 3,
     plugins: [
-      { name: 'preset-default', params: { overrides: { removeViewBox: false } } },
+      'preset-default',
+      'removeTitle',
       'removeDimensions',
       'convertStyleToAttrs',
       { name: 'removeAttrs', params: { attrs: ['id', 'class', 'data-.*', 'xml:space', 'xmlns:.*', 'version', 'style'] } },
     ],
   })
-  if (result.error) throw new IconError(`SVGO: ${result.error}`)
   // Any authored paint becomes currentColor so the icon follows the theme.
   return result.data.replace(/\b(fill|stroke)="(?!none")[^"]*"/g, '$1="currentColor"')
 }

@@ -1,8 +1,10 @@
 package wan
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"math"
@@ -677,6 +679,7 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	t.status.Running, t.onDemand = p.Name, false
 	t.ranAt(p.Name, started)
 	t.mu.Unlock()
+	log.Printf("WAN speed tests: scheduled %s run started", p.Name)
 	return t.measure(ctx, p, run)
 }
 
@@ -748,10 +751,39 @@ func (t *SpeedTester) measure(ctx context.Context, p speedtest.Provider, run Spe
 	t.status.Latest = run
 	t.initial = slices.DeleteFunc(t.initial, func(p speedtest.Provider) bool { return p.Name == res.Provider })
 	t.mu.Unlock()
+	log.Printf("WAN speed tests: %s", outcomeLine(res))
 	if t.OnRun != nil {
 		t.OnRun(run)
 	}
 	return run
+}
+
+// outcomeLine names a run's result for the journal; failed runs keep no
+// history, so this line is their only lasting record.
+func outcomeLine(r SpeedResult) string {
+	if !r.Usable() {
+		reason := r.Detail
+		if reason == "" {
+			reason = cmp.Or(r.StopReason, r.Status)
+		}
+		return r.Provider + " run failed: " + reason
+	}
+	status := "complete"
+	if r.Status != "complete" {
+		status = "partial (" + cmp.Or(r.StopReason, r.Status) + ")"
+	}
+	return fmt.Sprintf("%s run %s: %s down, %s up, %.1f ms", r.Provider, status, bitRate(r.DownBps), bitRate(r.UpBps), r.LatencyMs)
+}
+
+func bitRate(bps float64) string {
+	switch {
+	case bps >= 1e9:
+		return fmt.Sprintf("%.2f Gbit/s", bps/1e9)
+	case bps >= 1e6:
+		return fmt.Sprintf("%.1f Mbit/s", bps/1e6)
+	default:
+		return fmt.Sprintf("%.0f kbit/s", bps/1e3)
+	}
 }
 
 func later(a, b time.Time) time.Time {
