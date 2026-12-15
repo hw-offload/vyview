@@ -99,7 +99,7 @@ func TestFixtureRangesAndScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(missing.Points) != 0 || missing.WANAddress != "Unavailable" || missing.KPIs[0].Status != "unknown" {
+	if len(missing.Points) != 0 || missing.WANAddress != "Unavailable" || len(missing.Clusters) != 1 || len(missing.Clusters[0].Vitals) != 1 {
 		t.Fatalf("unavailable scenario should not invent values: %+v", missing)
 	}
 	for _, args := range [][2]string{{"invalid", "normal"}, {"1h", "invalid"}} {
@@ -120,8 +120,8 @@ func TestHTTPDemo(t *testing.T) {
 		contains           string
 	}{
 		{"default overview", "GET", "/", http.StatusOK, "Demo data"},
-		{"selected range", "GET", "/?range=1h&scenario=normal", http.StatusOK, "Peak receive 630"},
-		{"unavailable", "GET", "/?scenario=unavailable", http.StatusOK, "Throughput data unavailable"},
+		{"selected range", "GET", "/?range=1h&scenario=normal", http.StatusOK, "verdict-state\">Healthy"},
+		{"unavailable", "GET", "/?scenario=unavailable", http.StatusOK, "No current fixture sample is available."},
 		{"bad range", "GET", "/?range=unknown", http.StatusBadRequest, "unknown range"},
 		{"bad scenario", "GET", "/?scenario=unknown", http.StatusBadRequest, "unknown demo scenario"},
 		{"missing heatmap sample", "GET", "/system?sel=cpu&sample=core0-99", http.StatusNotFound, ""},

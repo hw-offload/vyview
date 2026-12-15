@@ -8,29 +8,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
     await expect(page.locator('.demo-badge')).toBeVisible()
     await expect(page.locator('.demo-badge')).toContainText('Demo data')
-    await expect(page.getByRole('img', { name: 'Throughput · WAN eth0' })).toBeVisible()
     await expect(page.locator('.verdict-state')).toHaveText('Degraded')
-    await expect(page.locator('.overview-event time')).toHaveCount(5)
-    await expect(page.locator('.overview-roots').getByRole('link', { name: 'interfaces' })).toHaveAttribute('href', '/interfaces')
-    if (viewport.width < 640) {
-      const top = selector => page.locator(selector).evaluate(el => el.getBoundingClientRect().top)
-      expect(await top('#events')).toBeLessThan(await top('#traffic'))
-    }
+    const clusters = page.locator('.overview-clusters')
+    await expect(clusters.locator('.overview-cluster h2')).toHaveText([
+      'WAN & internet', 'Interfaces & LAN', /^Network services\s*1 needs attention$/,
+      'Security & firewall', /^Tunnels & routing\s*1 needs attention$/, 'System & hardware',
+    ])
+    await expect(page.locator('#cluster-system').getByRole('link', { name: 'CPU', exact: true })).toHaveAttribute('href', '/system')
+    await expect(page.locator('#cluster-security').getByRole('link', { name: 'Conntrack', exact: true })).toHaveAttribute('href', '/conntrack')
+    await expect(page.locator('#cluster-wan').getByRole('link', { name: 'WAN identity', exact: true })).toHaveAttribute('href', '/internet')
+    await expect(page.locator('#cluster-wan').getByRole('link', { name: 'DHCP lease', exact: true })).toHaveAttribute('href', '/interfaces/eth0')
+    await expect(page.locator('#cluster-wan .vital', { hasText: 'DHCP lease' })).toContainText('Renews in 9h')
+    await expect(page.locator('#cluster-services .vital-warning')).toHaveCount(1)
+    await expect(page.locator('.overview > :last-child')).toHaveClass('overview-clusters')
+    await expect(clusters.locator(':scope > :last-child')).toHaveAttribute('id', 'cluster-system')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     const results = await new AxeBuilder({ page }).analyze()
     expect(results.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 
-    const originalPath = await page.locator('.chart-rx').getAttribute('d')
-    await page.getByRole('link', { name: 'Last hour' }).click()
-    await expect(page).toHaveURL(/range=1h/)
-    await expect(page.getByRole('link', { name: 'Last hour' })).toHaveAttribute('aria-current', 'true')
-    await expect(page.locator('#chart-description')).toHaveText(/Peak receive 630/)
-    const selectedPath = await page.locator('.chart-rx').getAttribute('d')
-    expect(selectedPath).not.toBe(originalPath)
-    await page.reload()
-    await expect(page.getByRole('link', { name: 'Last hour' })).toHaveAttribute('aria-current', 'true')
-    await expect(page.locator('#chart-description')).toHaveText(/Peak receive 630/)
-    await expect(page.locator('.chart-rx')).toHaveAttribute('d', selectedPath)
     if (viewport.width < 640) {
       await page.getByRole('navigation', { name: 'Page navigation' }).getByRole('link', { name: 'wan' }).click()
       await expect(page).toHaveURL(/\/internet/)
@@ -38,20 +33,25 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
-test('fixture scenarios and chart samples are explicit', async ({ page }) => {
-  await page.goto('/?range=7d&scenario=normal')
+test('fixture scenarios and missing vitals are explicit', async ({ page }) => {
+  await page.goto('/?scenario=normal')
   await expect(page.locator('.verdict-state')).toHaveText('Healthy')
-  await expect(page.locator('#chart-description')).toHaveText(/Peak receive 720/)
-  await page.getByText('View chart data').click()
-  await expect(page.getByRole('cell', { name: '720 Mb/s' })).toBeVisible()
   await page.goto('/?scenario=unavailable')
-  await expect(page.getByText('Throughput data unavailable')).toBeVisible()
-  await expect(page.getByText('Link data unavailable')).toBeVisible()
+  await expect(page.getByText('No current fixture sample is available.')).toBeVisible()
   await expect(page.locator('.verdict-state')).toHaveText('Unknown')
-  await expect(page.locator('.overview-roots')).toHaveCount(0)
-  await expect(page.getByRole('img', { name: 'Throughput · WAN eth0' })).toHaveCount(0)
+  await expect(page.locator('.overview-cluster')).toHaveCount(1)
+  await expect(page.locator('#cluster-wan .vital-unknown')).toHaveCount(1)
   const results = await new AxeBuilder({ page }).analyze()
   expect(results.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
+})
+
+test('a vital card opens its deep dive from anywhere on the card', async ({ page }) => {
+  await page.goto('/')
+  const card = page.locator('.vital', { has: page.getByRole('link', { name: 'Memory', exact: true }) })
+  await card.scrollIntoViewIfNeeded()
+  const box = await card.boundingBox()
+  await page.mouse.click(box.x + box.width - 8, box.y + box.height - 8)
+  await expect(page).toHaveURL(/\/system$/)
 })
 
 test('keyboard skip link and mobile navigation work', async ({ page }) => {

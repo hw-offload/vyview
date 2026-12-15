@@ -108,10 +108,9 @@ type Snapshot struct {
 	ErrWarn int
 }
 
-// Collect queries systemd journald via the allowlisted internal/exec runner.
-// Identifiers, when given, keep only entries from those SYSLOG_IDENTIFIER values.
-func Collect(ctx context.Context, lines int, rangeID string, identifiers ...string) (Snapshot, error) {
-	raw, err := vyexec.RunJournalJSON(ctx, lines, rangeID, identifiers...)
+// CollectEvents reads the journal tail without per-packet firewall noise.
+func CollectEvents(ctx context.Context, lines int, rangeID string, identifiers ...string) (Snapshot, error) {
+	raw, err := vyexec.RunJournalPage(ctx, vyexec.JournalScope{}, lines, rangeID, 7, "", false, vyexec.KernelNoFirewall, identifiers...)
 	if err != nil {
 		return Snapshot{}, err
 	}

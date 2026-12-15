@@ -29,6 +29,9 @@ type Snapshot struct {
 type Memory struct {
 	TotalBytes     uint64
 	AvailableBytes uint64
+	// HasSwap is false when no swap is configured (SwapTotal 0 or absent).
+	HasSwap                       bool
+	SwapTotalBytes, SwapFreeBytes uint64
 }
 
 type CPUStat struct {
@@ -191,7 +194,12 @@ func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 		scanner := bufio.NewScanner(strings.NewReader(string(data)))
 		for scanner.Scan() {
 			fields := strings.Fields(scanner.Text())
-			if len(fields) != 3 || fields[2] != "kB" || (fields[0] != "MemTotal:" && fields[0] != "MemAvailable:") {
+			if len(fields) != 3 || fields[2] != "kB" {
+				continue
+			}
+			switch fields[0] {
+			case "MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:":
+			default:
 				continue
 			}
 			value, err := strconv.ParseUint(fields[1], 10, 64)
@@ -203,6 +211,12 @@ func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 		available, hasAvailable := values["MemAvailable:"]
 		if scanner.Err() == nil && hasTotal && hasAvailable && total > 0 && available <= total {
 			snapshot.Memory = &Memory{TotalBytes: total, AvailableBytes: available}
+			swapTotal, hasSwapTotal := values["SwapTotal:"]
+			swapFree, hasSwapFree := values["SwapFree:"]
+			if hasSwapTotal && hasSwapFree && swapTotal > 0 && swapFree <= swapTotal {
+				snapshot.Memory.HasSwap = true
+				snapshot.Memory.SwapTotalBytes, snapshot.Memory.SwapFreeBytes = swapTotal, swapFree
+			}
 		}
 	}
 	if data, err := fs.ReadFile(root, "proc/stat"); err == nil {

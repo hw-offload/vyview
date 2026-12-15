@@ -61,6 +61,17 @@ func NewService(speed *SpeedTester) *Service {
 	}
 }
 
+// Cached returns the last collection and when it finished, without collecting,
+// probing or starting a speed test. Speed is left empty.
+func (s *Service) Cached() (Vitals, time.Time, bool) {
+	if s == nil {
+		return Vitals{}, time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cached, s.cachedAt, !s.cachedAt.IsZero()
+}
+
 // Vitals returns cached vitals inside TTL; speed-test status is always current.
 // Opening vitals before the initial sweep starts it now.
 func (s *Service) Vitals(ctx context.Context) Vitals {
