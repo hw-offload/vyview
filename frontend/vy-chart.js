@@ -141,6 +141,7 @@ class VyChart extends HTMLElement {
     this._meta = payload
     const mode = payload.mode || this.dataset.mode || 'line'
     const isSpeed = mode === 'speed'
+    this.classList.toggle('vy-chart-speed', isSpeed)
     const unit = (isSpeed && this.dataset.unit) || payload.unit || this.dataset.unit || ''
     const ts = Array.isArray(payload.timestamps) ? payload.timestamps.slice() : []
     const columns = Array.isArray(payload.values) ? payload.values : []
@@ -153,9 +154,8 @@ class VyChart extends HTMLElement {
     if (vals.length === 0) return
 
     const isBtop = mode === 'btop' || mode === 'mirrored'
-    const isSpeedBandwidth = isSpeed && unit === 'bps'
     const isDirectional = unit === 'bps' && seriesMeta.some((m) => direction(m.label))
-    const isMirrored = isBtop || isSpeedBandwidth || isDirectional
+    const isMirrored = isBtop || (!isSpeed && isDirectional)
     this._isSpeed = isSpeed
     this._negative = seriesMeta.map((m, i) => isMirrored &&
       (direction(m.label) === 'tx' || (!direction(m.label) && isBtop && i === 1)))
@@ -181,6 +181,10 @@ class VyChart extends HTMLElement {
     this._smeta = vals.map((_, i) => seriesMeta[i] || {})
     this._units = this._smeta.map((m) => m.unit || unit)
     this._markers = this._smeta.map((m) => m.style === 'markers')
+    const isSpeedLatency = isSpeed && unit === 'ms'
+    const pingIndex = isSpeedLatency ? this._labels.indexOf('Ping average') : -1
+    const jitterIndex = isSpeedLatency ? this._labels.indexOf('Jitter average') : -1
+    this._jitterIndex = jitterIndex
 
     this.innerHTML = ''
     const header = document.createElement('div')
@@ -189,13 +193,14 @@ class VyChart extends HTMLElement {
     legend.className = 'vy-chart-readout'
     const legendSeen = new Set()
     for (let i = 0; i < vals.length; i++) {
+      if (isSpeed && this._smeta[i].legend) continue
       // Series sharing a legend key get one entry per provider.
       const key = this._smeta[i].legend
       if (key && legendSeen.has(key)) continue
       if (key) legendSeen.add(key)
       const item = document.createElement('span')
       item.className = 'vy-ro-item'
-      item.append(this._swatch(i), key || this._labels[i])
+      item.append(this._swatch(i), i === jitterIndex ? 'Jitter band' : key || this._labels[i])
       legend.append(item)
     }
     const actions = document.createElement('span')
@@ -227,6 +232,7 @@ class VyChart extends HTMLElement {
 
     const body = document.createElement('div')
     body.className = 'vy-chart-body'
+    if (isSpeed) body.classList.add('vy-chart-body-speed')
     const host = document.createElement('div')
     host.className = 'vy-chart-canvas'
     const stats = document.createElement('dl')
@@ -265,8 +271,8 @@ class VyChart extends HTMLElement {
       const stroke = this._colors[i]
       const scale = this._smeta[i].scale || 'y'
       if (this._markers[i]) {
-        // Dots are painted by the draw hook; uPlot only tracks the values.
-        seriesOpts.push({ label: this._labels[i], stroke, scale, width: 0, paths: () => null, points: { show: false } })
+        // Latency provider readings are for the tooltip and stats only.
+        seriesOpts.push({ label: this._labels[i], stroke, scale, show: !isSpeedLatency, width: 0, paths: () => null, points: { show: false } })
         continue
       }
       const negative = this._negative[i]
@@ -275,6 +281,7 @@ class VyChart extends HTMLElement {
         stroke,
         scale,
         dash: [],
+        show: i !== jitterIndex,
         width: isBtop ? 1.75 : isSpeed ? 2.25 : (i === 0 || vals.length <= 2 ? 2 : 1.25),
         paths: linear,
         fill: (u) => this._gradient(u, stroke, negative),
@@ -297,6 +304,21 @@ class VyChart extends HTMLElement {
         const peak = Math.max(Math.abs(dataMin || 0), Math.abs(dataMax || 0), 1000)
         return [-peak * 1.15, peak * 1.15]
       }
+    } else if (isSpeed && unit === 'bps') {
+      yScale.range = (_u, _dataMin, dataMax) => [0, Math.max(1e9, Math.ceil((dataMax || 0) / 1e9) * 1e9)]
+    } else if (isSpeedLatency) {
+      yScale.range = (u, _dataMin, dataMax) => {
+        let peak = Math.max(60, dataMax ?? 0)
+        const [first, last] = u.series[0].idxs
+        if (pingIndex >= 0 && jitterIndex >= 0 && first != null && last != null) {
+          const ping = u.data[pingIndex + 1]
+          const jitter = u.data[jitterIndex + 1]
+          for (let i = first; i <= last; i++) {
+            if (ping[i] != null && jitter[i] != null) peak = Math.max(peak, ping[i] + Math.max(0, jitter[i]))
+          }
+        }
+        return [0, Math.ceil(peak / 10) * 10]
+      }
     } else {
       // A threshold stays in view so the headroom to it is visible.
       yScale.range = (_u, _dataMin, dataMax) => {
@@ -306,8 +328,11 @@ class VyChart extends HTMLElement {
     }
 
     const drawHooks = []
+    const drawClearHooks = []
     if (isSpeed) {
-      drawHooks.push((u) => this._drawMarkers(u, surface))
+      if (unit === 'bps') drawHooks.push((u) => this._drawMarkers(u, surface))
+      if (pingIndex >= 0 && jitterIndex >= 0) drawClearHooks.push((u) => this._drawJitterBand(u, pingIndex, jitterIndex))
+      drawHooks.push((u) => this._drawHoverMarkers(u, surface))
     }
     if (isMirrored) {
       drawHooks.push((u) => {
@@ -356,11 +381,24 @@ class VyChart extends HTMLElement {
         {
           ...axis,
           size: 52,
+          ...(isSpeed && unit === 'bps' ? {
+            label: 'Throughput',
+            labelSize: 38,
+            labelGap: 6,
+          } : {}),
+          ...(isSpeed ? {
+            splits: (_u, _axisIdx, _min, max) => {
+              const step = unit === 'bps' ? 1e9 : 10
+              const end = Math.max(unit === 'bps' ? 1e9 : 60, Math.ceil((max || 0) / step) * step)
+              return Array.from({ length: Math.floor(end / step) + 1 }, (_, i) => i * step)
+            },
+          } : {}),
           values: (_u, splits) => splits.map((v) => formatAxisTick(v, unit)),
         },
       ],
       series: seriesOpts,
       hooks: {
+        drawClear: drawClearHooks,
         draw: drawHooks,
         setSelect: [
           (u) => {
@@ -395,6 +433,12 @@ class VyChart extends HTMLElement {
   _swatch(i) {
     const m = this._smeta[i]
     if (m.style === 'markers') return this._markerSwatch(i)
+    if (i === this._jitterIndex) {
+      const band = document.createElement('span')
+      band.className = 'vy-ro-dot vy-band-swatch'
+      band.setAttribute('aria-hidden', 'true')
+      return band
+    }
     const swatch = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     swatch.setAttribute('class', 'vy-ro-dot')
     swatch.setAttribute('viewBox', '0 0 24 12')
@@ -435,6 +479,7 @@ class VyChart extends HTMLElement {
     ctx.beginPath()
     ctx.rect(left - 6 * dpr, top - 6 * dpr, width + 12 * dpr, height + 12 * dpr)
     ctx.clip()
+    const active = u.cursor.idx
     for (let i = 0; i < this._markers.length; i++) {
       if (!this._markers[i] || u.series[i + 1].show === false) continue
       const m = this._smeta[i]
@@ -443,8 +488,74 @@ class VyChart extends HTMLElement {
         if (col[k] == null) continue
         const x = u.valToPos(ts[k], 'x', true)
         if (x < left || x > left + width) continue
-        drawMarker(ctx, x, u.valToPos(col[k], m.scale || 'y', true), 4 * dpr, this._colors[i], surface, dpr)
+        const hovered = k === active
+        drawMarker(ctx, x, u.valToPos(col[k], m.scale || 'y', true), (hovered ? 5 : 4) * dpr,
+          hovered ? this._colors[i] : hexToRgba(this._colors[i], 0.3), surface, dpr)
       }
+    }
+    ctx.restore()
+  }
+
+  _drawJitterBand(u, pingIndex, jitterIndex) {
+    const ping = u.data[pingIndex + 1]
+    const jitter = u.data[jitterIndex + 1]
+    const ts = u.data[0]
+    const ctx = u.ctx
+    const color = this._colors[jitterIndex]
+    const { left, top, width, height } = u.bbox
+    const upper = []
+    const lower = []
+    const flush = () => {
+      if (upper.length > 1) {
+        ctx.beginPath()
+        ctx.moveTo(upper[0][0], upper[0][1])
+        for (let i = 1; i < upper.length; i++) ctx.lineTo(upper[i][0], upper[i][1])
+        for (let i = lower.length - 1; i >= 0; i--) ctx.lineTo(lower[i][0], lower[i][1])
+        ctx.closePath()
+        ctx.fill()
+      }
+      upper.length = 0
+      lower.length = 0
+    }
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(left, top, width, height)
+    ctx.clip()
+    ctx.fillStyle = hexToRgba(color, 0.18)
+    for (let i = 0; i < ts.length; i++) {
+      if (ping[i] == null || jitter[i] == null) {
+        flush()
+        continue
+      }
+      const x = u.valToPos(ts[i], 'x', true)
+      upper.push([x, u.valToPos(ping[i] + Math.max(0, jitter[i]), 'y', true)])
+      lower.push([x, u.valToPos(Math.max(0, ping[i] - Math.max(0, jitter[i])), 'y', true)])
+    }
+    flush()
+    ctx.restore()
+  }
+
+  _drawHoverMarkers(u, surface) {
+    const idx = u.cursor.idx
+    if (!this._isSpeed || idx == null) return
+    const ctx = u.ctx
+    const dpr = window.devicePixelRatio || 1
+    const ts = this._data[0][idx]
+    if (ts == null) return
+    ctx.save()
+    for (const i of this._statSeries) {
+      if (i === this._jitterIndex) continue
+      const value = this._data[i + 1][idx]
+      if (value == null) continue
+      const x = u.valToPos(ts, 'x', true)
+      const y = u.valToPos(value, 'y', true)
+      ctx.beginPath()
+      ctx.arc(x, y, 4.5 * dpr, 0, Math.PI * 2)
+      ctx.fillStyle = surface
+      ctx.fill()
+      ctx.strokeStyle = this._colors[i]
+      ctx.lineWidth = 2 * dpr
+      ctx.stroke()
     }
     ctx.restore()
   }
@@ -454,7 +565,7 @@ class VyChart extends HTMLElement {
     const { top, height } = u.bbox
     const y0 = Math.min(Math.max(u.valToPos(0, 'y', true), top), top + height)
     const g = negative ? u.ctx.createLinearGradient(0, top + height, 0, y0) : u.ctx.createLinearGradient(0, top, 0, y0)
-    g.addColorStop(0, hexToRgba(color, 0.12))
+    g.addColorStop(0, hexToRgba(color, this._isSpeed ? 0.16 : 0.12))
     g.addColorStop(1, hexToRgba(color, 0))
     return g
   }
@@ -577,31 +688,81 @@ class VyChart extends HTMLElement {
       tip.hidden = true
       return
     }
-    const rows = []
-    for (let s = 1; s < this._data.length; s++) {
-      const v = this._data[s][idx]
-      if (v != null) rows.push({ s: s - 1, v: Math.abs(v) })
+    const entries = []
+    if (this._isSpeed) {
+      const providers = new Map()
+      for (let s = 1; s < this._data.length; s++) {
+        const i = s - 1
+        const v = this._data[s][idx]
+        if (v == null) continue
+        const meta = this._smeta[i]
+        const label = this._labels[i]
+        if (meta.legend) {
+          if (!providers.has(meta.legend)) providers.set(meta.legend, { name: meta.legend, swatch: i, measurements: [] })
+          const provider = providers.get(meta.legend)
+          const lower = label.toLowerCase()
+          if (this._unit === 'bps') {
+            if (lower.endsWith(' download')) provider.measurements.push({ value: formatUnit(v, this._units[i]), suffix: 'down' })
+            if (lower.endsWith(' upload')) provider.measurements.push({ value: formatUnit(v, this._units[i]), suffix: 'up' })
+          } else {
+            if (lower.endsWith(' ping')) provider.measurements.push({ value: formatUnit(v, this._units[i]), suffix: 'ping' })
+            if (lower.endsWith(' jitter')) provider.measurements.push({ value: formatUnit(v, this._units[i]), suffix: 'jitter' })
+          }
+          continue
+        }
+        if (i === this._jitterIndex) {
+          entries.push({ label: 'Jitter band', swatch: i, measurements: [{ value: `±${formatUnit(v, this._units[i])}` }] })
+        } else {
+          entries.push({ label, swatch: i, measurements: [{ value: formatUnit(v, this._units[i]) }] })
+        }
+      }
+      for (const provider of providers.values()) {
+        if (provider.measurements.length) {
+          entries.push({
+            label: this._unit === 'bps' ? `${provider.name} test` : provider.name,
+            swatch: provider.swatch,
+            measurements: provider.measurements,
+          })
+        }
+      }
+    } else {
+      const rows = []
+      for (let s = 1; s < this._data.length; s++) {
+        const v = this._data[s][idx]
+        if (v != null) rows.push({ s: s - 1, v: Math.abs(v) })
+      }
+      if (!this._fixedOrder) rows.sort((a, b) => b.v - a.v)
+      for (const row of rows) {
+        entries.push({
+          label: this._labels[row.s],
+          swatch: row.s,
+          measurements: [{ value: formatUnit(row.v, this._units[row.s]) }],
+        })
+      }
     }
-    if (rows.length === 0) {
+    if (entries.length === 0) {
       tip.hidden = true
       return
     }
-    if (!this._fixedOrder) rows.sort((a, b) => b.v - a.v)
     const time = document.createElement('div')
     time.className = 'vy-tip-time'
     time.textContent = formatTime(this._data[0][idx], this._span())
-    const lines = rows.slice(0, 8).map((r) => {
+    const lines = entries.slice(0, 8).map((entry) => {
       const line = document.createElement('div')
       line.className = 'vy-tip-row'
-      const value = document.createElement('strong')
-      value.textContent = formatUnit(r.v, this._units[r.s])
-      line.append(this._swatch(r.s), `${this._labels[r.s]}: `, value)
+      line.append(this._swatch(entry.swatch), `${entry.label}: `)
+      entry.measurements.forEach((measurement, i) => {
+        if (i > 0) line.append(' · ')
+        const value = document.createElement('strong')
+        value.textContent = measurement.value
+        line.append(value, measurement.suffix ? ` ${measurement.suffix}` : '')
+      })
       return line
     })
-    if (rows.length > 8) {
+    if (entries.length > 8) {
       const more = document.createElement('div')
       more.className = 'vy-tip-time'
-      more.textContent = `+${rows.length - 8} more`
+      more.textContent = `+${entries.length - 8} more`
       lines.push(more)
     }
     tip.replaceChildren(time, ...lines)

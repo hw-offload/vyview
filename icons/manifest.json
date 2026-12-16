@@ -6,6 +6,20 @@
     "sha256": "3a1754c6c418e32b743384c9868ab2a354c2d02e5a92beb0b9b3ef878d84568d",
     "modified": false
   },
+  "icon-arrow-down": {
+    "origin": "carbon",
+    "source": "arrow--down",
+    "version": "11.93.0",
+    "sha256": "616bae461e62d480b29672f86235861c8282666b28b8e12ef9fe5180db52acae",
+    "modified": false
+  },
+  "icon-arrow-up": {
+    "origin": "carbon",
+    "source": "arrow--up",
+    "version": "11.93.0",
+    "sha256": "f0b81e3818b57b475b826a67fc29f854ecacb0fc1c1b63edb9c956ea84448b1e",
+    "modified": false
+  },
   "icon-bandwidth": {
     "origin": "carbon",
     "source": "chart--line",

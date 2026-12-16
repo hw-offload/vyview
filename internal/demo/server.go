@@ -66,6 +66,9 @@ type Options struct {
 	// Release reports the running build and the newest published release.
 	// Nil shows release.Version without update information.
 	Release func() release.Status
+	// AIAccounts holds OAuth account sign-ins for AI Diagnostics. Nil leaves
+	// account sign-in unavailable.
+	AIAccounts *aidiag.Accounts
 }
 
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
@@ -254,7 +257,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			return source.DiagnosticContext(ctx)
 		}
 		return aidiag.Snapshot{}, errors.New("provider does not supply diagnostic context")
-	})
+	}, opts.AIAccounts)
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/aidiag"
 	"github.com/mihakralj/vyview/internal/auth"
 	"github.com/mihakralj/vyview/internal/containers"
 	webui "github.com/mihakralj/vyview/internal/demo"
@@ -51,6 +52,9 @@ func main() {
 	podmanState := flags.String("podman-state", containers.DefaultStatePath, "Podman snapshot file written by podman-export mode and read by probe mode")
 	updateURL := flags.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
 	showVersion := flags.Bool("version", false, "print the vyview version and exit")
+	aiAccounts := flags.Bool("ai-accounts", true, "allow signed-in dashboard users to connect a ChatGPT or Gemini account for AI Diagnostics (tokens stay in memory)")
+	geminiClient := flags.String("ai-gemini-oauth-client", "", "Google Cloud Desktop-app OAuth client JSON that enables Gemini account sign-in")
+	geminiProject := flags.String("ai-gemini-project", "", "Google Cloud project ID billed for Gemini account requests (required with -ai-gemini-oauth-client)")
 	_ = flags.Parse(os.Args[1:])
 
 	if *showVersion {
@@ -149,6 +153,17 @@ func main() {
 		log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
 	}
 	prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
+	var accounts *aidiag.Accounts
+	if *aiAccounts {
+		cfg := aidiag.AccountsConfig{ChatGPTHostID: aidiag.HostIDFromFile("/etc/machine-id")}
+		if *geminiClient != "" {
+			if cfg.Gemini, err = aidiag.LoadGoogleClient(*geminiClient, *geminiProject); err != nil {
+				log.Fatalf("-ai-gemini-oauth-client: %v", err)
+			}
+		}
+		accounts = aidiag.NewAccounts(cfg)
+		uiOpts.AIAccounts = accounts
+	}
 	uiHandler, err := webui.HandlerWithOptions(prov, uiOpts)
 	if err != nil {
 		log.Fatalf("initialize live mode: %v", err)
@@ -169,12 +184,16 @@ func main() {
 		if pc != nil {
 			verifyFn = pc.VerifyAuth
 		}
-		mgr := auth.NewManager(auth.Config{
+		authCfg := auth.Config{
 			Mode:       *authMode,
 			TrustProxy: *unixSock != "",
 			Hostname:   host,
 			Verify:     verifyFn,
-		})
+		}
+		if accounts != nil {
+			authCfg.OnSessionEnd = accounts.EndSession
+		}
+		mgr := auth.NewManager(authCfg)
 		handler = mgr.Wrap(handler)
 		log.Printf("Authentication enabled: mode=%s trustProxy=%v", *authMode, *unixSock != "")
 	default:

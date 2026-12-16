@@ -264,6 +264,8 @@ func countJournal(ctx context.Context, scope JournalScope, since, band string, e
 	args = append(args, selection...)
 	cmd := exec.CommandContext(runCtx, JournalctlPath, args...)
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}
+	// Once journalctl has exited, stop waiting for a child still holding its pipes.
+	cmd.WaitDelay = time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

@@ -123,3 +123,29 @@ test('AI diagnostics remains accessible in both themes and on mobile', async ({ 
     }
   }
 })
+
+test('AI providers are listed Gemini, Claude, ChatGPT with a working key path for each', async ({ page }) => {
+  await page.goto('/ai-diagnostics')
+  await expect(page.locator('.ai-connection-strip [role="status"]')).toContainText('Not connected')
+  await expect(page.locator('.ai-provider h3')).toHaveText(['Gemini', 'Claude', 'ChatGPT'])
+  await expect(page.locator('#ai-oauth-gemini-note')).toContainText('Google AI Studio key')
+  await expect(page.locator('#ai-gemini-setup')).toBeVisible()
+  await expect(page.locator('#ai-oauth-claude-note')).toContainText('Anthropic Console API key')
+  await expect(page.locator('#ai-oauth-chatgpt-note')).toContainText('OpenAI API key')
+  for (const name of ['Sign in with Google', 'Continue with ChatGPT']) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeHidden()
+  }
+  for (const [name, provider, link] of [
+    ['Use a Gemini key', 'gemini', 'https://aistudio.google.com/apikey'],
+    ['Use an Anthropic key', 'anthropic', 'https://console.anthropic.com/settings/keys'],
+    ['Use an OpenAI key', 'openai', 'https://platform.openai.com/api-keys'],
+  ]) {
+    const row = page.locator('.ai-provider').filter({ has: page.getByRole('button', { name, exact: true }) })
+    await expect(row.locator('a')).toHaveAttribute('href', link)
+    await row.getByRole('button', { name, exact: true }).click()
+    await expect(page.getByLabel('Provider')).toHaveValue(provider)
+    await expect(page.getByLabel('API key')).toBeFocused()
+  }
+  await expect(page.locator('#ai-oauth')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Disconnect' })).toBeHidden()
+})
