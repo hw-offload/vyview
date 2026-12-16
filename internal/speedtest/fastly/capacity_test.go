@@ -135,6 +135,52 @@ func TestCapacityDrainsAcknowledgmentsAndRejectsRefusals(t *testing.T) {
 	}
 }
 
+// One edge connection that stalls past the window must not void what the
+// other connections acknowledged inside it.
+func TestCapacityToleratesAConnectionStalledPastTheWindow(t *testing.T) {
+	var stalled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("bytes"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if stalled.CompareAndSwap(false, true) {
+			_, _ = w.Write(make([]byte, 1024))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+		_, _ = io.CopyN(w, zeroReader{}, int64(n))
+	}))
+	defer server.Close()
+	cfg := defaultConfig()
+	cfg.BaseURL, cfg.Client = server.URL, server.Client()
+	cfg.Timeout = 400 * time.Millisecond
+	var clients []*protocolClient
+	for range capacityConnections {
+		c, err := newProtocolClient(cfg, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		clients = append(clients, c)
+		defer c.client.CloseIdleConnections()
+	}
+	const window = 300 * time.Millisecond
+	started := time.Now()
+	result, err := capacityDirection(context.Background(), clients, false, 1_000_000, window, func(uint64, uint64) {})
+	if err != nil || result.bps <= 0 || result.measuredBytes == 0 {
+		t.Fatalf("a stalled connection voided the run: %+v, %v", result, err)
+	}
+	if took := time.Since(started); took > 3*window {
+		t.Fatalf("stalled connection held the direction open for %v", took)
+	}
+	if want := float64(result.measuredBytes) * 8 / window.Seconds(); result.bps != want {
+		t.Fatalf("goodput %.0f, want in-window acknowledged %.0f", result.bps, want)
+	}
+}
+
 func TestCapacityTerminalRefusalClearsWarmup(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ping" {

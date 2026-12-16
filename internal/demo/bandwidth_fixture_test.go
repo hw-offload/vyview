@@ -29,7 +29,7 @@ func demoBandwidth(scenario string) (Section, string) {
 		values := []string{mbps(p.down), mbps(p.up), ms(p.ping), ms(p.jitter)}
 		// One provider per hour, from 09:00 UTC to 14:00 UTC.
 		rec := Record{ID: p.name, Name: p.name, Status: p.status, Detail: p.detail, Values: values,
-			LastTest: fmt.Sprintf("%02d:00 UTC", 9+i), NextIn: fmt.Sprintf("in %d:42:00", i), RunState: "ready"}
+			LastTest: fmt.Sprintf("%02d:00 UTC", 9+i), NextIn: fmt.Sprintf("in %d:42:00", i), RunState: "ready", Switch: "on"}
 		if p.name == "mlab" {
 			rec.RunState, rec.RunNote = "blocked", "Available 15:20 UTC"
 		}

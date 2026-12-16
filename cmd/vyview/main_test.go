@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/settings"
 	"github.com/mihakralj/vyview/internal/storage"
 	"github.com/mihakralj/vyview/internal/wan"
 )
@@ -149,7 +150,7 @@ func TestStartSpeedTestsUsesStoredBandwidthForInitialSchedule(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Configure startup without contacting public providers.
 			before := time.Now()
-			tester := startSpeedTests(ctx, restored, true, time.Hour, "")
+			tester := startSpeedTests(ctx, restored, settings.Memory(), true, time.Hour, "")
 			if tester == nil {
 				t.Fatal("enabled speed tests did not start")
 			}
@@ -168,5 +169,40 @@ func TestStartSpeedTestsUsesStoredBandwidthForInitialSchedule(t *testing.T) {
 				t.Fatalf("first run at %s, want the next full hour %s", first, want)
 			}
 		})
+	}
+}
+
+func TestStartSpeedTestsAppliesAndSavesProviderSwitches(t *testing.T) {
+	dir := t.TempDir()
+	saved := `{"version":2,"speedtest":{"providers":{"fast":false,"waveform":false}}}`
+	if err := os.WriteFile(filepath.Join(dir, settings.FileName), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tester := startSpeedTests(ctx, ring.NewStore(10), prefs, true, time.Hour, "")
+	if tester.Enabled("fast") || !tester.Enabled("ookla") || !tester.Status().Disabled["fast"] {
+		t.Fatalf("saved switches not applied: %v", tester.Status().Disabled)
+	}
+	if err := tester.SetEnabled("ookla", false); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reopened.SpeedTestProviders()
+	want := map[string]bool{"ookla": false, "fast": false, "fastly": true, "apple": true, "mlab": true, "cloudflare": true, "waveform": false}
+	if len(got) != len(want) {
+		t.Fatalf("saved switches = %v, want %v", got, want)
+	}
+	for name, on := range want {
+		if got[name] != on {
+			t.Fatalf("saved switches = %v, want %v", got, want)
+		}
 	}
 }

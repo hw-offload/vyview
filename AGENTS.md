@@ -24,7 +24,7 @@ Toolchain versions are pinned in `mise.toml`.
 ## Boundaries
 
 Always:
-- Keep the web UI read-only by construction: no endpoint that changes router state, no write collectors, no shell execution. The exceptions are `POST /api/preferences`, which writes only the signed-in user's display preferences to vyview's `settings.json` (`docs/architecture/security-and-mcp.md` §1.1), and `POST /api/speedtest/run`, which asks the scheduler for one provider run within its limits (§1); never widen either.
+- Keep the web UI read-only by construction: no endpoint that changes router state, no write collectors, no shell execution. The exceptions are `POST /api/preferences`, which writes only the signed-in user's display preferences to vyview's `settings.json` (`docs/architecture/security-and-mcp.md` §1.1), `POST /api/speedtest/run`, which asks the scheduler for one provider run within its limits (§1), and `POST /api/speedtest/providers`, which writes only the speed-test provider on/off switches to that `settings.json` (§1.2); never widen any of them.
 - Route MCP configuration changes only through VyOS's native `set -> commit-confirm -> save` workflow, audit-logged.
 - Stage changes and present them for review.
 - Deploy the staged tree to the user's AMD64 test router as soon as changes are staged, without waiting to be asked (see Deployment).

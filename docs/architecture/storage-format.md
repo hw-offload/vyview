@@ -237,20 +237,26 @@ The entire storage engine (~400–600 lines of Go) is built directly on the Go s
 
 ## 8. Preferences File (`settings.json`)
 
-**Status:** Planned. Per-user display preferences are kept in a small JSON file so they follow a person across browsers and devices, and survive service restarts and VyOS image upgrades. The only writer is the authenticated preferences endpoint defined in [Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception).
+**Status:** The speed-test provider switches are implemented; per-user display preferences are planned. Both are kept in a small JSON file so they survive service restarts and VyOS image upgrades, and preferences follow a person across browsers and devices. The only writers are the authenticated preferences endpoint ([Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception)) and the provider switch endpoint ([§1.2](security-and-mcp.md#12-speed-test-provider-switches)).
 
 ### 8.1 Location and Lifecycle
 
 - **Path:** `settings.json` in the directory that holds `vyview.ring`, by default `/usr/lib/live/mount/persistence/vyview/settings.json`. It shares the ring's persistence-partition placement ([§6.1](#61-storage-path--vyos-live-boot-persistence)), so it is outside OverlayFS and `/config` and survives image upgrades.
 - **Separate from the ring:** Preferences are small, rarely changed, and keyed by user; the ring is a fixed-size, page-aligned time-series file. Keeping them apart means `install.sh --reset-data`, a replaced ring, or a ring `format_version` bump leaves preferences intact, and the file can be inspected, backed up, or deleted over SSH.
-- **Without persistence:** With `-data-path none`, or when the data directory is unusable, preferences are kept in memory until the service stops, and Settings says so.
+- **Without persistence:** With `-data-path none`, or when the data directory is unusable, preferences and provider switches are kept in memory until the service stops, and Settings and the Bandwidth status line say so.
 - **Ownership:** Owned by the `vyview.service` account, mode `0600`, created on first accepted write. Uninstall keeps it with the data directory; deleting the file resets every user to defaults.
 
-### 8.2 Schema (Version 1)
+### 8.2 Schema (Version 2)
 
 ```json
 {
-  "version": 1,
+  "version": 2,
+  "speedtest": {
+    "providers": {
+      "ookla": true, "fast": false, "fastly": true,
+      "apple": true, "mlab": true, "cloudflare": true
+    }
+  },
   "users": {
     "vyos": {
       "theme": "dark",
@@ -283,7 +289,8 @@ The entire storage engine (~400–600 lines of Go) is built directly on the Go s
 | `interfaceColumns` | Unique IDs from the interface column chooser |
 
 - **Keys:** The user key is the authenticated identity (VyOS login or mTLS certificate identity). Every preference is optional; a missing key uses the dashboard default. Size and count limits are defined in [Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception).
-- **Scope:** Version 1 holds per-user display preferences only. Router-wide behavior, such as speed-test providers and interval, remains in command-line flags; adding it requires a new schema version and a separate security review.
+- **Speed-test switches:** `speedtest.providers` maps each provider name to whether it takes part in the scheduled tests; a provider missing from the map runs. A write records every configured provider and keeps entries for providers not configured now, so changing `-speedtest-providers` later keeps their switches.
+- **Scope:** Version 1 held per-user display preferences only. Version 2 adds the speed-test provider switches, the only router-wide setting in the file ([Security & MCP §1.2](security-and-mcp.md#12-speed-test-provider-switches)). Which providers are configured, and the interval, remain command-line flags; any other router-wide setting requires a new schema version and a separate security review.
 - **Excluded:** Credentials, session IDs, AI keys and prompts, alert acknowledgments, pinned topology positions, and anything from router configuration.
 
 ### 8.3 Reads, Writes and Recovery

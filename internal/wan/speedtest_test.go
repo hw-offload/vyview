@@ -780,3 +780,80 @@ func TestSpeedTesterRunNowKeepsTheSchedule(t *testing.T) {
 		}
 	})
 }
+
+func TestSpeedTesterSkipsDisabledProvidersWithoutMovingSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var mu sync.Mutex
+		var ran []string
+		record := func(name string) func(context.Context, output.Sink) error {
+			return func(ctx context.Context, sink output.Sink) error {
+				mu.Lock()
+				ran = append(ran, name)
+				mu.Unlock()
+				select {
+				case <-time.After(10 * time.Second):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				return fastlyComplete(ctx, sink)
+			}
+		}
+		tester := NewSpeedTester([]speedtest.Provider{
+			{Name: "a", Run: record("a")},
+			{Name: "b", Run: record("b")},
+			{Name: "c", Run: record("c")},
+		}, time.Hour)
+		tester.FirstDelay, tester.InitialSweep, tester.Online = 0, true, nil
+		var saved [][]string
+		tester.Persist = func(disabled []string) error {
+			if slices.Contains(disabled, "c") {
+				return errors.New("disk full")
+			}
+			saved = append(saved, disabled)
+			return nil
+		}
+		if err := tester.SetEnabled("nope", false); !errors.Is(err, ErrUnknownProvider) {
+			t.Fatalf("SetEnabled(unknown) = %v", err)
+		}
+		if err := tester.SetEnabled("b", false); err != nil {
+			t.Fatalf("SetEnabled(b, off) = %v", err)
+		}
+		if err := tester.SetEnabled("c", false); err == nil || !tester.Enabled("c") {
+			t.Fatalf("a failed save must leave c on: err %v", err)
+		}
+		go tester.Run(ctx)
+		synctest.Wait()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		mu.Lock()
+		got := slices.Clone(ran)
+		mu.Unlock()
+		if slices.Contains(got, "b") || !slices.Contains(got, "a") || !slices.Contains(got, "c") {
+			t.Fatalf("disabled provider ran or others stopped: %v", got)
+		}
+		st := tester.Status()
+		if !st.Disabled["b"] || st.Disabled["a"] {
+			t.Fatalf("status disabled = %v", st.Disabled)
+		}
+		if _, ok := st.Upcoming["b"]; ok {
+			t.Fatalf("disabled provider projected: %v", st.Upcoming)
+		}
+		if err := tester.RunNow("b"); !errors.Is(err, ErrProviderDisabled) {
+			t.Fatalf("RunNow(disabled) = %v, want ErrProviderDisabled", err)
+		}
+		next := st.Next
+		if err := tester.SetEnabled("b", true); err != nil {
+			t.Fatalf("SetEnabled(b, on) = %v", err)
+		}
+		if st := tester.Status(); !st.Next.Equal(next) || st.Disabled["b"] || st.Upcoming["b"].IsZero() {
+			t.Fatalf("re-enabling moved the slot or left b out: next %v -> %v, upcoming %v", next, st.Next, st.Upcoming)
+		}
+		if len(saved) != 2 || !slices.Equal(saved[0], []string{"b"}) || len(saved[1]) != 0 {
+			t.Fatalf("persisted sets = %v", saved)
+		}
+		cancel()
+		synctest.Wait()
+	})
+}

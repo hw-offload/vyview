@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mihakralj/vyview/internal/containers"
+	"github.com/mihakralj/vyview/internal/diag"
 	vyexec "github.com/mihakralj/vyview/internal/exec"
 )
 
@@ -31,6 +33,9 @@ type Server struct {
 	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
 	VerifyFn      func(ctx context.Context, user, pass string) error
 	PodmanState   string // vyview-podman snapshot; defaults to containers.DefaultStatePath
+	// PingFn and GatewaysFn default to raw ICMP and the kernel's default routes.
+	PingFn     func(ctx context.Context, target string, count int) (diag.ProbeResult, error)
+	GatewaysFn func() ([]netip.Addr, error)
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -136,6 +141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CollectDataplane(r.Context()))
 	})
+	mux.HandleFunc("GET /v1/ping", s.handlePing(&pingLimiter{}))
 	statePath := s.PodmanState
 	if statePath == "" {
 		statePath = containers.DefaultStatePath
@@ -226,23 +232,23 @@ func userInAllowedGroups(username string, allowed []string) bool {
 type Client struct {
 	sockPath string
 	http     *http.Client
+	ping     *http.Client // no fixed timeout; Ping bounds each request by its echo count
 }
 
 func NewClient(sockPath string) *Client {
 	if sockPath == "" {
 		sockPath = DefaultSocketPath
 	}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sockPath)
+		},
+	}
 	return &Client{
 		sockPath: sockPath,
-		http: &http.Client{
-			Timeout: 3 * time.Second,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					var d net.Dialer
-					return d.DialContext(ctx, "unix", sockPath)
-				},
-			},
-		},
+		http:     &http.Client{Timeout: 3 * time.Second, Transport: transport},
+		ping:     &http.Client{Transport: transport},
 	}
 }
 

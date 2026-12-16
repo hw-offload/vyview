@@ -3151,6 +3151,64 @@ a.bw-name:hover {
   white-space: nowrap;
 }
 
+/* Provider switch: Carbon toggle glyphs differ in fill and knob side, not only colour. */
+.bw-switch {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  margin: -4px 2px -4px -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  flex: none;
+}
+
+#wan-bandwidth .iface-name-line:has(.bw-switch) {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+#wan-bandwidth .tree-box:has(.bw-switch) .bw-detail {
+  padding-left: 28px;
+}
+
+.bw-switch .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.bw-switch[aria-checked="true"] {
+  color: var(--accent);
+}
+
+.bw-switch:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bw-switch:disabled {
+  cursor: progress;
+}
+
+@media (pointer: coarse) {
+  .bw-switch {
+    width: 44px;
+    height: 44px;
+    margin-block: -10px;
+  }
+}
+
+.bw-row-off .bw-value,
+.bw-row-off .bw-name {
+  color: var(--muted);
+}
+
+.bw-row-off .btop-spark {
+  opacity: 0.4;
+}
+
 .bw-run-button {
   position: relative;
   display: inline-flex;

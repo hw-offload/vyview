@@ -538,6 +538,15 @@ func TestBandwidthOffersRunNowForEachProvider(t *testing.T) {
 	if err := p.RunSpeedTest("nope"); !errors.As(err, &refusal) || refusal.Status != http.StatusNotFound {
 		t.Fatalf("RunSpeedTest(unknown) = %v", err)
 	}
+	if err := p.SetSpeedTestProvider("ookla", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RunSpeedTest("ookla"); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || !strings.Contains(refusal.Message, "switched off") {
+		t.Fatalf("RunSpeedTest(switched off) = %v", err)
+	}
+	if err := p.SetSpeedTestProvider("ookla", true); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.RunSpeedTest("fast"); err != nil {
 		t.Fatalf("RunSpeedTest(fast) = %v", err)
 	}
@@ -547,5 +556,31 @@ func TestBandwidthOffersRunNowForEachProvider(t *testing.T) {
 	}
 	if err := p.RunSpeedTest("ookla"); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict {
 		t.Fatalf("RunSpeedTest during a run = %v", err)
+	}
+}
+
+func TestBandwidthShowsProviderSwitches(t *testing.T) {
+	st := wan.SpeedStatus{Enabled: true, Providers: []string{"ookla", "fast"},
+		Disabled: map[string]bool{"fast": true},
+		Upcoming: map[string]time.Time{"ookla": time.Now().Add(time.Hour)},
+		RunNow:   map[string]error{"ookla": nil, "fast": wan.ErrProviderDisabled}}
+	rows := bandwidthSection(st, nil).Records
+	if r := rows[0]; r.Switch != "on" || r.RunState != "ready" {
+		t.Fatalf("enabled provider = switch %q, run %q", r.Switch, r.RunState)
+	}
+	if r := rows[1]; r.Switch != "off" || r.Status != "Off" || !strings.HasPrefix(r.Detail, "Switched off") ||
+		r.RunState != "blocked" || r.RunNote != "Switched off" || r.NextIn != "" {
+		t.Fatalf("switched-off provider = %+v", r)
+	}
+	if note := switchNote(st); note != " · provider switches last until vyview restarts" {
+		t.Fatalf("unsaved switch note = %q", note)
+	}
+	st.SwitchesSaved = true
+	if note := switchNote(st); note != "" {
+		t.Fatalf("saved switch note = %q", note)
+	}
+	st.RunNow = nil
+	if r := bandwidthSection(st, nil).Records[0]; r.Switch != "" {
+		t.Fatalf("switch without a running scheduler = %q", r.Switch)
 	}
 }

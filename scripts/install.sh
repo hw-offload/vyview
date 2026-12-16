@@ -41,6 +41,7 @@ BIN_PATH="/usr/local/bin/vyview"
 # Releases v0.1.5 to v0.1.8 ran an external netspeed binary from here; the providers are now built in.
 LEGACY_NETSPEED_PATH="/usr/local/lib/vyview/netspeed"
 PROBE_UNIT="/etc/systemd/system/vyview-probe.service"
+PROBE_EGRESS_NFT="/etc/vyview/probe-egress.nft"
 PODMAN_UNIT="/etc/systemd/system/vyview-podman.service"
 WEB_UNIT="/etc/systemd/system/vyview.service"
 NGINX_SNIPPET="/etc/nginx/snippets/vyview.conf"
@@ -195,7 +196,9 @@ do_uninstall() {
   log "Uninstalling vyview..."
   systemctl stop vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
   systemctl disable vyview.service vyview-probe.service vyview-podman.service 2>/dev/null || true
-  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$PODMAN_UNIT" "$BIN_PATH"
+  rm -f "$WEB_UNIT" "$PROBE_UNIT" "$PODMAN_UNIT" "$BIN_PATH" "$PROBE_EGRESS_NFT"
+  rmdir "$(dirname "$PROBE_EGRESS_NFT")" 2>/dev/null || true
+  nft delete table inet vyview_probe_egress 2>/dev/null || true
   remove_legacy_netspeed
   systemctl daemon-reload 2>/dev/null || true
 
@@ -428,18 +431,14 @@ setup_storage() {
 configure_sysctl() {
   if [ -d /etc/sysctl.d ]; then
     cat > /etc/sysctl.d/90-vyview.conf <<'EOF'
-# vyview telemetry prerequisites (read-only conntrack byte accounting + unprivileged ICMP probes)
+# vyview telemetry prerequisite (read-only conntrack byte accounting)
 net.netfilter.nf_conntrack_acct = 1
-net.ipv4.ping_group_range = 0 2147483647
 EOF
   fi
   if [ -w /proc/sys/net/netfilter/nf_conntrack_acct ]; then
     printf '1\n' > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
   fi
-  if [ -w /proc/sys/net/ipv4/ping_group_range ]; then
-    printf '0 2147483647\n' > /proc/sys/net/ipv4/ping_group_range 2>/dev/null || true
-  fi
-  log "Enabled nf_conntrack_acct=1 and unprivileged ICMP ping_group_range."
+  log "Enabled nf_conntrack_acct=1."
 }
 
 install_systemd_units() {
@@ -489,9 +488,35 @@ EOF
 
   # The probe reads that snapshot and cannot reach the Podman socket itself.
   # Ordering after podman.socket makes /run/podman exist before it is masked.
+  # CAP_NET_RAW lets it echo-probe the gateway for vyview without a sysctl
+  # change. IPAddressDeny=any would also drop those raw echoes, so egress is
+  # limited instead by an nftables output rule matched on the unit's own cgroup:
+  # the probe may send only rate-limited ICMP/ICMPv6 echo requests, nothing else.
+  # The table is reloaded on every start because a restart creates a new cgroup,
+  # and a failed load stops the unit rather than running it unguarded.
+  # /v1/ping additionally refuses every target except the default gateways and
+  # the upstream anchor.
+  mkdir -p "$(dirname "$PROBE_EGRESS_NFT")"
+  cat > "$PROBE_EGRESS_NFT" <<'EOF'
+table inet vyview_probe_egress
+delete table inet vyview_probe_egress
+table inet vyview_probe_egress {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		socket cgroupv2 level 2 "system.slice/vyview-probe.service" jump probe
+	}
+	chain probe {
+		icmp type echo-request limit rate 20/second burst 20 packets accept
+		icmpv6 type echo-request limit rate 20/second burst 20 packets accept
+		counter drop
+	}
+}
+EOF
+  chmod 0644 "$PROBE_EGRESS_NFT"
+
   cat > "$PROBE_UNIT" <<EOF
 [Unit]
-Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+Description=vyview privileged read-only probe helper
 After=podman.socket vyview-podman.service
 Wants=vyview-podman.service
 Before=vyview.service
@@ -502,13 +527,14 @@ User=root
 Group=${run_group}
 RuntimeDirectory=vyview
 RuntimeDirectoryMode=0750
+ExecStartPre=+/usr/sbin/nft -f ${PROBE_EGRESS_NFT}
 ExecStart=${BIN_PATH} -mode probe -probe-sock /run/vyview/probe.sock
+ExecStopPost=+-/usr/sbin/nft delete table inet vyview_probe_egress
 SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=2s
-IPAddressDeny=any
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_NET_RAW
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes

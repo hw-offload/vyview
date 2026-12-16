@@ -75,8 +75,8 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 ## 3. Router OS Prerequisites
 
 1. **Conntrack accounting:** `sysctl net.netfilter.nf_conntrack_acct=1` (needed for per-client byte/packet rollups).
-2. **Unprivileged ICMP probes:** `sysctl net.ipv4.ping_group_range` covering the `vyview` GID (enables latency probes without `CAP_NET_RAW`).
-3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
+2. **ICMP probes without a sysctl change:** The installer does not touch `net.ipv4.ping_group_range`. The web service first tries an unprivileged ICMP datagram socket. When the kernel refuses it, the service asks `vyview-probe` over `GET /v1/ping`, and the probe sends raw ICMP echoes with `CAP_NET_RAW`. The probe accepts only the kernel's current default gateways and the fixed upstream anchor `1.1.1.1` as targets, at most 5 echoes per request and one request per target every `2 s`. `IPAddressDeny=any` would also drop raw ICMP, so the probe unit instead loads `/etc/vyview/probe-egress.nft` before it starts: an nftables output rule matched on the unit's own cgroup (`socket cgroupv2 ... "system.slice/vyview-probe.service"`) lets the probe send only ICMP and ICMPv6 echo requests (at most 20 per second) and drops all other IP traffic from it, including TCP, UDP and hand-built raw packets. The rule is reloaded on every start because a restart creates a new cgroup, a failed load keeps the unit from starting, and the table is removed when the unit stops. The target allowlist in code narrows the destinations further.
+3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN`, `CAP_DAC_READ_SEARCH` and `CAP_NET_RAW` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
 4. **Persistent storage target:** Store `vyview.ring` directly on VyOS's underlying physical persistence mount at `/usr/lib/live/mount/persistence/vyview/vyview.ring` (auto-detecting `/lib/live/mount/persistence/vyview/` on older VyOS layouts) — outside both the per-image OverlayFS and `/config` — so history survives every `add system image` upgrade with zero extra partitioning and without bloating `/config` backups. External USB drives are supported via `--data-path /mnt/usb/vyview.ring`. If `/config/user-data/vyview` is chosen instead, restrict to the `compact` profile because VyOS copies `/config` on every upgrade and includes it in backups.
 5. **Boot ordering:** The current installer orders `vyview-podman.service` after `podman.socket`, `vyview-probe.service` after `podman.socket` and `vyview-podman.service`, and `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
 
@@ -115,7 +115,7 @@ OOMPolicy=continue
 
 # /etc/systemd/system/vyview-probe.service
 [Unit]
-Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+Description=vyview privileged read-only probe helper
 After=podman.socket vyview-podman.service
 Wants=vyview-podman.service
 Before=vyview.service
@@ -125,13 +125,14 @@ User=root
 Group=vyattacfg
 RuntimeDirectory=vyview
 RuntimeDirectoryMode=0750
+ExecStartPre=+/usr/sbin/nft -f /etc/vyview/probe-egress.nft
 ExecStart=/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock
+ExecStopPost=+-/usr/sbin/nft delete table inet vyview_probe_egress
 SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=2s
-IPAddressDeny=any
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

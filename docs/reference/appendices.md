@@ -40,6 +40,7 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 ### Explicit Non-Data-Plane Exceptions
 - **`/login`, `/logout`** (`GET` / `POST`): Authentication session endpoints protected by CSRF tokens.
 - **`/api/ai/models`, `/api/ai/review`** (`POST`): Authenticated, same-origin JSON AI model discovery and advisory completion. Transient keys/prompts stay out of query strings; no router mutations or command execution. See [AI Diagnostics](../ui/pages/19-ai-diagnostics.md).
+- **`/api/speedtest/run`, `/api/speedtest/providers`** (`POST`): Authenticated, same-origin and CSRF-protected JSON requests that start one configured provider now, or switch one provider's scheduled tests on or off in vyview's `settings.json`. Never touch router configuration. See [Security & MCP §1–1.2](../architecture/security-and-mcp.md#12-speed-test-provider-switches).
 - **`/api/preferences`** (`POST`, planned): Saves the signed-in user's display preferences to vyview's `settings.json`; authenticated, same-origin and CSRF-protected, with size and schema limits. Never touches router configuration. See [Security & MCP §1.1](../architecture/security-and-mcp.md#11-preferences-write-exception).
 - **Opt-in MCP endpoint (target only; not implemented):** Proposed authenticated interface for AI assistant read queries, gated diagnostics, and audit-logged `set → commit-confirm → save` writes (see [Security & MCP Model](../architecture/security-and-mcp.md#5-opt-in-mcp-interface--write-safety-model)).
 

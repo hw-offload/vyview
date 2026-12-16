@@ -147,6 +147,39 @@ document.addEventListener('click', async (event) => {
   }
 })
 
+function setSwitch(button, on) {
+  button.setAttribute('aria-checked', String(on))
+  button.querySelector('use')?.setAttribute('href', on ? '#icon-toggle-on' : '#icon-toggle-off')
+  button.closest('tr')?.classList.toggle('bw-row-off', !on)
+}
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-speedtest-switch]')
+  if (!button || button.disabled) return
+  const status = document.querySelector('[data-speedtest-status]')
+  const provider = button.dataset.speedtestSwitch
+  const name = button.querySelector('.sr-only')?.textContent.replace(/^\s*Scheduled tests\s*/, '').trim() || provider
+  const on = button.getAttribute('aria-checked') !== 'true'
+  setSwitch(button, on)
+  button.disabled = true
+  try {
+    const response = await fetch('/api/speedtest/providers', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Vyview-Action': 'speedtest', 'X-CSRF-Token': status?.dataset.csrf || '' },
+      body: JSON.stringify({ provider, enabled: on }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`)
+    if (status) status.textContent = on ? `${name} is back in the scheduled tests.` : `${name} is switched off and will not run on schedule.`
+  } catch (error) {
+    if (button.isConnected) setSwitch(button, !on)
+    if (status) status.textContent = error instanceof Error && error.message ? error.message : 'Unable to save the provider switch.'
+  } finally {
+    button.disabled = false
+  }
+})
+
 let configQuery = ''
 let openBeforeFind = null
 function refreshConfigFind() {

@@ -81,7 +81,7 @@
           <h2 id="bandwidth-title">Bandwidth by provider</h2><span class="source">{{len .Records}} providers</span>
         </div>
         {{with .TabNote}}<p class="muted" role="status">{{.}}</p>{{end}}
-        {{if .Records}}<p class="muted">Run now starts that test on the router immediately; the rotation keeps its schedule. Provider links open a browser test that runs on your device.</p>
+        {{if .Records}}<p class="muted">The switch before each provider turns its scheduled tests on or off. Run now starts that test on the router immediately; the rotation keeps its schedule. Provider links open a browser test that runs on your device.</p>
         <p class="bw-run-status" role="status" aria-live="polite" data-speedtest-status data-csrf="{{.LogoutCSRF}}"></p>
         <div class="table-wrap iface-table-wrap bw-table-wrap" tabindex="0" role="region" aria-label="Provider results" data-fit-columns>
           <table class="iface-table bw-table">
@@ -92,10 +92,11 @@
             </thead>
             <tbody>
               {{range .Records}}{{$provider := .BandwidthProvider}}
-              <tr class="iface-row depth-0">
+              <tr class="iface-row depth-0{{if eq .Switch `off`}} bw-row-off{{end}}">
                 <th scope="row" class="tree-cell tree-depth-0">
                   <div class="tree-box">
                     <div class="iface-name-line">
+                      {{if .Switch}}<button type="button" class="bw-switch" role="switch" aria-checked="{{if eq .Switch `on`}}true{{else}}false{{end}}" data-speedtest-switch="{{.ID}}"><svg class="icon" aria-hidden="true" focusable="false"><use href="{{if eq .Switch `on`}}#icon-toggle-on{{else}}#icon-toggle-off{{end}}"></use></svg><span class="sr-only">Scheduled tests {{$provider.Name}}</span></button>{{end}}
                       {{if $provider.URL}}<a class="bw-name" href="{{$provider.URL}}" target="_blank" rel="noopener noreferrer">{{$provider.Name}}</a>{{else}}<span class="bw-name">{{$provider.Name}}</span>{{end}}
                     </div>
                     {{with .Detail}}<div class="iface-sub bw-detail">{{.}}</div>{{end}}
