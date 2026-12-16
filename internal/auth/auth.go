@@ -27,7 +27,7 @@ const (
 var actionPaths = map[string]bool{
 	"/api/ai/models": true, "/api/ai/review": true,
 	"/api/ai/oauth/start": true, "/api/ai/oauth/finish": true, "/api/ai/oauth/cancel": true, "/api/ai/disconnect": true,
-	"/api/speedtest/run": true,
+	"/api/speedtest/run": true, "/api/speedtest/providers": true,
 }
 
 type ctxKey int

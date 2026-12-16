@@ -276,6 +276,7 @@ type Record struct {
 	LastTest, LastISO                 string // when the row was last measured, shown as a timestamp
 	NextIn, NextISO                   string // when it is measured next, shown as a live countdown
 	RunState, RunNote                 string // Run now button: "", "ready", "measuring", "busy" or "blocked" with a reason
+	Switch                            string // speed-test provider switch: "", "on" or "off"
 	ErrorNote                         string
 	AltName                           string
 	Color                             int

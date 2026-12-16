@@ -97,6 +97,9 @@ test('provider column hugs the provider names instead of leaving a gap before Do
 })
 
 test('narrow screens drop bandwidth columns from the right and always keep Download and Upload', async ({ page }) => {
+  // The sidebar collapses below 700px, so the table can widen as the viewport narrows;
+  // compare column counts against the table's own width, not the viewport's.
+  const fits = []
   let previous = bandwidthColumns.length
   for (const width of [1600, 1280, 1100, 960, 820, 700, 560, 390]) {
     await page.setViewportSize({ width, height: 900 })
@@ -105,7 +108,7 @@ test('narrow screens drop bandwidth columns from the right and always keep Downl
     const visible = await wrap.getByRole('columnheader').allTextContents()
     expect(visible.map((text) => text.trim()), `${width}px`).toEqual(bandwidthColumns.slice(0, visible.length))
     expect(visible.length).toBeGreaterThanOrEqual(3)
-    expect(visible.length).toBeLessThanOrEqual(previous)
+    fits.push({ width: await wrap.evaluate((el) => el.clientWidth), columns: visible.length })
     previous = visible.length
     for (const row of await wrap.locator('tbody tr').all()) {
       await expect(row.getByRole('cell')).toHaveCount(visible.length - 1)
@@ -114,6 +117,10 @@ test('narrow screens drop bandwidth columns from the right and always keep Downl
     expect(fit, `${width}px overflow`).toBeLessThanOrEqual(1)
   }
   expect(previous).toBe(3)
+  fits.sort((a, b) => b.width - a.width)
+  for (let i = 1; i < fits.length; i++) {
+    expect(fits[i].columns, `${fits[i].width}px table`).toBeLessThanOrEqual(fits[i - 1].columns)
+  }
 
   await page.setViewportSize({ width: 1600, height: 900 })
   await expect(page.getByRole('region', { name: 'Provider results' }).getByRole('columnheader')).toHaveCount(bandwidthColumns.length)
@@ -228,4 +235,47 @@ test('Run now asks vyview to start that provider and reports refusals', async ({
   await expect(ready).toHaveCount(readyCount)
   await expect(page.getByRole('button', { name: /^Another test is running / })).toHaveCount(0)
   expect(requests[1].body).toEqual({ provider: 'ookla' })
+})
+
+test('provider switches lead each row and save through the provider endpoint', async ({ page }) => {
+  const requests = []
+  let reply = { status: 200, body: { provider: 'fast', enabled: false } }
+  await page.route('**/api/speedtest/providers', async (route) => {
+    const request = route.request()
+    requests.push({ headers: request.headers(), body: request.postDataJSON() })
+    await route.fulfill({ status: reply.status, contentType: 'application/json', body: JSON.stringify(reply.body) })
+  })
+  await page.goto('/internet?tab=bandwidth&scenario=normal')
+  const rows = page.getByRole('region', { name: 'Provider results' }).locator('tbody tr')
+  for (const [index, [name]] of providerLinks.entries()) {
+    const toggle = rows.nth(index).getByRole('rowheader').getByRole('switch', { name: `Scheduled tests ${name}`, exact: true })
+    await expect(toggle).toBeChecked()
+    // The switch is the first control in the row, before the provider link.
+    expect(await rows.nth(index).getByRole('rowheader').locator('button, a').first().getAttribute('data-speedtest-switch')).not.toBeNull()
+  }
+  const fast = page.getByRole('switch', { name: 'Scheduled tests FAST.com (Netflix)', exact: true })
+  const status = page.locator('[data-speedtest-status]')
+  await fast.click()
+  await expect(fast).not.toBeChecked()
+  await expect(fast.locator('use')).toHaveAttribute('href', '#icon-toggle-off')
+  await expect(rows.nth(1)).toHaveClass(/bw-row-off/)
+  await expect(status).toHaveText('FAST.com (Netflix) is switched off and will not run on schedule.')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].body).toEqual({ provider: 'fast', enabled: false })
+  expect(requests[0].headers['x-vyview-action']).toBe('speedtest')
+  expect(requests[0].headers['content-type']).toBe('application/json')
+
+  reply = { status: 500, body: { error: 'Unable to save the provider switch.' } }
+  const ookla = page.getByRole('switch', { name: 'Scheduled tests Speedtest by Ookla', exact: true })
+  await ookla.click()
+  await expect(status).toHaveText('Unable to save the provider switch.')
+  await expect(ookla).toBeChecked()
+  await expect(ookla.locator('use')).toHaveAttribute('href', '#icon-toggle-on')
+  expect(requests[1].body).toEqual({ provider: 'ookla', enabled: false })
+
+  await page.emulateMedia({ colorScheme: 'light' })
+  const box = await ookla.boundingBox()
+  expect(box.width).toBeGreaterThanOrEqual(28)
+  const results = await new AxeBuilder({ page }).include('#wan-bandwidth').analyze()
+  expect(results.violations).toEqual([])
 })

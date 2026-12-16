@@ -113,12 +113,18 @@ type capacityResult struct {
 
 // Count only transfers acknowledged inside the common measurement window.
 // Drain the in-flight requests, but never credit late bytes or extend the
-// denominator into a tail where most workers are already idle.
+// denominator into a tail where most workers are already idle. A request still
+// in flight when the window closes gets a bounded grace and is then canceled;
+// that, or its own timeout after the close, ends the worker without voiding
+// the bytes the other connections acknowledged in time.
 func capacityDirection(parent context.Context, clients []*protocolClient, up bool, size uint64, window time.Duration, progress func(uint64, uint64)) (capacityResult, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	start := time.Now()
 	until := start.Add(window)
+	drainCtx, stopDrain := context.WithDeadline(ctx, until.Add(min(window, 2*time.Second)))
+	defer stopDrain()
+	var failed atomic.Bool
 	var bytes, acknowledged, requests atomic.Uint64
 	done := make(chan error, len(clients))
 	for _, client := range clients {
@@ -129,12 +135,17 @@ func capacityDirection(parent context.Context, clients []*protocolClient, up boo
 				started := time.Now()
 				var sample TransferSample
 				if up {
-					sample = client.upload(ctx, payload)
+					sample = client.upload(drainCtx, payload)
 				} else {
-					sample = client.download(ctx, payload)
+					sample = client.download(drainCtx, payload)
 				}
 				bytes.Add(sample.ActualBytes)
 				if sample.Status != "succeeded" {
+					if !failed.Load() && parent.Err() == nil && !time.Now().Before(until) && sample.Error != nil &&
+						(sample.Error.Kind == "timeout" || sample.Error.Kind == "canceled") {
+						done <- nil
+						return
+					}
 					err := sample.cause
 					if err == nil {
 						err = sample.Error
@@ -142,6 +153,7 @@ func capacityDirection(parent context.Context, clients []*protocolClient, up boo
 					if err == nil {
 						err = errors.New("transfer failed without an acknowledgment")
 					}
+					failed.Store(true)
 					done <- err
 					cancel()
 					return

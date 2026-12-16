@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -49,7 +50,7 @@ func TestProbeIPFallsBackWithoutInventingLoss(t *testing.T) {
 			},
 			wantMethod:  "ICMP",
 			wantHasData: false,
-			wantDetail:  "ping_group_range",
+			wantDetail:  "ICMP not permitted",
 		},
 		{
 			name: "measured ICMP loss does not use TCP fallback",
@@ -78,6 +79,43 @@ func TestProbeIPFallsBackWithoutInventingLoss(t *testing.T) {
 				t.Fatalf("detail %q does not contain %q", got.Detail, tc.wantDetail)
 			}
 		})
+	}
+}
+
+func TestHelperICMPIsAskedOnlyWhenThisProcessMayNotPing(t *testing.T) {
+	var helped int
+	helper := func(context.Context, string, int) (ProbeResult, error) {
+		helped++
+		return ProbeResult{Method: "ICMP", Reachable: true, HasData: true, LossMeasured: true, AvgMS: 2}, nil
+	}
+	allowed := withHelperICMP(func(context.Context, string, int) (ProbeResult, error) {
+		return ProbeResult{Method: "ICMP", Reachable: true, HasData: true, LossMeasured: true, AvgMS: 1}, nil
+	}, helper)
+	if res, err := allowed(context.Background(), "192.0.2.1", 3); err != nil || res.AvgMS != 1 || helped != 0 {
+		t.Fatalf("permitted local ICMP = %+v, %v, helper asked %d times", res, err, helped)
+	}
+	unreachable := withHelperICMP(func(context.Context, string, int) (ProbeResult, error) {
+		return ProbeResult{}, syscall.ENETUNREACH
+	}, helper)
+	if _, err := unreachable(context.Background(), "192.0.2.1", 3); !errors.Is(err, syscall.ENETUNREACH) || helped != 0 {
+		t.Fatalf("non-permission failure must not use the helper: %v, asked %d", err, helped)
+	}
+	denyLocal := func(context.Context, string, int) (ProbeResult, error) {
+		return ProbeResult{}, syscall.EPERM
+	}
+	denied := withHelperICMP(denyLocal, helper)
+	got := probeIPWith(context.Background(), "192.0.2.1", 3, denied, func(context.Context, string) (ProbeResult, bool) {
+		t.Fatal("TCP fallback must not replace a helper ICMP measurement")
+		return ProbeResult{}, false
+	})
+	if helped != 1 || got.Method != "ICMP" || !got.LossMeasured || got.AvgMS != 2 {
+		t.Fatalf("permission-denied ICMP = %+v, helper asked %d times", got, helped)
+	}
+	failing := withHelperICMP(denyLocal, func(context.Context, string, int) (ProbeResult, error) {
+		return ProbeResult{}, errors.New("vyview-probe unavailable")
+	})
+	if _, err := failing(context.Background(), "192.0.2.1", 3); !isPermissionError(err) || !strings.Contains(err.Error(), "vyview-probe") {
+		t.Fatalf("helper failure must keep the permission cause: %v", err)
 	}
 }
 

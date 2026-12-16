@@ -22,7 +22,7 @@ Built around scheduled, fixed-target cached probes (keeping the web GUI strictly
 
 ## Data Sources & Cadence
 
-- **ICMP / UDP RTT & loss (`10 s`; target `1 s` for the Overview reachability probes, pending `A72` measurement):** Unprivileged Go ICMP datagram sockets (`ping_group_range`), hard rate-limited (`≤ 1 probe/target per 10 s`, max `8` configured targets).
+- **ICMP / UDP RTT & loss (`10 s`; target `1 s` for the Overview reachability probes, pending `A72` measurement):** Unprivileged Go ICMP datagram sockets when `ping_group_range` admits vyview, otherwise raw ICMP echoes sent by `vyview-probe` (`CAP_NET_RAW`, default gateways and `1.1.1.1` only); hard rate-limited (`≤ 1 probe/target per 10 s`, max `8` configured targets).
 - **DNS resolution (`60 s`):** Fixed configured test query against local/upstream resolvers.
 - **Traceroute (`15 min`):** Allowlisted `mtr --json` against fixed configured targets only (never user-supplied inputs).
 

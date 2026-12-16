@@ -128,6 +128,9 @@ type SpeedStatus struct {
 	Last         map[string]time.Time // last attempt per provider, measured or restored
 	Upcoming     map[string]time.Time // projected next run per provider
 	Initializing bool                 // attempting each provider once to seed empty history
+	Disabled     map[string]bool      // configured providers switched off on the WAN page
+	// SwitchesSaved reports that provider switches survive a restart.
+	SwitchesSaved bool
 	// RunNow holds, per provider, why an on-demand run cannot start now; nil
 	// when it can. It is nil when the scheduler is not running.
 	RunNow map[string]error
@@ -143,6 +146,7 @@ var (
 	ErrUnknownProvider  = errors.New("unknown speed-test provider")
 	ErrSpeedTestBusy    = errors.New("another speed test is running")
 	ErrSpeedTestOffline = errors.New("waiting for an internet connection")
+	ErrProviderDisabled = errors.New("speed-test provider is switched off")
 )
 
 // WaitError reports that a run may not start before Until.
@@ -175,13 +179,17 @@ type SpeedTester struct {
 	// Retry is the wait between internet checks while offline.
 	Retry time.Duration
 	OnRun func(SpeedRun)
+	// Persist saves the switched-off providers, sorted, before SetEnabled
+	// applies them; an error leaves the set unchanged. Nil keeps it in memory.
+	Persist func(disabled []string) error
 
-	mu      sync.Mutex
-	status  SpeedStatus
-	kick    chan struct{}
-	manual  chan string
-	looping bool
-	initial []speedtest.Provider // remaining providers in the initial sweep
+	mu       sync.Mutex
+	disabled map[string]bool
+	status   SpeedStatus
+	kick     chan struct{}
+	manual   chan string
+	looping  bool
+	initial  []speedtest.Provider // remaining providers in the initial sweep
 	// onDemand marks Running as a Run now request, which takes no rotation slot.
 	onDemand bool
 }
@@ -256,6 +264,8 @@ func (t *SpeedTester) Status() SpeedStatus {
 	}
 	st.Interval = t.Interval
 	st.Initializing = len(t.initial) > 0
+	st.Disabled = maps.Clone(t.disabled)
+	st.SwitchesSaved = t.Persist != nil
 	st.Latest.Results = append([]SpeedResult(nil), t.status.Latest.Results...)
 	st.Due = maps.Clone(t.status.Due)
 	st.Recent = maps.Clone(t.status.Recent)
@@ -281,6 +291,9 @@ func (t *SpeedTester) runBlocked(name string, now time.Time) error {
 	if !slices.ContainsFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name }) {
 		return ErrUnknownProvider
 	}
+	if t.disabled[name] {
+		return ErrProviderDisabled
+	}
 	if t.status.Running != "" || len(t.manual) > 0 {
 		return ErrSpeedTestBusy
 	}
@@ -291,6 +304,58 @@ func (t *SpeedTester) runBlocked(name string, now time.Time) error {
 		return &WaitError{Reason: name + " limits how often it may run", Until: due}
 	}
 	return nil
+}
+
+// Enabled reports whether provider name takes part in the rotation.
+func (t *SpeedTester) Enabled(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.disabled[name]
+}
+
+// SetEnabled switches provider name in or out of the rotation, the initial
+// sweep and Run now. A run already measuring finishes. The slot grid is
+// untouched: a switched-off provider's slots go to the others, and with every
+// provider off the slots pass without a run.
+func (t *SpeedTester) SetEnabled(name string, on bool) error {
+	if t == nil {
+		return ErrSpeedTestsOff
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !slices.ContainsFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name }) {
+		return ErrUnknownProvider
+	}
+	if t.disabled[name] == !on {
+		return nil
+	}
+	next := maps.Clone(t.disabled)
+	if next == nil {
+		next = map[string]bool{}
+	}
+	if on {
+		delete(next, name)
+	} else {
+		next[name] = true
+	}
+	if t.Persist != nil {
+		if err := t.Persist(slices.Sorted(maps.Keys(next))); err != nil {
+			return err
+		}
+	}
+	t.disabled = next
+	if !on {
+		t.initial = slices.DeleteFunc(t.initial, func(p speedtest.Provider) bool { return p.Name == name })
+	}
+	return nil
+}
+
+// active returns the providers that are switched on, in run order. t.mu is held.
+func (t *SpeedTester) active() []speedtest.Provider {
+	if len(t.disabled) == 0 {
+		return t.Providers
+	}
+	return slices.DeleteFunc(slices.Clone(t.Providers), func(p speedtest.Provider) bool { return t.disabled[p.Name] })
 }
 
 // RunNow asks the scheduler to measure provider name immediately, outside the
@@ -364,7 +429,8 @@ func pick(providers []speedtest.Provider, last, due map[string]time.Time, now ti
 // upcoming projects the rotation forward from the next slot and returns when
 // each provider runs next. A MinInterval is projected at its minimum.
 func (t *SpeedTester) upcoming() map[string]time.Time {
-	if len(t.Providers) == 0 || t.Interval <= 0 || t.status.Next.IsZero() {
+	active := t.active()
+	if len(active) == 0 || t.Interval <= 0 || t.status.Next.IsZero() {
 		return nil
 	}
 	last, due := maps.Clone(t.status.Last), maps.Clone(t.status.Due)
@@ -405,9 +471,9 @@ func (t *SpeedTester) upcoming() map[string]time.Time {
 		last[t.status.Running] = slot
 		slot = step(slot, sweepSlot)
 	}
-	out := make(map[string]time.Time, len(t.Providers))
-	for n := 0; n < 4*len(t.Providers) && len(out) < len(t.Providers); n++ {
-		providers := t.Providers
+	out := make(map[string]time.Time, len(active))
+	for n := 0; n < 4*len(active) && len(out) < len(active); n++ {
+		providers := active
 		order := last
 		sweepSlot := len(initial) > 0
 		if sweepSlot {
@@ -445,13 +511,14 @@ func (t *SpeedTester) KickFirstRun() bool {
 	if !t.looping || len(t.initial) == 0 || t.status.HasRun || t.status.Running != "" || t.status.Offline != "" || len(t.Providers) == 0 {
 		return false
 	}
-	i := pick(t.Providers, t.status.Last, t.status.Due, time.Now())
+	active := t.active()
+	i := pick(active, t.status.Last, t.status.Due, time.Now())
 	if i < 0 {
 		return false
 	}
 	select {
 	case t.kick <- struct{}{}:
-		t.status.Running = t.Providers[i].Name
+		t.status.Running = active[i].Name
 		return true
 	default:
 		return false
@@ -474,7 +541,7 @@ func (t *SpeedTester) Run(ctx context.Context) {
 	t.mu.Lock()
 	t.kick, t.manual, t.looping = kick, manual, true
 	if t.InitialSweep {
-		t.initial = slices.Clone(t.Providers)
+		t.initial = slices.Clone(t.active())
 	}
 	t.mu.Unlock()
 	defer func() {
@@ -621,7 +688,7 @@ func limitGroup(p speedtest.Provider) string {
 func (t *SpeedTester) notBeforeDue(next time.Time) time.Time {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	providers := t.Providers
+	providers := t.active()
 	order := t.status.Last
 	if len(t.initial) > 0 {
 		providers, order = t.initial, nil
@@ -663,7 +730,7 @@ func (t *SpeedTester) RunOnce(ctx context.Context) SpeedRun {
 	run := SpeedRun{At: time.Now().UTC()}
 	started := time.Now()
 	t.mu.Lock()
-	providers := t.Providers
+	providers := t.active()
 	order := t.status.Last
 	if len(t.initial) > 0 {
 		providers = t.initial
@@ -695,7 +762,7 @@ func (t *SpeedTester) runManual(ctx context.Context, name string) {
 	t.mu.Lock()
 	i := slices.IndexFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name })
 	// A scheduled run may have taken the slot while this request was queued.
-	blocked := i < 0 || ctx.Err() != nil || run.At.Before(t.status.Due[name])
+	blocked := i < 0 || t.disabled[name] || ctx.Err() != nil || run.At.Before(t.status.Due[name])
 	if blocked {
 		t.status.Running, t.onDemand = "", false
 		t.mu.Unlock()

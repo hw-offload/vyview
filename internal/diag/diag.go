@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	mathrand "math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -27,6 +28,8 @@ const (
 	maxSamples      = 120 // 30 minutes at 15 s cadence
 	maxHistory      = 40
 	defaultUpstream = "1.1.1.1"
+	// DefaultUpstream is the fixed external anchor probed beside the gateway.
+	DefaultUpstream = defaultUpstream
 	icmpInterval    = 200 * time.Millisecond
 	icmpTimeout     = time.Second
 )
@@ -83,6 +86,9 @@ type Collector struct {
 	// Overridable probe hooks for unit tests.
 	ProbeFn func(ctx context.Context, ip string, count int) ProbeResult
 	DNSFn   func(ctx context.Context, serverIP string) ProbeResult
+	// HelperICMP, when set, asks vyview-probe for an ICMP echo measurement if
+	// this process may not open an ICMP socket itself.
+	HelperICMP func(ctx context.Context, ip string, count int) (ProbeResult, error)
 
 	mu      sync.RWMutex
 	latest  Snapshot
@@ -319,7 +325,32 @@ func nanToZero(v float64) float64 {
 }
 
 func (c *Collector) probeIP(ctx context.Context, ip string, count int) ProbeResult {
-	return probeIPWith(ctx, ip, count, probeICMP, probeTCPFallback)
+	return probeIPWith(ctx, ip, count, withHelperICMP(probeICMP, c.HelperICMP), probeTCPFallback)
+}
+
+// withHelperICMP asks the privileged helper only when this process may not open
+// an ICMP socket, so routers that allow unprivileged ping never use the helper.
+func withHelperICMP(
+	local, helper func(context.Context, string, int) (ProbeResult, error),
+) func(context.Context, string, int) (ProbeResult, error) {
+	if helper == nil {
+		return local
+	}
+	return func(ctx context.Context, ip string, count int) (ProbeResult, error) {
+		res, err := local(ctx, ip, count)
+		if err == nil || !isPermissionError(err) || ctx.Err() != nil {
+			return res, err
+		}
+		res, helperErr := helper(ctx, ip, count)
+		if helperErr == nil {
+			return res, nil
+		}
+		return ProbeResult{}, fmt.Errorf("%w; vyview-probe ICMP: %v", err, helperErr)
+	}
+}
+
+func isPermissionError(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
 }
 
 func probeIPWith(
@@ -339,8 +370,8 @@ func probeIPWith(
 	}
 
 	detail := "ICMP probe failed: " + err.Error()
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-		detail = "ICMP socket permission denied; check net.ipv4.ping_group_range: " + err.Error()
+	if isPermissionError(err) {
+		detail = "ICMP not permitted for vyview: " + err.Error()
 	}
 	if ctx.Err() != nil {
 		return ProbeResult{Target: ip, Method: "ICMP", Detail: detail}
@@ -357,6 +388,16 @@ func probeIPWith(
 }
 
 func probeICMP(ctx context.Context, target string, count int) (ProbeResult, error) {
+	return echoICMP(ctx, target, count, false)
+}
+
+// ProbeICMPRaw measures echo RTT over a raw ICMP socket, which needs CAP_NET_RAW.
+// Only vyview-probe calls it, for targets it has validated.
+func ProbeICMPRaw(ctx context.Context, target string, count int) (ProbeResult, error) {
+	return echoICMP(ctx, target, count, true)
+}
+
+func echoICMP(ctx context.Context, target string, count int, raw bool) (ProbeResult, error) {
 	addr, err := netip.ParseAddr(target)
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("invalid ICMP target %q: %w", target, err)
@@ -380,8 +421,14 @@ func probeICMP(ctx context.Context, target string, count int) (ProbeResult, erro
 		network, bindAddr, protocol = "udp6", "::", 58
 		echoType, replyType = ipv6.ICMPTypeEchoRequest, ipv6.ICMPTypeEchoReply
 	}
+	if raw {
+		network = map[string]string{"udp4": "ip4:icmp", "udp6": "ip6:ipv6-icmp"}[network]
+	}
 	conn, err := icmp.ListenPacket(network, bindAddr)
 	if err != nil {
+		if raw {
+			return ProbeResult{}, fmt.Errorf("open raw ICMP socket: %w", err)
+		}
 		return ProbeResult{}, fmt.Errorf("open unprivileged ICMP socket: %w", err)
 	}
 	defer conn.Close()
@@ -399,8 +446,13 @@ func probeICMP(ctx context.Context, target string, count int) (ProbeResult, erro
 	default:
 		return ProbeResult{}, fmt.Errorf("unexpected ICMP socket address %T", conn.LocalAddr())
 	}
-	// Linux ping sockets use the process ID as the ICMP identifier.
+	// Linux ping sockets replace the identifier with their own and deliver only
+	// their replies. A raw socket sees every echo reply, so it must match a
+	// random identifier to keep concurrent probes apart.
 	icmpID := os.Getpid() & 0xffff
+	if raw {
+		icmpID = 1 + mathrand.IntN(0xfffe)
+	}
 	var rtts []float64
 	var lastSent time.Time
 	buffer := make([]byte, 512)
@@ -454,7 +506,7 @@ func probeICMP(ctx context.Context, target string, count int) (ProbeResult, erro
 				continue
 			}
 			echo, ok := reply.Body.(*icmp.Echo)
-			if !ok || echo.Seq != seq {
+			if !ok || echo.Seq != seq || (raw && echo.ID != icmpID) {
 				continue
 			}
 			rtts = append(rtts, float64(time.Since(sentAt).Microseconds())/1000)

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/mihakralj/vyview/internal/probe"
 	"github.com/mihakralj/vyview/internal/release"
 	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/mihakralj/vyview/internal/settings"
 	"github.com/mihakralj/vyview/internal/speedtest"
 	"github.com/mihakralj/vyview/internal/sse"
 	"github.com/mihakralj/vyview/internal/storage"
@@ -143,16 +145,24 @@ func main() {
 	prov.SampleInterval = sampler.Interval
 	diagCol := diag.NewCollector(ringStore)
 	prov.Diag = diagCol
-	go diagCol.Run(ctx)
 	var pc *probe.Client
 	if *probeSock != "" && *probeSock != "none" {
 		pc = probe.NewClient(*probeSock)
 		prov.Probe = pc
+		diagCol.HelperICMP = pc.Ping
 	}
+	go diagCol.Run(ctx)
 	if *netspeedBin != "" {
 		log.Printf("-netspeed is deprecated and ignored: the speed-test providers are built in and on by default")
 	}
-	prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, *speedTests, *speedInterval, *speedProviders))
+	prefs := settings.Memory()
+	if targetPath != "" && targetPath != "none" {
+		if prefs, err = settings.Open(filepath.Dir(targetPath)); err != nil {
+			log.Printf("settings.json unavailable, keeping settings in memory: %v", err)
+			prefs = settings.Memory()
+		}
+	}
+	prov.WAN = wan.NewService(startSpeedTests(ctx, ringStore, prefs, *speedTests, *speedInterval, *speedProviders))
 	var accounts *aidiag.Accounts
 	if *aiAccounts {
 		cfg := aidiag.AccountsConfig{ChatGPTHostID: aidiag.HostIDFromFile("/etc/machine-id")}
@@ -273,7 +283,7 @@ const speedTestMemoryLimit = 96 << 20
 
 // startSpeedTests schedules the built-in bandwidth providers. An invalid
 // provider list only disables speed tests so the dashboard still starts.
-func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, interval time.Duration, providerList string) *wan.SpeedTester {
+func startSpeedTests(ctx context.Context, store *ring.Store, prefs *settings.Store, enabled bool, interval time.Duration, providerList string) *wan.SpeedTester {
 	switch {
 	case !enabled:
 		log.Print("WAN speed tests: off (-speedtest=false)")
@@ -311,6 +321,29 @@ func startSpeedTests(ctx context.Context, store *ring.Store, enabled bool, inter
 		}
 	}
 	tester.OnRun = func(run wan.SpeedRun) { store.RecordSpeedtest(speedPoint(run)) }
+	var off []string
+	for _, name := range names {
+		if on, saved := prefs.SpeedTestProviders()[name]; saved && !on {
+			tester.SetEnabled(name, false)
+			off = append(off, name)
+		}
+	}
+	if len(off) > 0 {
+		log.Printf("WAN speed tests: switched off in settings.json: %s", strings.Join(off, ","))
+	}
+	if prefs.Persistent() {
+		tester.Persist = func(disabled []string) error {
+			// Switches of providers not configured now are kept for a later -speedtest-providers.
+			all := prefs.SpeedTestProviders()
+			if all == nil {
+				all = make(map[string]bool, len(names))
+			}
+			for _, name := range names {
+				all[name] = !slices.Contains(disabled, name)
+			}
+			return prefs.SetSpeedTestProviders(all)
+		}
+	}
 	if tester.InitialSweep {
 		log.Printf("WAN speed tests: %s initial sweep now, %s cooldown after each provider, then one every %s; each run waits for an internet connection", strings.Join(names, ","), wan.InitialCooldown, interval)
 	} else {

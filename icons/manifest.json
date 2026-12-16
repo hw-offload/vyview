@@ -315,6 +315,20 @@
     "sha256": "89a9537db5836d1d3e747a23625e56566b680f50f508cfbe6d4b48df898ccf4c",
     "modified": false
   },
+  "icon-toggle-off": {
+    "origin": "carbon",
+    "source": "toggle-off",
+    "version": "11.93.0",
+    "sha256": "db8a87706ef53c2ef95f3b6632cfb2717c527789f661f3ae4c5e937855a3816b",
+    "modified": false
+  },
+  "icon-toggle-on": {
+    "origin": "carbon",
+    "source": "toggle--on--fill",
+    "version": "11.93.0",
+    "sha256": "d7bb17186612aa78a420af85b41fd13366e4bfc20b5bb86a1d3e4c5e0887ca1e",
+    "modified": false
+  },
   "icon-topology": {
     "origin": "carbon",
     "source": "network--enterprise",

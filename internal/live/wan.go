@@ -472,6 +472,13 @@ func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) 
 			}
 		}
 		rec.RunState, rec.RunNote = runNowState(s, name)
+		if s.RunNow != nil {
+			rec.Switch = "on"
+			if s.Disabled[name] {
+				rec.Switch, rec.Status = "off", "Off"
+				rec.Detail = strings.TrimSuffix("Switched off · not scheduled · "+rec.Detail, " · ")
+			}
+		}
 		var peakDown, peakUp float64
 		for _, h := range hist {
 			down, up := finiteRate(h.DownBps), finiteRate(h.UpBps)
@@ -501,6 +508,8 @@ func runNowState(s wan.SpeedStatus, name string) (state, note string) {
 		return "measuring", ""
 	case err == nil:
 		return "ready", ""
+	case errors.Is(err, wan.ErrProviderDisabled):
+		return "blocked", "Switched off"
 	case errors.Is(err, wan.ErrSpeedTestBusy):
 		return "busy", ""
 	case errors.Is(err, wan.ErrSpeedTestOffline):
@@ -525,6 +534,8 @@ func (p *Provider) RunSpeedTest(provider string) error {
 		return nil
 	case errors.Is(err, wan.ErrUnknownProvider):
 		return &demo.ActionError{Status: http.StatusNotFound, Message: "That provider is not configured."}
+	case errors.Is(err, wan.ErrProviderDisabled):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "That provider is switched off. Switch it on to run it."}
 	case errors.Is(err, wan.ErrSpeedTestsOff):
 		return &demo.ActionError{Status: http.StatusServiceUnavailable, Message: "Speed tests are turned off."}
 	case errors.Is(err, wan.ErrSpeedTestBusy):
@@ -592,7 +603,33 @@ func rateOrDash(bps float64) string {
 // network or the ring file, so SSE re-renders stay cheap.
 func (p *Provider) bandwidthTab() (demo.Section, string) {
 	st := p.speedStatus()
-	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st, p.storedSpeed())
+	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st, p.storedSpeed()) + switchNote(st)
+}
+
+// switchNote warns that provider switches are not saved, as with -data-path none.
+func switchNote(s wan.SpeedStatus) string {
+	if s.RunNow == nil || s.SwitchesSaved {
+		return ""
+	}
+	return " · provider switches last until vyview restarts"
+}
+
+// SetSpeedTestProvider switches provider in or out of the scheduled tests.
+func (p *Provider) SetSpeedTestProvider(provider string, on bool) error {
+	var tester *wan.SpeedTester
+	if p.WAN != nil {
+		tester = p.WAN.Speed
+	}
+	err := tester.SetEnabled(provider, on)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, wan.ErrUnknownProvider):
+		return &demo.ActionError{Status: http.StatusNotFound, Message: "That provider is not configured."}
+	case errors.Is(err, wan.ErrSpeedTestsOff):
+		return &demo.ActionError{Status: http.StatusServiceUnavailable, Message: "Speed tests are turned off."}
+	}
+	return &demo.ActionError{Status: http.StatusInternalServerError, Message: "Unable to save the provider switch."}
 }
 
 func (p *Provider) speedStatus() wan.SpeedStatus {
