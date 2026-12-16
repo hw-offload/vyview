@@ -285,7 +285,7 @@ test('all shared chart modes use solid lines and subtle zero-baseline fills', as
     expect(style.colors, style.mode).toEqual(style.expectedColors)
     expect(style.gaps, style.mode).toEqual([false, false, false])
     expect(style.values[0], style.mode).toEqual([1000, null, 3000])
-    expect(style.values[1], style.mode).toEqual([-2000, null, -4000])
+    expect(style.values[1], style.mode).toEqual(style.mode === 'speed' ? [2000, null, 4000] : [-2000, null, -4000])
   }
 })
 
@@ -436,16 +436,16 @@ test('static charts and sparklines preserve directional geometry and subtle fill
 
 for (const theme of ['light', 'dark']) {
 for (const width of [1440, 390]) {
-test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+test(`speed charts overlay throughput and show a jitter band at ${width}px in ${theme}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 })
   const t0 = 1700000000
   await page.route('**/api/series?*', (route) => route.fulfill({
     json: {
       unit: 'bps', mode: 'speed', timestamps: [t0, t0 + 3600, t0 + 7200],
       values: [
-        [4e9, 4.2e9, 4.4e9], [3e9, 3.1e9, 3.2e9], [5, 5.5, 6], [0.5, 0.6, 0.7],
-        [4e9, null, 4.6e9], [3e9, null, 3.3e9], [5, null, 7], [0.5, null, 0.9],
-        [null, 4.5e9, null], [null, null, null], [null, 6, null], [null, null, null],
+        [4e9, 4.2e9, 4.4e9], [3e9, 3.1e9, 3.2e9], [5, 5.5, 6], [2, 8, 4],
+        [4e9, null, 4.6e9], [3e9, null, 3.3e9], [5, null, 7], [2, null, 4],
+        [null, 4.5e9, null], [null, 3.8e9, null], [null, 6, null], [null, 8, null],
       ],
       series: [
         { label: 'Download average', color: '--chart-15', unit: 'bps', headline: true },
@@ -468,12 +468,13 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
   const chart = page.locator('#bandwidth-chart')
   const latency = page.locator('#latency-chart')
   await expect(page.locator('vy-chart')).toHaveCount(2)
-  await expect(page.getByText('Download above zero · Upload below zero')).toBeVisible()
-  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download average', 'Upload average', 'ookla', 'fast'])
-  await expect(latency.locator('.vy-ro-item')).toHaveText(['Ping average', 'Jitter average', 'ookla', 'fast'])
-  await expect(chart.locator('.vy-chart-readout canvas.vy-ro-mark')).toHaveCount(2)
+  await expect(page.getByText('Higher is better')).toBeVisible()
+  await expect(page.getByText('Lower & more consistent is better')).toBeVisible()
+  await expect(chart.locator('.vy-ro-item')).toHaveText(['Download average', 'Upload average'])
+  await expect(latency.locator('.vy-ro-item')).toHaveText(['Ping average', 'Jitter band'])
+  await expect(chart.locator('.vy-chart-readout canvas.vy-ro-mark')).toHaveCount(0)
   await expect(chart.locator('.vy-stat-value')).toHaveText(['4.40Gb/s', '3.20Gb/s'])
-  await expect(latency.locator('.vy-stat-value')).toHaveText(['6.00ms', '0.70ms'])
+  await expect(latency.locator('.vy-stat-value')).toHaveText(['6.00ms', '4.00ms'])
   await expect(chart.locator('.vy-stat-note').nth(0)).toContainText('best 4.60 Gb/s · ookla')
   await expect(latency.locator('.vy-stat-note').nth(0)).toContainText('best 5.00 ms · ookla')
 
@@ -481,7 +482,7 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
     const u = el._uplot
     const styles = getComputedStyle(document.documentElement)
     return {
-      zero: u.valToPos(0, 'y', true), mid: u.bbox.top + u.bbox.height / 2,
+      zero: u.valToPos(0, 'y', true), bottom: u.bbox.top + u.bbox.height,
       dl: u.valToPos(el._data[1][2], 'y', true), ul: u.valToPos(el._data[2][2], 'y', true),
       download: el._data[3], upload: el._data[4],
       dots: u.series.filter((s) => s.width === 0).length,
@@ -489,22 +490,56 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
       expectedColors: ['--chart-rx', '--chart-tx'].map((token) => styles.getPropertyValue(token).trim()),
     }
   })
-  expect(mirrored.zero).toBeCloseTo(mirrored.mid, 0)
+  expect(mirrored.zero).toBeCloseTo(mirrored.bottom, 0)
   expect(mirrored.dl).toBeLessThan(mirrored.zero)
-  expect(mirrored.ul).toBeGreaterThan(mirrored.zero)
+  expect(mirrored.ul).toBeLessThan(mirrored.zero)
   expect(mirrored.download).toEqual([4e9, null, 4.6e9])
-  expect(mirrored.upload).toEqual([-3e9, null, -3.3e9])
+  expect(mirrored.upload).toEqual([3e9, null, 3.3e9])
   expect(mirrored.colors).toEqual(mirrored.expectedColors)
   expect(mirrored.dots).toBe(4)
   const latencyScale = await latency.evaluate((el) => {
     const u = el._uplot
-    return { min: u.scales.y.min, max: u.scales.y.max, units: el._units, points: el._data[3] }
+    return {
+      min: u.scales.y.min, max: u.scales.y.max, units: el._units, points: el._data[3],
+      zero: u.valToPos(0, 'y', true), bottom: u.bbox.top + u.bbox.height,
+    }
   })
   expect(latencyScale.min).toBe(0)
-  expect(latencyScale.max).toBeGreaterThan(7)
-  expect(latencyScale.max).toBeLessThan(10)
+  expect(latencyScale.zero).toBeCloseTo(latencyScale.bottom, 0)
+  expect(latencyScale.max).toBe(60)
   expect(latencyScale.units.every((unit) => unit === 'ms')).toBe(true)
   expect(latencyScale.points).toEqual([5, null, 7])
+  // Individual provider readings still appear on hover but must not affect the plot.
+  const providerReadingsChangePlot = await latency.evaluate(async (el) => {
+    const u = el._uplot
+    const [ping, jitter] = el._data.slice(5, 7)
+    const savedPing = ping[1]
+    const savedJitter = jitter[1]
+    const draw = async () => {
+      u.setData(el._data)
+      await new Promise(requestAnimationFrame)
+      return u.ctx.canvas.toDataURL()
+    }
+    const before = await draw()
+    ping[1] = 100
+    jitter[1] = 12
+    const after = await draw()
+    ping[1] = savedPing
+    jitter[1] = savedJitter
+    await draw()
+    return before !== after
+  })
+  expect(providerReadingsChangePlot).toBe(false)
+  const layout = await chart.evaluate((el) => ({
+    stats: el.querySelector('.vy-chart-stats').getBoundingClientRect().toJSON(),
+    plot: el.querySelector('.vy-chart-canvas').getBoundingClientRect().toJSON(),
+    label: el._uplot.axes[1].label,
+    max: el._uplot.scales.y.max,
+  }))
+  if (width > 560) expect(layout.stats.right).toBeLessThan(layout.plot.left)
+  else expect(layout.stats.bottom).toBeLessThan(layout.plot.top)
+  expect(layout.label).toBe('Throughput')
+  expect(layout.max).toBe(5e9)
   const bandwidthBox = await chart.boundingBox()
   const latencyChartBox = await latency.boundingBox()
   const tableBox = await page.getByRole('region', { name: 'Provider results' }).boundingBox()
@@ -517,13 +552,16 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
   const box = await over.boundingBox()
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   const tip = chart.locator('.vy-chart-tip')
-  await expect(tip).toContainText('fast download: 4.50 Gb/s')
+  await expect(tip).toContainText('fast test: 4.50 Gb/s down · 3.80 Gb/s up')
   await expect(tip).not.toContainText('ping')
   const latencyOver = latency.locator('.u-over')
   await latencyOver.scrollIntoViewIfNeeded()
   const latencyBox = await latencyOver.boundingBox()
   await page.mouse.move(latencyBox.x + latencyBox.width / 2, latencyBox.y + latencyBox.height / 2)
-  await expect(latency.locator('.vy-chart-tip')).toContainText('fast ping: 6.00 ms')
+  await expect(latency.locator('.u-cursor-x')).toHaveCSS('border-right-style', 'dashed')
+  await expect(latency.locator('.vy-chart-tip')).toContainText('Jitter band: ±8.00 ms')
+  await expect(latency.locator('.vy-chart-tip')).toContainText('fast: 6.00 ms ping · 8.00 ms jitter')
+  await page.screenshot({ path: testInfo.outputPath('bandwidth-hover.png'), fullPage: true })
   await expect(latency.locator('.vy-chart-tip')).not.toContainText('download')
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('bandwidth.png'), fullPage: true })
@@ -536,8 +574,14 @@ test(`speed charts separate mirrored bandwidth from latency at ${width}px in ${t
   await expect(chart.locator('.vy-stat-value')).toHaveText(['4.50Gb/s', '3.50Gb/s'])
   await expect(latency.locator('.vy-stat-value')).toHaveText(['0.00ms', '0.00ms'])
   expect(await chart.evaluate((el) => el._data[1].at(-1))).toBe(4.5e9)
-  expect(await chart.evaluate((el) => el._data[2].at(-1))).toBe(-3.5e9)
+  expect(await chart.evaluate((el) => el._data[2].at(-1))).toBe(3.5e9)
   expect(await chart.evaluate((el) => el._meta.values[0][2])).toBe(4.4e9)
+
+  // The upper edge of the envelope, not just the ping line, must fit.
+  await page.evaluate((ts) => window.dispatchEvent(new CustomEvent('vyview:tick', {
+    detail: { ts, metrics: { 'wan:speedtest': [4.5e9, 3.5e9, 55, 14] } },
+  })), t0 + 10860)
+  await expect.poll(() => latency.evaluate((el) => el._uplot.scales.y.max)).toBe(70)
 
   // Empty histories still provide separate, finite scales and no invented readings.
   await page.evaluate(() => {

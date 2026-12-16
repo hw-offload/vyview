@@ -1,6 +1,6 @@
 # Dashboard Features, Cross-Page Widgets & Mockups
 
-> Covers shared interactive behaviors, live charting (up to `60 fps` when motion is allowed), time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M16`).
+> Covers shared interactive behaviors, live charting (up to `60 fps` when motion is allowed), time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M17`).
 
 ---
 
@@ -97,3 +97,4 @@ All mockup data and ASK2 values are illustrative; public IPs use RFC 5737 / RFC 
 | [M14 — Command Palette](../reference/mockups/m14-palette.png) | Cross-entity query; client hit; state/config evidence; keyboard hints |
 | [M15 — Mobile Layout](../reference/mockups/m15-mobile.png) | Alert banner; three-column KPIs; bottom navigation; range picker; copyable detail |
 | [M16 — Topology](../reference/mockups/m16-topology.png) | Router/offload state; utilization & speed bands; dashed tunnels; LLDP/BGP health |
+| [M17 — AI Diagnostics connection](../reference/mockups/m17-ai-diagnostics-connection.html) | Interactive proposal: connection status, provider eligibility, simulated verification, and model selection |

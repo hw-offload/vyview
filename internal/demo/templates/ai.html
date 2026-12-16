@@ -8,9 +8,71 @@
       <div class="page-heading"><div><h1>AI Diagnostics</h1><p>Review router evidence with your chosen model. Advice only; nothing is applied to the router.</p></div></div>
       <div class="ai-workspace" data-ai data-csrf="{{.CSRF}}">
         <noscript><p class="empty">AI Diagnostics requires JavaScript. API keys are held only in this page, not saved in router configuration.</p></noscript>
+        <section class="ai-connection-strip" aria-label="Connection status">
+          <div class="ai-connection-state" data-state="none">
+            <svg class="ai-state-icon" aria-hidden="true" focusable="false"><use id="ai-state-icon" href="#icon-status-unknown"></use></svg>
+            <div role="status"><strong id="ai-state-title">Not connected</strong><small id="ai-state-detail">Connect an account or check an API key endpoint to load models.</small></div>
+          </div>
+          <button type="button" id="ai-disconnect" hidden>Disconnect</button>
+        </section>
+        <section id="ai-accounts" class="ai-fields" aria-labelledby="ai-accounts-heading">
+          <h2 id="ai-accounts-heading">Connect an account</h2>
+          <p class="muted">Sign-in tokens stay in router memory for this dashboard session only. Nothing is written to router configuration.</p>
+          <ul class="ai-provider-list">
+            <li class="ai-provider" data-ai-provider="gemini">
+              <h3 class="ai-provider-name">Gemini</h3>
+              <p id="ai-oauth-gemini-note" class="ai-provider-note">Checking availability…</p>
+              <div class="ai-provider-actions">
+                <button type="button" id="ai-oauth-gemini" class="ai-primary" data-ai-oauth="gemini" disabled aria-describedby="ai-oauth-gemini-note">Sign in with Google</button>
+                <button type="button" data-ai-use-key="gemini">Use a Gemini key</button>
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key in Google AI Studio</a>
+              </div>
+              <details id="ai-gemini-setup" class="ai-provider-setup" hidden>
+                <summary>Set up Google sign-in on this router</summary>
+                <ol>
+                  <li>In the Google Cloud console, create or pick a project and enable the <strong>Generative Language API</strong>.</li>
+                  <li>Configure the OAuth consent screen as <em>External</em> in testing mode, and add each Google account that will sign in as a test user.</li>
+                  <li>Create an OAuth client ID of type <strong>Desktop app</strong> and download its JSON.</li>
+                  <li>Copy the JSON to the router, readable only by the vyview user, and add <code>-ai-gemini-oauth-client &lt;path&gt; -ai-gemini-project &lt;project-id&gt;</code> to the vyview command.</li>
+                </ol>
+                <p class="muted">Google shows its "unverified app" notice because the client belongs to your own project. Requests are billed to that project.</p>
+              </details>
+            </li>
+            <li class="ai-provider" data-ai-provider="claude">
+              <h3 class="ai-provider-name">Claude</h3>
+              <p id="ai-oauth-claude-note" class="ai-provider-note">Checking availability…</p>
+              <div class="ai-provider-actions">
+                <button type="button" data-ai-use-key="anthropic">Use an Anthropic key</button>
+                <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Create a key in Anthropic Console</a>
+              </div>
+            </li>
+            <li class="ai-provider" data-ai-provider="chatgpt">
+              <h3 class="ai-provider-name">ChatGPT</h3>
+              <p id="ai-oauth-chatgpt-note" class="ai-provider-note">Checking availability…</p>
+              <div class="ai-provider-actions">
+                <button type="button" id="ai-oauth-chatgpt" class="ai-primary" data-ai-oauth="chatgpt" disabled aria-describedby="ai-oauth-chatgpt-note">Continue with ChatGPT</button>
+                <button type="button" data-ai-use-key="openai">Use an OpenAI key</button>
+                <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Create a key in OpenAI Platform</a>
+              </div>
+            </li>
+          </ul>
+          <form id="ai-oauth" class="ai-oauth" autocomplete="off" hidden aria-labelledby="ai-oauth-title">
+            <h3 id="ai-oauth-title">Finish sign-in</h3>
+            <ol>
+              <li><a id="ai-oauth-link" href="#" target="_blank" rel="noopener noreferrer">Open sign-in</a> in a new tab and approve access.</li>
+              <li id="ai-oauth-hint" hidden></li>
+              <li>The tab then fails to load an address starting with <code id="ai-oauth-callback"></code>. That's expected: it points at your own computer, not the router.</li>
+              <li>Copy the whole address from that tab's address bar and paste it below straight away. vyview finishes as soon as you paste.</li>
+            </ol>
+            <label for="ai-oauth-url">Address from the failed tab<input id="ai-oauth-url" type="url" maxlength="8192" spellcheck="false" aria-describedby="ai-oauth-help"></label>
+            <small id="ai-oauth-help">It holds a one-time code. The provider may expire it within minutes. vyview redeems it once and never stores it.</small>
+            <small id="ai-oauth-timer" class="ai-oauth-timer" role="timer" aria-live="off"></small>
+            <div class="ai-actions"><button type="submit" id="ai-oauth-finish" class="ai-primary" disabled>Finish sign-in</button><button type="button" id="ai-oauth-cancel">Cancel</button></div>
+          </form>
+        </section>
         <form id="ai-connection" method="post" action="/ai-diagnostics" autocomplete="off">
           <fieldset id="ai-connection-fields" class="ai-fields">
-            <legend>Connection</legend>
+            <legend>Use an API key</legend>
             <div class="ai-connection-grid">
               <div><label for="ai-key">API key</label><input id="ai-key" type="password" maxlength="1024" autocomplete="off" spellcheck="false" aria-describedby="ai-key-help"><small id="ai-key-help">Not saved. Leave empty only for a keyless custom server.</small></div>
               <div><label for="ai-provider">Provider</label><select id="ai-provider" aria-describedby="ai-provider-help">
@@ -18,7 +80,6 @@
                 <option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="groq">Groq</option>
                 <option value="deepseek">DeepSeek</option><option value="mistral">Mistral</option><option value="custom">Custom endpoint</option>
               </select><small id="ai-provider-help">Ambiguous keys require an explicit selection.</small></div>
-              <div><label for="ai-model">Model</label><select id="ai-model" disabled aria-describedby="ai-model-help"><option value="">Check endpoint first</option></select><small id="ai-model-help">Loaded from the endpoint. Choose a text-capable model.</small></div>
             </div>
             <div id="ai-custom" hidden>
               <label for="ai-endpoint">OpenAI-compatible API base URL<input id="ai-endpoint" type="url" maxlength="2048" placeholder="http://localhost:11434/v1" spellcheck="false" aria-describedby="ai-endpoint-help"></label>
@@ -44,10 +105,18 @@
               <p class="muted">This exact snapshot will be sent with your prompt. It expires after 10 minutes.</p>
               <pre id="ai-context" tabindex="0" aria-label="Diagnostic context"></pre>
             </div>
-            <p class="ai-disclosure">{{if not .Live}}This page uses simulated demo evidence. {{end}}Sending a review shares your prompt and a minimized snapshot with the selected endpoint. The snapshot includes available measurements and configured firewall summaries, but no raw configuration, logs, addresses, names or keys. API charges may apply.</p>
+            <p class="ai-disclosure">{{if not .Live}}This page uses simulated demo evidence. {{end}}Sending a review shares your prompt and a minimized snapshot with the selected provider. The snapshot includes available measurements and configured firewall summaries, but no raw configuration, logs, addresses, names or keys. API or plan charges may apply.</p>
             <p id="ai-insecure" class="ai-warning" hidden>This dashboard is using HTTP. Use HTTPS or an SSH tunnel to protect the key between your browser and vyview.</p>
           </fieldset>
-          <div class="ai-actions"><button type="submit" id="ai-send" class="ai-primary" disabled>Send review</button><button type="button" id="ai-cancel" hidden>Cancel request</button><span id="ai-progress" role="status"></span></div>
+          <fieldset id="ai-send-fields" class="ai-fields">
+            <legend>Model and send</legend>
+            <div class="ai-send-grid">
+              <div><label for="ai-model">Model</label><select id="ai-model" disabled aria-describedby="ai-destination"><option value="">Connect a provider to load models</option></select></div>
+              <button type="submit" id="ai-send" class="ai-primary" disabled>Send review</button>
+            </div>
+            <small id="ai-destination">No destination selected. Sending shares your prompt and a minimized router snapshot.</small>
+            <div class="ai-actions"><button type="button" id="ai-retry-models" hidden>Retry model list</button><button type="button" id="ai-cancel" hidden>Cancel request</button><span id="ai-progress" role="status"></span></div>
+          </fieldset>
         </form>
         <p id="ai-error" class="ai-error" role="alert" hidden></p>
         <section id="ai-result" class="ai-result" aria-labelledby="ai-result-heading" hidden>

@@ -10,6 +10,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/mihakralj/vyview/internal/aidiag"
 	"github.com/mihakralj/vyview/internal/auth"
 )
 
@@ -37,12 +38,12 @@ func TestBrowserFixtureServer(t *testing.T) {
 			bandwidth.ServeHTTP(w, r)
 		})
 		t.Fatal(http.ListenAndServe("127.0.0.1:18765", mux))
-	case "auth":
+	case "auth", "oauth":
 		user, password := os.Getenv("TEST_OPERATOR"), os.Getenv("TEST_PASSWORD")
 		if user == "" || password == "" {
 			t.Fatal("test credentials required")
 		}
-		manager := auth.NewManager(auth.Config{
+		cfg := auth.Config{
 			Mode: "vyos", Hostname: "fixture-router",
 			Verify: func(_ context.Context, u, p string) error {
 				if u != user || p != password {
@@ -50,7 +51,27 @@ func TestBrowserFixtureServer(t *testing.T) {
 				}
 				return nil
 			},
-		})
+		}
+		if mode == "oauth" {
+			// A local stand-in for auth.openai.com and api.openai.com run by the test.
+			fake := os.Getenv("FAKE_OPENAI")
+			if fake == "" {
+				t.Fatal("FAKE_OPENAI required")
+			}
+			accounts := aidiag.NewAccounts(aidiag.AccountsConfig{
+				ChatGPTHostID: aidiag.HostIDFromMachineID("browser-fixture"),
+				OpenAI: aidiag.OpenAIEndpoints{
+					Issuer: fake, Authorize: fake + "/authorize", Token: fake + "/token",
+					JWKS: fake + "/jwks", Revoke: fake + "/revoke", API: fake + "/v1",
+				},
+				HTTPClient: &http.Client{},
+			})
+			cfg.OnSessionEnd = accounts.EndSession
+			if ui, err = newHandler(Fixtures{}, Options{AIAccounts: accounts}, fixtureScenario); err != nil {
+				t.Fatal(err)
+			}
+		}
+		manager := auth.NewManager(cfg)
 		server := httptest.NewTLSServer(manager.Wrap(ui))
 		defer server.Close()
 		fmt.Println(server.URL)

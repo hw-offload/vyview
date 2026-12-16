@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Diagnostics · Connection mockup</title>
+  <link rel="stylesheet" href="../../../internal/demo/assets/app.css">
+  <style>
+    @font-face { font-family: "Plex Preview"; src: url('../../../internal/demo/assets/fonts/IBMPlexSans-Regular.woff2') format('woff2'); font-weight: 400; }
+    @font-face { font-family: "Plex Preview"; src: url('../../../internal/demo/assets/fonts/IBMPlexSans-SemiBold.woff2') format('woff2'); font-weight: 600; }
+    @font-face { font-family: "Plex Preview"; src: url('../../../internal/demo/assets/fonts/IBMPlexSans-Bold.woff2') format('woff2'); font-weight: 700; }
+    body { font-family: "Plex Preview", system-ui, sans-serif; }
+    [hidden] { display: none !important; }
+    .mock-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 24px; background: var(--rail); border-bottom: 1px solid var(--border); }
+    .mock-banner p, .mock-banner button { font-size: var(--type-small); }
+    .mock { width: min(100%, 70rem); margin-inline: auto; padding: 24px; }
+    .mock h1 { font-size: 26px; line-height: 34px; margin: 0 0 4px; }
+    .mock h2 { font-size: 18px; line-height: 25px; margin: 0 0 8px; }
+    .mock p { margin: 0; }
+    .mock section { margin-top: 20px; }
+    .mock .connection-strip { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; min-height: 64px; padding: 8px 16px; background: var(--surface); border: 1px solid var(--border); }
+    .connection-state { display: flex; align-items: center; gap: 12px; }
+    .state-icon { flex: 0 0 20px; height: 20px; color: var(--unknown); }
+    .state-icon--ok { color: var(--ok); }
+    .state-icon--ok, [data-connected="true"] .state-icon--unknown { display: none; }
+    [data-connected="true"] .state-icon--ok { display: block; }
+    .provider-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+    .provider-actions button { width: 100%; text-align: left; }
+    .mock small { display: block; margin-top: 4px; color: var(--muted); font-size: var(--type-small); }
+    .mock .key-grid, .mock .send-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; align-items: end; gap: 12px; }
+    .mock .send-grid { grid-template-columns: minmax(0, 1fr) auto; }
+    .mock .ai-fields.section-rule { border: 0; border-top: 1px solid var(--border); padding: 12px 0 0; margin: 16px 0 0; }
+    .mock .ai-presets { margin: 8px 0 12px; }
+    .mock .ai-actions { margin: 8px 0 0; }
+    .mock .preview-evidence { margin: 4px 0 8px; }
+    .mock .ai-disclosure { margin-top: 8px; }
+    .mock .ai-result { margin-bottom: 0; }
+    .mock :focus-visible, .mock-banner :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (max-width: 640px) {
+      .mock, .mock-banner { padding-inline: 16px; }
+      .provider-actions, .mock .key-grid, .mock .send-grid { grid-template-columns: minmax(0, 1fr); }
+      .mock .ai-presets button { flex: 1 1 auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="mock-banner">
+    <p><strong>vyview design preview</strong> <span class="muted">· Sample data only. No sign-in or network calls.</span></p>
+    <button id="theme" type="button">Light theme</button>
+  </header>
+  <main class="ai-workspace mock">
+    <h1>AI Diagnostics</h1>
+    <p class="muted">Review router evidence with your chosen model. Advice only; nothing is applied to the router.</p>
+
+    <section class="connection-strip" aria-label="Connection status">
+      <div class="connection-state" id="status" role="status">
+        <svg class="state-icon state-icon--unknown" aria-hidden="true" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M16,2A14,14,0,1,0,30,16,14,14,0,0,0,16,2Zm0,26A12,12,0,1,1,28,16,12,12,0,0,1,16,28Z"/>
+          <circle cx="16" cy="23.5" r="1.5"/>
+          <path d="M17,8H15.5A4.49,4.49,0,0,0,11,12.5V13h2v-.5A2.5,2.5,0,0,1,15.5,10H17a2.5,2.5,0,0,1,0,5H15v4.5h2V17a4.5,4.5,0,0,0,0-9Z"/>
+        </svg>
+        <svg class="state-icon state-icon--ok" aria-hidden="true" viewBox="0 0 32 32" fill="currentColor">
+          <path d="M14 21.414 9 16.413 10.413 15 14 18.586 21.585 11 23 12.415 14 21.414z"/>
+          <path d="M16,2A14,14,0,1,0,30,16,14,14,0,0,0,16,2Zm0,26A12,12,0,1,1,28,16,12,12,0,0,1,16,28Z"/>
+        </svg>
+        <div><strong id="status-title">Not connected</strong><small id="status-detail">Connect an account or verify an API key to load models.</small></div>
+      </div>
+      <button id="disconnect" type="button" hidden>Disconnect</button>
+    </section>
+
+    <section aria-labelledby="accounts-heading">
+      <h2 id="accounts-heading">Connect an account</h2>
+      <div class="provider-actions">
+        <div>
+          <button type="button" disabled aria-describedby="claude-note">Connect Claude organization</button>
+          <small id="claude-note">Organization setup required. Personal Claude plans aren't supported here.</small>
+        </div>
+        <div>
+          <button id="chatgpt" type="button" aria-describedby="chatgpt-note">Continue with ChatGPT</button>
+          <small id="chatgpt-note">Uses an eligible ChatGPT plan. This preview simulates a supported local handoff.</small>
+        </div>
+        <div>
+          <button type="button" disabled aria-describedby="gemini-note">Connect Gemini project</button>
+          <small id="gemini-note">No Google Cloud project configured. Uses project quota and billing.</small>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-rule ai-fields" aria-labelledby="key-heading">
+      <h2 id="key-heading">Use an API key</h2>
+      <div class="key-grid">
+        <label for="provider">Provider
+          <select id="provider"><option>Gemini</option><option>Anthropic</option><option>OpenAI</option><option>OpenRouter</option></select>
+        </label>
+        <label for="key">API key
+          <input id="key" type="password" value="illustrative-key" aria-describedby="key-note" readonly>
+        </label>
+        <button id="verify" type="button">Verify API key</button>
+      </div>
+      <small id="key-note">Sample key only. Verification checks the model list; it doesn't send router data.</small>
+      <div class="ai-actions" id="pending" hidden>
+        <span id="pending-text" role="status"></span>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+    </section>
+
+    <section class="section-rule ai-fields" aria-labelledby="review-heading">
+      <h2 id="review-heading">Review</h2>
+      <div class="ai-presets" role="group" aria-label="Predefined prompts">
+        <button type="button" data-prompt="Review the available security evidence and list what I should verify next." aria-pressed="false">Security review</button>
+        <button type="button" data-prompt="Identify any measured bottlenecks and what would confirm them." aria-pressed="false">Optimization review</button>
+        <button type="button" data-prompt="Summarize router health and prioritize any signals that need attention." aria-pressed="false">Health review</button>
+      </div>
+      <label for="prompt">Your prompt
+        <textarea id="prompt" rows="2" placeholder="What would you like to understand about this router?" aria-describedby="prompt-note"></textarea>
+      </label>
+      <small id="prompt-note">Don't include secrets or identifying information.</small>
+      <label class="ai-preview-toggle"><input id="preview-context" type="checkbox"> Preview context before sending</label>
+      <p class="muted preview-evidence" id="evidence" hidden>Sample snapshot: CPU 14%, memory 24%, four links up. No names, addresses, logs, or configuration.</p>
+    </section>
+
+    <section class="section-rule ai-fields" aria-labelledby="send-heading">
+      <h2 id="send-heading">Model and send</h2>
+      <div class="send-grid">
+        <label for="model">Model
+          <select id="model" disabled aria-describedby="destination"><option value="">Connect a provider to load models</option></select>
+        </label>
+        <button id="send" class="ai-primary" type="button" disabled>Send review</button>
+      </div>
+      <small id="destination">No destination selected. Sending will share your prompt and a minimized router snapshot.</small>
+    </section>
+
+    <section class="ai-result" id="result" aria-labelledby="result-heading" hidden>
+      <h2 id="result-heading">Review result</h2>
+      <p id="result-meta" class="muted"></p>
+      <p>Simulated result: the sample shows no capacity breach. Verify measurements before making changes.</p>
+    </section>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id)
+    const samples = {
+      ChatGPT: ['GPT-6.2 Sol (sample)', 'GPT-6.1 Sol (sample)'],
+      Gemini: ['Gemini Pro (sample)', 'Gemini Flash (sample)'],
+      Anthropic: ['Claude Sonnet (sample)', 'Claude Haiku (sample)'],
+      OpenAI: ['GPT (sample)'],
+      OpenRouter: ['Claude Sonnet (sample)', 'GPT (sample)', 'Gemini Flash (sample)'],
+    }
+    const presets = document.querySelectorAll('[data-prompt]')
+    let active = null
+    let timer = null
+
+    function updateSend() {
+      $('send').disabled = Boolean(timer) || !active || !$('model').value || !$('prompt').value.trim()
+    }
+
+    function setPending(message = '') {
+      $('pending').hidden = !message
+      $('pending-text').textContent = message
+      $('verify').disabled = $('chatgpt').disabled = $('provider').disabled = !!message
+      updateSend()
+    }
+
+    function connection(provider, method) {
+      active = provider ? { provider, method } : null
+      $('status').dataset.connected = Boolean(active)
+      $('status-title').textContent = active ? `Connected to ${provider} via ${method}` : 'Not connected'
+      $('status-detail').textContent = active ? 'Sample connection · no credentials were exchanged.' : 'Connect an account or verify an API key to load models.'
+      $('accounts-heading').textContent = active ? 'Change connection' : 'Connect an account'
+      $('disconnect').hidden = !active
+      $('model').replaceChildren(new Option(active ? 'Select a model' : 'Connect a provider to load models', ''))
+      for (const model of samples[provider] || []) $('model').add(new Option(model, model))
+      $('model').disabled = !active
+      $('destination').textContent = active
+        ? `Destination: ${provider} · ${method === 'OAuth 2.0' ? 'ChatGPT plan' : `${provider} API billing`}. Send review shares your prompt and a minimized router snapshot.`
+        : 'No destination selected. Sending will share your prompt and a minimized router snapshot.'
+      $('result').hidden = true
+      $('preview-context').checked = false
+      $('evidence').hidden = true
+      updateSend()
+    }
+
+    function start(provider, method) {
+      timer = setTimeout(() => {
+        timer = null
+        connection(provider, method)
+        setPending()
+      }, 650)
+      const step = method === 'OAuth 2.0' ? 'Opening sample ChatGPT sign-in…' : `Verifying sample ${provider} key…`
+      setPending(active ? `${step} ${active.provider} remains connected.` : step)
+    }
+
+    $('theme').onclick = () => {
+      const light = document.documentElement.dataset.theme !== 'light'
+      document.documentElement.dataset.theme = light ? 'light' : 'dark'
+      $('theme').textContent = light ? 'Dark theme' : 'Light theme'
+    }
+    $('chatgpt').onclick = () => start('ChatGPT', 'OAuth 2.0')
+    $('verify').onclick = () => start($('provider').value, 'API key')
+    $('cancel').onclick = () => {
+      clearTimeout(timer)
+      timer = null
+      setPending()
+      $('verify').focus()
+    }
+    $('disconnect').onclick = () => {
+      clearTimeout(timer)
+      timer = null
+      connection()
+      setPending()
+      $('chatgpt').focus()
+    }
+    for (const button of presets) button.onclick = () => {
+      for (const item of presets) item.setAttribute('aria-pressed', item === button)
+      $('prompt').value = button.dataset.prompt
+      updateSend()
+    }
+    $('prompt').oninput = () => {
+      for (const button of presets) button.setAttribute('aria-pressed', 'false')
+      updateSend()
+    }
+    $('model').onchange = updateSend
+    $('preview-context').onchange = () => { $('evidence').hidden = !$('preview-context').checked }
+    $('send').onclick = () => {
+      $('result-meta').textContent = `${active.provider} · ${$('model').value} · ${active.method}`
+      $('result').hidden = false
+    }
+  </script>
+</body>
+</html>

@@ -12,7 +12,10 @@ import (
 )
 
 func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
+	ended := make(chan string, 1)
+	var seenKey string
 	mgr := NewManager(Config{
+		OnSessionEnd: func(key string) { ended <- key },
 		Mode:       "vyos",
 		TrustProxy: true,
 		Hostname:   "vyos-test",
@@ -25,6 +28,7 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	})
 
 	protected := mgr.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenKey = SessionKeyFromContext(r.Context())
 		_, _ = w.Write([]byte("hello " + UserFromContext(r.Context()) + " csrf=" + CSRFFromContext(r.Context())))
 	}))
 
@@ -105,6 +109,10 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 		}
 	}
 
+	if seenKey == "" || seenKey == sessCookie.Value || seenKey == sessCSRF {
+		t.Fatalf("session key must be set and distinct from cookie and CSRF values, got %q", seenKey)
+	}
+
 	// 5. Logout invalidates session.
 	badLogout := httptest.NewRequest("POST", "/logout", nil)
 	badLogout.AddCookie(sessCookie)
@@ -121,6 +129,14 @@ func TestLoginSessionCSRFAndRateLimit(t *testing.T) {
 	protected.ServeHTTP(outRec, outReq)
 	if outRec.Code != http.StatusSeeOther {
 		t.Fatalf("expected logout redirect, got %d", outRec.Code)
+	}
+	select {
+	case key := <-ended:
+		if key != seenKey {
+			t.Fatalf("OnSessionEnd got %q, want %q", key, seenKey)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("logout did not end the session's AI account state")
 	}
 
 	afterOut := httptest.NewRecorder()

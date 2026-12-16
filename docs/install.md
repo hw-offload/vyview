@@ -465,3 +465,15 @@ Each provider runs with the limits below and stops after `3m` at most. Volume gr
 ### 12.3 Check the Results
 
 Open **WAN**: the **Download** and **Upload** cards show the medians of the latest run, or of the last stored run after a restart. Open **WAN → Bandwidth** for each provider's download, upload, ping, jitter, data transferred, and result (complete, partial with the reason the provider stopped, or failed with its error), with a history chart of the provider's earlier runs, the time of its last test, and a countdown to its next one. A partial result still counts toward the medians.
+
+## 13. AI Diagnostics Account Sign-In
+
+ChatGPT account sign-in on **AI Diagnostics** works without extra setup once the dashboard uses `--auth vyos` or `--auth mtls`. The installer does not set these binary flags; add them to the `-mode live` command with `sudo systemctl edit vyview` if needed:
+
+| Binary flag | Default | Effect |
+| --- | --- | --- |
+| `-ai-accounts` | `true` | Allow provider account sign-in. `-ai-accounts=false` leaves only API keys. |
+| `-ai-gemini-oauth-client <path>` | none | Google Cloud OAuth client JSON of type *Desktop app* (`{"installed":{...}}`). Enables **Sign in with Google** together with `-ai-gemini-project`. |
+| `-ai-gemini-project <id>` | none | Google Cloud project ID that pays for Gemini requests. |
+
+Keep the client JSON readable only by the vyview user. See the [page contract](ui/pages/19-ai-diagnostics.md#implemented-account-sign-in) for the sign-in flow.

@@ -99,10 +99,16 @@ func TestCountJournalRejectsUnboundedInput(t *testing.T) {
 }
 
 func TestCountJournalFailsOnOverlongLine(t *testing.T) {
-	fakeJournalctl(t, "head -c 9000 /dev/zero | tr '\\0' x; yes kernel")
+	// The background child keeps journalctl's pipes open after journalctl is
+	// killed, as a slow runner's still-running `yes` did; Wait must not hang.
+	fakeJournalctl(t, "sleep 30 & head -c 9000 /dev/zero | tr '\\0' x; wait")
+	start := time.Now()
 	err := CountJournal(context.Background(), JournalScope{}, "1h", "4..4", func([]byte) {})
 	if err == nil || errors.Is(err, ErrJournalCountBudget) {
 		t.Fatalf("err = %v, want a scan error that stops journalctl", err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("CountJournal took %v after journalctl was stopped", took)
 	}
 }
 

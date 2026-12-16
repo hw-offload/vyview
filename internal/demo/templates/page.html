@@ -65,12 +65,13 @@
           <h2 id="speed-charts-title">{{.Title}}</h2>
           <nav class="range" aria-label="Chart range">{{range .Options}}<a href="{{.Href}}" {{if .Current}}aria-current="true" {{end}}>{{.Title}}</a>{{end}}</nav>
         </div>
-        <h3 id="bandwidth-chart-title">Upload / Download</h3>
-        <p class="muted">Download above zero · Upload below zero</p>
+        <h3 id="bandwidth-chart-title">Throughput (Download / Upload)</h3>
+        <p class="muted speed-direction"><svg aria-hidden="true" focusable="false"><use href="#icon-arrow-up"></use></svg> Higher is better</p>
         <vy-chart id="bandwidth-chart" role="group" aria-labelledby="bandwidth-chart-title" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="speed" data-unit="bps" data-height="220">
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>
-        <h3 id="latency-chart-title">Ping / Jitter</h3>
+        <h3 id="latency-chart-title">Latency &amp; Jitter (Ping)</h3>
+        <p class="muted speed-direction"><svg aria-hidden="true" focusable="false"><use href="#icon-arrow-down"></use></svg> Lower &amp; more consistent is better</p>
         <vy-chart id="latency-chart" role="group" aria-labelledby="latency-chart-title" data-metric="{{.Metric}}" data-range="{{.Range}}" data-mode="speed" data-unit="ms" data-height="220">
           <div class="vy-chart-skeleton" aria-hidden="true"></div>
         </vy-chart>

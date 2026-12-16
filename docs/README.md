@@ -59,7 +59,7 @@ The router UI uses the active icon build contract in the [Design System](ui/desi
 | [Design System](ui/design-system.md) | Carbon-aligned color tokens and SVG icons, local IBM Plex typography, protanopia accessibility, chart craft, flat square geometry, tables, units, and WCAG 2.2 AA motion. |
 | [Visual Asset & Icon Inventory](ui/visual-asset-inventory.md) | Provider-independent asset backlog, 25-symbol migration map, coverage of all 18 page specs, and [HTML library comparison](ui/visual-asset-inventory.md#9-interactive-html-library-comparison) generation and Pro setup. |
 | [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://mihakralj.github.io/vyview/). |
-| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, chart selection and integrity rules, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M16`). |
+| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, chart selection and integrity rules, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M17`). |
 | [Page Specifications](ui/pages/README.md) | Operational page contracts, including [AI Diagnostics](ui/pages/19-ai-diagnostics.md), and common loading/empty/stale/error rules. |
 
 ### Planning (`docs/`)
@@ -99,4 +99,4 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [Overview Benchmark Brief](reference/overview-benchmark-brief.txt) | Verbatim external brief behind the Overview Benchmark Analysis (plain text). |
 | [Firewall Dashboard Principles Brief](reference/firewall-dashboard-principles-brief.md) | Verbatim external brief "Universal Firewall Dashboard Design Principles" behind the Firewall Dashboard Principles Analysis. Several of its statistics are unverified. |
 | [Firewall GUI Blueprint Brief](reference/firewall-gui-blueprint-brief.md) | Verbatim external brief on six firewall GUI anti-patterns and a five-layer reference blueprint, behind the Firewall GUI Blueprint Analysis. Uncited; most vendor claims are unverified. |
-| `docs/reference/mockups/` | Visual screen mockups `m01-overview.png` through `m16-topology.png` (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |
+| `docs/reference/mockups/` | Visual screen mockups and interactive previews (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |

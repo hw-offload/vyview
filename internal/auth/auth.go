@@ -24,11 +24,18 @@ const (
 	rateLimitWindow   = time.Minute
 )
 
+var actionPaths = map[string]bool{
+	"/api/ai/models": true, "/api/ai/review": true,
+	"/api/ai/oauth/start": true, "/api/ai/oauth/finish": true, "/api/ai/oauth/cancel": true, "/api/ai/disconnect": true,
+	"/api/speedtest/run": true,
+}
+
 type ctxKey int
 
 const (
 	ctxUserKey ctxKey = iota
 	ctxCSRFKey
+	ctxSessionKey
 )
 
 // UserFromContext returns the authenticated username for the current request, or "".
@@ -43,6 +50,14 @@ func CSRFFromContext(ctx context.Context) string {
 	return v
 }
 
+// SessionKeyFromContext returns an opaque identifier for the authenticated
+// dashboard session, or "" when authentication is off. It is never a cookie
+// value and grants nothing by itself.
+func SessionKeyFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ctxSessionKey).(string)
+	return v
+}
+
 // Verifier checks user credentials (e.g. via vyview-probe's PAM/unix_chkpwd endpoint).
 type Verifier func(ctx context.Context, username, password string) error
 
@@ -52,9 +67,13 @@ type Config struct {
 	TrustProxy bool   // trust X-Forwarded-For / X-Forwarded-Proto / X-Client-Verify (only behind local reverse proxy)
 	Hostname   string
 	Verify     Verifier
+	// OnSessionEnd, if set, receives the SessionKeyFromContext value of a
+	// password session after logout, rotation or expiry.
+	OnSessionEnd func(key string)
 }
 
 type session struct {
+	key      string
 	user     string
 	csrf     string
 	created  time.Time
@@ -124,9 +143,9 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 		}
 
 		// Analysis POSTs carry transient secrets, never router mutations. The
-		// speed-test POST starts one bandwidth run and changes no configuration.
-		action := r.Method == http.MethodPost &&
-			(r.URL.Path == "/api/ai/models" || r.URL.Path == "/api/ai/review" || r.URL.Path == "/api/speedtest/run")
+		// AI account POSTs hold provider tokens in memory for this session only.
+		// The speed-test POST starts one bandwidth run and changes no configuration.
+		action := r.Method == http.MethodPost && actionPaths[r.URL.Path]
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !action {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -136,6 +155,9 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 		if m.cfg.TrustProxy && strings.EqualFold(r.Header.Get("X-Client-Verify"), "SUCCESS") {
 			user := parseCertUser(r.Header.Get("X-Client-DN"))
 			ctx := context.WithValue(r.Context(), ctxUserKey, user)
+			if user != "" {
+				ctx = context.WithValue(ctx, ctxSessionKey, "mtls:"+user)
+			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -149,6 +171,7 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 				}
 				ctx := context.WithValue(r.Context(), ctxUserKey, sess.user)
 				ctx = context.WithValue(ctx, ctxCSRFKey, sess.csrf)
+				ctx = context.WithValue(ctx, ctxSessionKey, sess.key)
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -244,6 +267,7 @@ func (m *Manager) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	m.mu.Lock()
 	m.sessions[sid] = &session{
+		key:      randomToken(),
 		user:     user,
 		csrf:     randomToken(),
 		created:  now,
@@ -319,6 +343,7 @@ func (m *Manager) validateSession(r *http.Request) (*session, bool) {
 	}
 	if now.Sub(sess.lastSeen) > idleTimeout || now.Sub(sess.created) > absoluteTimeout {
 		delete(m.sessions, c.Value)
+		m.endSession(sess.key)
 		return nil, false
 	}
 	sess.lastSeen = now
@@ -328,8 +353,18 @@ func (m *Manager) validateSession(r *http.Request) (*session, bool) {
 
 func (m *Manager) deleteSession(sid string) {
 	m.mu.Lock()
+	sess, ok := m.sessions[sid]
 	delete(m.sessions, sid)
 	m.mu.Unlock()
+	if ok {
+		m.endSession(sess.key)
+	}
+}
+
+func (m *Manager) endSession(key string) {
+	if m.cfg.OnSessionEnd != nil {
+		go m.cfg.OnSessionEnd(key)
+	}
 }
 
 func (m *Manager) allowAttempt(ip string) bool {
