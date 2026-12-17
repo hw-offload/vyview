@@ -243,3 +243,92 @@ func TestProxyPasswordLoginRequiresHTTPS(t *testing.T) {
 		}
 	}
 }
+
+func TestXForwardedForSpoofingCannotBypassRateLimitOrExhaustMap(t *testing.T) {
+	mgr := NewManager(Config{
+		Mode:       "vyos",
+		TrustProxy: true,
+		Verify:     func(context.Context, string, string) error { return errors.New("bad") },
+	})
+	h := mgr.Wrap(http.NotFoundHandler())
+	loginGet := httptest.NewRecorder()
+	h.ServeHTTP(loginGet, httptest.NewRequest("GET", "https://router/login", nil))
+	csrf := responseCookie(t, loginGet, csrfCookieName)
+
+	// Client spoofs a different leftmost X-Forwarded-For on each request while
+	// the trusted Nginx proxy appends the real client IP on the right.
+	for i := 0; i < 6; i++ {
+		form := url.Values{"username": {"vyos"}, "password": {"wrong"}, "csrf": {csrf.Value}}
+		req := httptest.NewRequest("POST", "https://router/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Forwarded-For", "10.0.0."+string(rune('1'+i))+", 192.168.1.50")
+		req.AddCookie(csrf)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if i == 5 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("spoofed X-Forwarded-For bypassed rate limit: attempt 6 got %d, want 429", rec.Code)
+		}
+	}
+}
+
+func TestLoginFormBodyIsCapped(t *testing.T) {
+	mgr := NewManager(Config{
+		Mode:   "vyos",
+		Verify: func(context.Context, string, string) error { return errors.New("bad") },
+	})
+	h := mgr.Wrap(http.NotFoundHandler())
+	huge := "username=vyos&password=" + strings.Repeat("a", 16<<10)
+	req := httptest.NewRequest("POST", "https://router/login", strings.NewReader(huge))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized login form: got %d, want 413 or 400", rec.Code)
+	}
+}
+
+func TestSessionContextCancelsOnLogout(t *testing.T) {
+	mgr := NewManager(Config{
+		Mode: "vyos",
+		Verify: func(_ context.Context, user, pass string) error {
+			if user == "vyos" && pass == "ok" {
+				return nil
+			}
+			return errors.New("bad")
+		},
+	})
+	reqCtxCh := make(chan context.Context, 1)
+	var csrf string
+	h := mgr.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		csrf = CSRFFromContext(r.Context())
+		reqCtxCh <- r.Context()
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, httptest.NewRequest("GET", "https://router/login", nil))
+	loginCSRF := responseCookie(t, getRec, csrfCookieName)
+	form := url.Values{"username": {"vyos"}, "password": {"ok"}, "csrf": {loginCSRF.Value}}
+	postReq := httptest.NewRequest("POST", "https://router/login", strings.NewReader(form.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postReq.AddCookie(loginCSRF)
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, postReq)
+	sessCookie := responseCookie(t, postRec, sessionCookieName)
+
+	evReq := httptest.NewRequest("GET", "https://router/events", nil)
+	evReq.AddCookie(sessCookie)
+	h.ServeHTTP(httptest.NewRecorder(), evReq)
+	evCtx := <-reqCtxCh
+
+	outReq := httptest.NewRequest("POST", "https://router/logout", strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
+	outReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	outReq.AddCookie(sessCookie)
+	h.ServeHTTP(httptest.NewRecorder(), outReq)
+
+	select {
+	case <-evCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("active request context was not cancelled on session logout")
+	}
+}

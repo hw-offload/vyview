@@ -214,16 +214,26 @@ func collectActiveLeaseIPs(r io.Reader, path string, nowUnix int64, dst map[neti
 			if idxAddr >= len(rec) {
 				continue
 			}
-			if idxState >= 0 && idxState < len(rec) && rec[idxState] != "" && rec[idxState] != "0" {
+			addr, err := netip.ParseAddr(strings.TrimSpace(rec[idxAddr]))
+			if err != nil {
 				continue
 			}
-			if idxExp >= 0 && idxExp < len(rec) && rec[idxExp] != "" {
-				if exp, err := strconv.ParseInt(rec[idxExp], 10, 64); err == nil && exp > 0 && exp < nowUnix {
-					continue
+			// Kea memfile CSV is append-only: later rows for the same IP supersede
+			// earlier grants, so released/expired rows (state != 0 or expire <= now)
+			// must remove any earlier active grant.
+			active := true
+			if idxState >= 0 && idxState < len(rec) && rec[idxState] != "" && rec[idxState] != "0" {
+				active = false
+			}
+			if active && idxExp >= 0 && idxExp < len(rec) && rec[idxExp] != "" {
+				if exp, err := strconv.ParseInt(rec[idxExp], 10, 64); err == nil && (exp <= 0 || exp < nowUnix) {
+					active = false
 				}
 			}
-			if addr, err := netip.ParseAddr(strings.TrimSpace(rec[idxAddr])); err == nil {
+			if active {
 				dst[addr] = struct{}{}
+			} else {
+				delete(dst, addr)
 			}
 		}
 		return
@@ -243,9 +253,11 @@ func collectActiveLeaseIPs(r io.Reader, path string, nowUnix int64, dst map[neti
 		case curIP != "" && strings.HasPrefix(line, "binding state "):
 			active = strings.Contains(line, "active")
 		case curIP != "" && line == "}":
-			if active {
-				if addr, err := netip.ParseAddr(curIP); err == nil {
+			if addr, err := netip.ParseAddr(curIP); err == nil {
+				if active {
 					dst[addr] = struct{}{}
+				} else {
+					delete(dst, addr)
 				}
 			}
 			curIP = ""

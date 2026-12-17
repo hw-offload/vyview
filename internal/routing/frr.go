@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	vyexec "github.com/mihakralj/vyview/internal/exec"
 )
@@ -39,23 +40,46 @@ type Snapshot struct {
 	Neighbors []Neighbor
 }
 
-// Collect queries FRR read-only JSON endpoints via the allowlisted exec runner.
+// Collect queries FRR read-only JSON endpoints concurrently via the allowlisted exec runner.
 func Collect(ctx context.Context) (Snapshot, error) {
-	var snap Snapshot
-	var firstErr error
-	if raw, err := vyexec.RunVtyshJSON(ctx, "ip-route"); err == nil {
-		snap.Routes = append(snap.Routes, ParseRoutesJSON(raw, 4)...)
-	} else {
-		firstErr = err
-	}
-	if raw, err := vyexec.RunVtyshJSON(ctx, "ipv6-route"); err == nil {
-		snap.Routes = append(snap.Routes, ParseRoutesJSON(raw, 6)...)
-	}
-	if raw, err := vyexec.RunVtyshJSON(ctx, "bgp-summary"); err == nil {
-		snap.Neighbors = append(snap.Neighbors, ParseBGPSummaryJSON(raw)...)
-	}
-	if raw, err := vyexec.RunVtyshJSON(ctx, "bfd-peers"); err == nil {
-		snap.Neighbors = append(snap.Neighbors, ParseBFDPeersJSON(raw)...)
+	var (
+		v4Routes, v6Routes []Route
+		bgpPeers, bfdPeers []Neighbor
+		firstErr           error
+		wg                 sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		if raw, err := vyexec.RunVtyshJSON(ctx, "ip-route"); err == nil {
+			v4Routes = ParseRoutesJSON(raw, 4)
+		} else {
+			firstErr = err
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if raw, err := vyexec.RunVtyshJSON(ctx, "ipv6-route"); err == nil {
+			v6Routes = ParseRoutesJSON(raw, 6)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if raw, err := vyexec.RunVtyshJSON(ctx, "bgp-summary"); err == nil {
+			bgpPeers = ParseBGPSummaryJSON(raw)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if raw, err := vyexec.RunVtyshJSON(ctx, "bfd-peers"); err == nil {
+			bfdPeers = ParseBFDPeersJSON(raw)
+		}
+	}()
+	wg.Wait()
+
+	snap := Snapshot{
+		Routes:    append(v4Routes, v6Routes...),
+		Neighbors: append(bgpPeers, bfdPeers...),
 	}
 	if len(snap.Routes) == 0 && len(snap.Neighbors) == 0 && firstErr != nil {
 		return snap, firstErr
@@ -151,27 +175,40 @@ func ParseBGPSummaryJSON(raw []byte) []Neighbor {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return nil
 	}
-	seen := map[string]bool{}
-	var out []Neighbor
-	for _, afi := range top {
+	afis := make([]string, 0, len(top))
+	for k := range top {
+		afis = append(afis, k)
+	}
+	slices.Sort(afis)
+
+	byPeer := map[string]*Neighbor{}
+	for _, afiName := range afis {
+		afi := top[afiName]
 		for addr, peer := range afi.Peers {
-			if seen[addr] {
+			if existing, ok := byPeer[addr]; ok {
+				existing.Prefixes += peer.PfxRcd
+				if existing.State == "Unknown" && peer.State != "" {
+					existing.State = peer.State
+				}
 				continue
 			}
-			seen[addr] = true
 			st := peer.State
 			if st == "" {
 				st = "Unknown"
 			}
-			out = append(out, Neighbor{
+			byPeer[addr] = &Neighbor{
 				Peer:     addr,
 				ASN:      fmt.Sprintf("AS%d", peer.RemoteAS),
 				Protocol: "BGP",
 				State:    st,
 				Prefixes: peer.PfxRcd,
 				Uptime:   peer.PeerUptime,
-			})
+			}
 		}
+	}
+	out := make([]Neighbor, 0, len(byPeer))
+	for _, n := range byPeer {
+		out = append(out, *n)
 	}
 	slices.SortFunc(out, func(a, b Neighbor) int {
 		return strings.Compare(a.Peer, b.Peer)

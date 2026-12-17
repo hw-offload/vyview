@@ -159,6 +159,9 @@ func ExtractZones(root *Node) ([]FirewallZone, []BaseChainPolicy) {
 						if !hasChain {
 							ci.defaultAction = c.defaultAction
 							hasChain = true
+						} else if c.defaultAction == "accept" && ci.defaultAction != "accept" {
+							// Never let an IPv4 default-drop mask an IPv6 default-accept.
+							ci.defaultAction = "accept"
 						}
 					}
 				}

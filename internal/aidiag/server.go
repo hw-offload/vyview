@@ -142,6 +142,21 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error), accounts *Acco
 					return
 				}
 			}
+			var sealed sealedContext
+			if route == "/api/ai/review" {
+				if !validModel(input.Model) || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 8000 {
+					fail(w, http.StatusBadRequest, "Select a model and enter a prompt of at most 8,000 bytes.")
+					return
+				}
+				encoded, signature, ok := strings.Cut(input.ContextToken, ".")
+				body, bodyErr := base64.RawURLEncoding.DecodeString(encoded)
+				mac, macErr := base64.RawURLEncoding.DecodeString(signature)
+				if !ok || bodyErr != nil || macErr != nil || !hmac.Equal(mac, sign(body)) ||
+					json.Unmarshal(body, &sealed) != nil || time.Now().Unix() >= sealed.Expires {
+					fail(w, http.StatusBadRequest, "Context has expired or changed. Refresh the context before sending.")
+					return
+				}
+			}
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
@@ -188,19 +203,6 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error), accounts *Acco
 					return
 				}
 				writeJSON(w, map[string]any{"provider": connection.Provider, "endpoint": connection.Endpoint, "models": models})
-				return
-			}
-			if !validModel(input.Model) || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 8000 {
-				fail(w, http.StatusBadRequest, "Select a model and enter a prompt of at most 8,000 bytes.")
-				return
-			}
-			encoded, signature, ok := strings.Cut(input.ContextToken, ".")
-			body, bodyErr := base64.RawURLEncoding.DecodeString(encoded)
-			mac, macErr := base64.RawURLEncoding.DecodeString(signature)
-			var sealed sealedContext
-			if !ok || bodyErr != nil || macErr != nil || !hmac.Equal(mac, sign(body)) ||
-				json.Unmarshal(body, &sealed) != nil || time.Now().Unix() >= sealed.Expires {
-				fail(w, http.StatusBadRequest, "Context has expired or changed. Refresh the context before sending.")
 				return
 			}
 			if input.Account {

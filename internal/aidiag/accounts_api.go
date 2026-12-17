@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -263,6 +264,9 @@ func (a *Accounts) review(ctx context.Context, use accountUse, model string, sna
 			}
 			return accountAnswer{}, errors.New("response failed")
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return accountAnswer{}, fmt.Errorf("stream read failed: %w", err)
 	}
 	return accountAnswer{}, errors.New("stream ended without response.completed")
 }

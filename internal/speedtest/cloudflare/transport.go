@@ -21,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 const maxUploadResponseBytes uint64 = 64 << 10
@@ -606,19 +608,25 @@ func retryDelay(header string, now time.Time) time.Duration {
 	return fallback
 }
 
+const maxCloudflareRetryAfter = 24 * time.Hour
+
 func parseRetryAfterUntil(header string, now time.Time) (time.Time, bool) {
 	header = strings.TrimSpace(header)
 	if header == "" {
 		return time.Time{}, false
 	}
+	capAt := now.Add(maxCloudflareRetryAfter)
 	if seconds, err := strconv.ParseFloat(header, 64); err == nil && seconds >= 0 && !math.IsInf(seconds, 0) && !math.IsNaN(seconds) {
 		nanoseconds := seconds * float64(time.Second)
-		if math.IsInf(nanoseconds, 0) || nanoseconds >= float64(math.MaxInt64) {
-			return time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC), true
+		if math.IsInf(nanoseconds, 0) || nanoseconds >= float64(maxCloudflareRetryAfter) {
+			return capAt, true
 		}
 		return now.Add(time.Duration(nanoseconds)), true
 	}
 	if at, err := http.ParseTime(header); err == nil {
+		if at.After(capAt) {
+			return capAt, true
+		}
 		return at, true
 	}
 	return time.Time{}, false
@@ -674,12 +682,22 @@ func newHTTPClient(cfg Config) (*http.Client, error) {
 		protocols.SetHTTP1(true)
 		protocols.SetHTTP2(true)
 	}
+	network := "tcp"
+	if cfg.IPVersion == "4" {
+		network = "tcp4"
+	} else if cfg.IPVersion == "6" {
+		network = "tcp6"
+	}
 	transport := &http.Transport{
-		DisableCompression: true,
-		Protocols:          protocols,
-		TLSClientConfig:    tlsConfig,
+		Proxy:                 nil,
+		DisableCompression:    true,
+		Protocols:             protocols,
+		TLSClientConfig:       tlsConfig,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
 		// 32 MiB of stream credit covers a 5 Gb/s, 50 ms bandwidth-delay
-		// product; Go's 4 MiB default otherwise limits the measurement.
+		// product on Cloudflare's shared HTTP/2 connection.
 		HTTP2: &http.HTTP2Config{
 			MaxReceiveBufferPerConnection: 64 << 20,
 			MaxReceiveBufferPerStream:     32 << 20,
@@ -688,15 +706,7 @@ func newHTTPClient(cfg Config) (*http.Client, error) {
 		MaxIdleConnsPerHost:    max(2, cfg.Parallel+1),
 		MaxConnsPerHost:        max(2, cfg.Parallel+1),
 		MaxResponseHeaderBytes: 64 << 10,
-		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-			network := "tcp"
-			if cfg.IPVersion == "4" {
-				network = "tcp4"
-			} else if cfg.IPVersion == "6" {
-				network = "tcp6"
-			}
-			return dialer.DialContext(ctx, network, address)
-		},
+		DialContext:            netutil.SafeDialContext(dialer, network),
 	}
 	return &http.Client{Transport: transport, CheckRedirect: rejectRedirect}, nil
 }

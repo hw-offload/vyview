@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 type connectionState uint8
@@ -112,11 +114,11 @@ func newNativeConn(ctx context.Context, conn net.Conn, timeout time.Duration) *n
 }
 
 func dialNative(ctx context.Context, address string, sourceIP net.IP, timeout time.Duration) (*nativeConn, error) {
-	dialer := net.Dialer{Timeout: timeout}
+	dialer := &net.Dialer{Timeout: timeout}
 	if sourceIP != nil {
 		dialer.LocalAddr = &net.TCPAddr{IP: sourceIP}
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+	conn, err := netutil.SafeDialContext(dialer, "tcp")(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("native TCP dial %s: %w", address, err)
 	}
@@ -497,6 +499,17 @@ func (n *nativeConn) upload(ctx context.Context, size int64, durationSeconds int
 	if random == nil {
 		random = rand.Reader
 	}
+	// Pre-fill one random upload buffer per command instead of calling crypto/rand
+	// on every 32 KiB chunk (saving hundreds of thousands of syscalls per run).
+	initFill := int64(len(bodyBuffer))
+	if remaining < initFill {
+		initFill = remaining
+	}
+	if initFill > 0 {
+		if _, err := io.ReadFull(random, bodyBuffer[:initFill]); err != nil {
+			return account, n.fail(ctx, fmt.Errorf("generate upload body: %w", err))
+		}
+	}
 	for remaining > 0 {
 		if err := ctx.Err(); err != nil {
 			return account, n.fail(ctx, err)
@@ -504,9 +517,6 @@ func (n *nativeConn) upload(ctx context.Context, size int64, durationSeconds int
 		chunk := int64(len(bodyBuffer))
 		if chunk > remaining {
 			chunk = remaining
-		}
-		if _, err := io.ReadFull(random, bodyBuffer[:chunk]); err != nil {
-			return account, n.fail(ctx, fmt.Errorf("generate upload body: %w", err))
 		}
 		written := int64(0)
 		for written < chunk {

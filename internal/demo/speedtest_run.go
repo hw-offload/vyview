@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/mihakralj/vyview/internal/auth"
 )
@@ -68,6 +70,37 @@ func handleSpeedTestRun(provider Provider) http.HandlerFunc {
 }
 
 func handleSpeedTestSwitch(provider Provider) http.HandlerFunc {
+	var (
+		mu    sync.Mutex
+		rates = map[string][]time.Time{}
+	)
+	const maxSwitchesPerMin = 10
+	allowSwitch := func(key string) bool {
+		now := time.Now()
+		cutoff := now.Add(-time.Minute)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(rates) > 512 {
+			for k, ts := range rates {
+				if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
+					delete(rates, k)
+				}
+			}
+		}
+		kept := rates[key][:0]
+		for _, ts := range rates[key] {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) >= maxSwitchesPerMin {
+			rates[key] = kept
+			return false
+		}
+		rates[key] = append(kept, now)
+		return true
+	}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		switcher, ok := provider.(SpeedTestSwitcher)
@@ -84,6 +117,15 @@ func handleSpeedTestSwitch(provider Provider) http.HandlerFunc {
 		}
 		if input.Enabled == nil {
 			actionJSON(w, http.StatusBadRequest, map[string]string{"error": "Say whether the provider is on or off."})
+			return
+		}
+		rateKey := auth.SessionKeyFromContext(r.Context())
+		if rateKey == "" {
+			rateKey = "anon"
+		}
+		if !allowSwitch(rateKey) {
+			w.Header().Set("Retry-After", "60")
+			actionJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many provider switch changes. Wait a minute before trying again."})
 			return
 		}
 		user, on := auth.UserFromContext(r.Context()), *input.Enabled

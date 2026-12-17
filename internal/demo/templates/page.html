@@ -240,7 +240,7 @@
         </div>
         {{if and (eq .ID `optics`) $.InterfaceDetail $.InterfaceDetail.Optics}}
         {{range .Records}}{{$name := .Name}}<div class="optics-row">
-          <div><a href="{{.Href}}">{{$name}}</a><span>{{index .Values 0}} · {{.Status}}</span></div>
+          <div><a href="{{.Href}}">{{$name}}</a><span>{{if .Values}}{{index .Values 0}} · {{end}}{{.Status}}</span></div>
           {{with index $.InterfaceDetail.Optics .ID}}<meter min="{{.AlarmLow}}"
             max="{{.AlarmHigh}}" low="{{.WarningLow}}" high="{{.WarningHigh}}" optimum="{{.Optimum}}"
             value="{{.Reading}}" aria-label="{{$name}} measured in {{.Unit}}"></meter><small>Warning limits:
@@ -494,6 +494,7 @@
           {{if .ZoneFilter}}<input type="hidden" name="zone" value="{{.ZoneFilter}}">{{end}}
           {{with .LogCards}}<input type="hidden" name="window" value="{{.Window}}"><input type="hidden" name="priority" value="{{.Priority}}">
           {{with .Sources}}<input type="hidden" name="sources" value="{{.}}">{{end}}
+          {{with $.LogSummary.Query.Image}}<input type="hidden" name="image" value="{{.}}">{{end}}
           {{with $.LogSummary.Query.Older}}<input type="hidden" name="older" value="{{.}}">{{end}}
           {{with $.LogSummary.Query.Newer}}<input type="hidden" name="newer" value="{{.}}">{{end}}
           {{end}}
@@ -572,8 +573,8 @@
                         title="Copy {{$addr.CIDR}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}</ul>
                   {{else}}<span class="muted">—</span>{{end}}
                 </td>
-                <td class="mono" data-column="1">{{index .Values 1}}</td>
-                <td data-column="2">{{index .Values 2}}</td>
+                <td class="mono" data-column="1">{{if gt (len .Values) 1}}{{index .Values 1}}{{end}}</td>
+                <td data-column="2">{{if gt (len .Values) 2}}{{index .Values 2}}{{end}}</td>
                 <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}" data-column="3">
                   {{if .TXLine}}
                   <div class="btop-tp">
@@ -625,8 +626,8 @@
                         title="Copy {{$addr.CIDR}}"><svg aria-hidden="true"><use href="#icon-copy"></use></svg></button></li>{{end}}</ul>
                   {{else}}<span class="muted">—</span>{{end}}
                 </td>
-                <td class="mono" data-column="1">{{index .Values 1}}</td>
-                <td data-column="2">{{index .Values 2}}</td>
+                <td class="mono" data-column="1">{{if gt (len .Values) 1}}{{index .Values 1}}{{end}}</td>
+                <td data-column="2">{{if gt (len .Values) 2}}{{index .Values 2}}{{end}}</td>
                 <td class="tp-cell{{if .TXLine}} tp-cell-active{{end}}" data-column="3">
                   {{if .TXLine}}
                   <div class="btop-tp">

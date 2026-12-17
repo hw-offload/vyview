@@ -38,9 +38,15 @@ func (r *runner) sampleLatency(ctx context.Context, source latencySource, phase 
 	phaseCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	results := make(chan latencyCompletion, 256)
+	probeSlots := make(chan struct{}, 8)
 	invalid := 0
 	host := 1
 	issue := func() {
+		select {
+		case probeSlots <- struct{}{}:
+		default:
+			return
+		}
 		selectedHost := host
 		host++
 		if host > 5 {
@@ -52,6 +58,7 @@ func (r *runner) sampleLatency(ctx context.Context, source latencySource, phase 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() { <-probeSlots }()
 			result := r.prober.Probe(phaseCtx, source, selectedHost)
 			if phaseCtx.Err() != nil {
 				return

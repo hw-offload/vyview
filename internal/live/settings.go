@@ -1,9 +1,7 @@
 package live
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +36,7 @@ func (p *Provider) dataStore() *demo.DataStore {
 		Size:      formatBytes(uint64(h.FileBytes)),
 		Retention: strings.Join(tiers, " · "),
 	}
-	if _, err := os.Stat(installerCopy); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(installerCopy); err != nil {
 		ds.Note = fmt.Sprintf("This vyview was not installed with install.sh, so there is no reset command. To clear history, stop the service that runs vyview, rename %s to a backup name, and start the service again.", h.Path)
 	} else {
 		ds.ResetCommand = "sudo bash " + installerCopy + " --reset-data --data-dir " + shellQuote(filepath.Dir(h.Path))

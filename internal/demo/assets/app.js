@@ -51,22 +51,37 @@ if (railToggle) {
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-copy], button[data-copy-target]')
   if (!button) return
-  const status = button.closest('.inspector, section').querySelector('[data-copy-status]')
+  const status = button.closest('.inspector, section')?.querySelector('[data-copy-status]')
   try {
     const text = button.dataset.copyTarget
-      ? document.getElementById(button.dataset.copyTarget).textContent
+      ? document.getElementById(button.dataset.copyTarget)?.textContent ?? ''
       : button.dataset.copy
     await navigator.clipboard.writeText(text)
-    status.textContent = 'Copied.'
+    if (status) status.textContent = 'Copied.'
   } catch {
-    status.textContent = 'Clipboard unavailable. Select the value and copy it manually.'
+    if (status) status.textContent = 'Clipboard unavailable. Select the value and copy it manually.'
   }
 })
+
+// React to live OS color-scheme switches when scoutTheme=system is active.
+if (new URLSearchParams(window.location.search).get('scoutTheme') === 'system' && typeof window.matchMedia === 'function') {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)')
+  mq.addEventListener?.('change', (e) => {
+    document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light')
+  })
+}
 
 // Shrink an overflowing table step by step: first let names wrap, then hide [data-drop-at] columns
 // from level 1 up. Download and Upload never drop.
 const fitColumnsSteps = ['wrap', '1', '2', '3', '4', '5', '6']
-function fitColumns(wrap) {
+const fitColumnsMemo = new WeakMap()
+function fitColumns(wrap, force = false) {
+  const width = wrap.clientWidth
+  const rows = wrap.querySelectorAll('tr').length
+  const memo = fitColumnsMemo.get(wrap)
+  if (!force && memo && memo.width === width && memo.rows === rows && wrap.scrollWidth <= width + 1) {
+    return
+  }
   wrap.removeAttribute('data-drop')
   const overflows = () => wrap.scrollWidth > wrap.clientWidth + 1
   let step = 0
@@ -80,6 +95,7 @@ function fitColumns(wrap) {
     wrap.setAttribute('data-drop', fitColumnsSteps.slice(1, step).join(' '))
     if (overflows()) wrap.setAttribute('data-drop', dropped)
   }
+  fitColumnsMemo.set(wrap, { width, rows })
 }
 
 const fitColumnsObserved = new WeakMap()
@@ -332,6 +348,7 @@ const asyncHTML = new WeakMap()
 // Countdowns to scheduled speed tests tick locally; server renders resync them.
 const pad2 = (n) => String(n).padStart(2, '0')
 const tickCountdowns = () => {
+  if (document.hidden) return
   for (const el of document.querySelectorAll('time[data-countdown]')) {
     const left = Math.floor((Date.parse(el.dateTime) - Date.now()) / 1000)
     if (Number.isNaN(left)) continue
@@ -344,11 +361,25 @@ if (document.querySelector('time[data-countdown]')) {
   tickCountdowns()
   setInterval(tickCountdowns, 1000)
 }
+const parseInertHTML = (html) => {
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  return tpl.content
+}
 const scheduleAsyncRefresh = (section) => {
   const delay = Number.parseInt(section.querySelector('[data-async-refresh]')?.dataset.asyncRefresh ?? '', 10)
   if (!(delay > 0)) return
   setTimeout(() => {
     if (!section.isConnected) return
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && section.isConnected) {
+          delete section.dataset.loaded
+          loadAsyncSections()
+        }
+      }, { once: true })
+      return
+    }
     delete section.dataset.loaded
     loadAsyncSections()
   }, Math.min(delay, 300) * 1000)
@@ -363,15 +394,19 @@ const loadAsyncSections = () => {
     section.dataset.loading = 'true'
     fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
       .then((resp) => {
-        if (!resp.ok || resp.redirected) throw new Error(`HTTP ${resp.status}`)
+        const ct = resp.headers.get('content-type') || ''
+        if (!resp.ok || resp.redirected || !ct.toLowerCase().includes('text/html')) {
+          throw new Error(`HTTP ${resp.status}`)
+        }
         return resp.text()
       })
       .then((html) => {
         // Skip unchanged refreshes so the aria-live region is not re-announced.
         if (asyncHTML.get(section) !== html) {
-          section.innerHTML = html
+          section.replaceChildren(parseInertHTML(html))
           asyncHTML.set(section, html)
         }
+        delete section.dataset.failed
         section.dataset.loaded = 'true'
         scheduleAsyncRefresh(section)
       })
@@ -495,7 +530,15 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
 
     const setBadge = (label, ok) => {
       if (!badge) return
-      badge.innerHTML = `<svg class="status-icon" aria-hidden="true" focusable="false"><use href="#icon-status-${ok ? 'ok' : 'warning'}"></use></svg> ${label}`
+      const svgNS = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(svgNS, 'svg')
+      svg.setAttribute('class', 'status-icon')
+      svg.setAttribute('aria-hidden', 'true')
+      svg.setAttribute('focusable', 'false')
+      const use = document.createElementNS(svgNS, 'use')
+      use.setAttribute('href', `#icon-status-${ok ? 'ok' : 'warning'}`)
+      svg.appendChild(use)
+      badge.replaceChildren(svg, document.createTextNode(` ${label}`))
       badge.classList.toggle('live-badge', ok)
     }
 
@@ -515,19 +558,29 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       }
     }
 
+    const nodeKey = (node) => {
+      if (!node || node.nodeType !== Node.ELEMENT_NODE) return ''
+      return node.dataset?.key || node.id || (node.tagName === 'VY-CHART' ? `chart:${node.dataset.metric}:${node.dataset.range || 'live'}` : '')
+    }
+
     const morphChildren = (curParent, nextParent) => {
-      const curNodes = Array.from(curParent.childNodes)
+      const keyed = new Map()
+      for (const child of Array.from(curParent.childNodes)) {
+        const k = nodeKey(child)
+        if (k) keyed.set(k, child)
+      }
       const nextNodes = Array.from(nextParent.childNodes)
-      const maxLen = Math.max(curNodes.length, nextNodes.length)
-      for (let i = 0; i < maxLen; i++) {
-        const cur = curNodes[i]
+      for (let i = 0; i < nextNodes.length; i++) {
         const next = nextNodes[i]
-        if (!cur && next) {
-          curParent.appendChild(next.cloneNode(true))
-          continue
+        let cur = curParent.childNodes[i]
+        const k = nodeKey(next)
+        if (k && keyed.has(k) && keyed.get(k) !== cur) {
+          const match = keyed.get(k)
+          curParent.insertBefore(match, cur || null)
+          cur = match
         }
-        if (cur && !next) {
-          curParent.removeChild(cur)
+        if (!cur) {
+          curParent.appendChild(next.cloneNode(true))
           continue
         }
         if (cur.nodeType !== next.nodeType || cur.nodeName !== next.nodeName) {
@@ -548,6 +601,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         }
         // The speed-test status line belongs to the last Run now click, not to the server render.
         if (cur.hasAttribute('data-speedtest-status')) continue
+        // Preserve in-flight provider toggle buttons until their POST completes.
+        if (cur.hasAttribute('data-speedtest-switch') && cur.disabled) continue
         // Async sections own their content after the first fetch; a re-render only has the placeholder.
         if (cur.dataset.asyncSrc && cur.dataset.asyncSrc === next.dataset.asyncSrc) continue
         // Preserve active form inputs so typing or column toggles never reset.
@@ -564,18 +619,56 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         syncAttributes(cur, next)
         morphChildren(cur, next)
       }
+      while (curParent.childNodes.length > nextNodes.length) {
+        curParent.removeChild(curParent.lastChild)
+      }
+    }
+
+    let reconnectTimer = null
+    let reconnectAttempt = 0
+    const scheduleReconnect = () => {
+      if (reconnectTimer || document.hidden || navigatingLogs) return
+      const delay = Math.min(30000, 1500 * Math.pow(2, reconnectAttempt++))
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null
+        if (document.hidden || navigatingLogs) return
+        try {
+          const probe = await fetch(window.location.href, { method: 'HEAD', credentials: 'same-origin' })
+          if (probe.status === 401 || (probe.redirected && new URL(probe.url).pathname === '/login')) {
+            window.location.assign('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search))
+            return
+          }
+        } catch {}
+        connect()
+      }, delay)
     }
 
     const connect = () => {
       if (es || document.hidden || !main || navigatingLogs) return
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
       const params = new URLSearchParams(window.location.search)
       params.set('path', path)
       if (initialConnect) params.set('skip_init', '1')
       initialConnect = false
       const stream = new EventSource('/events?' + params.toString())
       es = stream
-      es.addEventListener('open', () => setBadge('Live', true))
-      es.addEventListener('error', () => setBadge('Reconnecting…', false))
+      es.addEventListener('open', () => {
+        reconnectAttempt = 0
+        setBadge('Live', true)
+      })
+      es.addEventListener('error', () => {
+        setBadge('Reconnecting…', false)
+        // On 401/503 or hard closure, EventSource enters CLOSED and never auto-retries;
+        // also drop any baked-in skip_init=1 so reconnects refresh the full DOM.
+        if (stream.readyState === EventSource.CLOSED || params.has('skip_init')) {
+          if (es === stream) {
+            stream.close()
+            es = null
+            scheduleReconnect()
+          }
+        }
+      })
       es.addEventListener('tick', (event) => {
         try {
           const detail = JSON.parse(event.data)
@@ -591,8 +684,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
           return
         }
         if (!payload || typeof payload.html !== 'string') return
-        const tmp = document.createElement('div')
-        tmp.innerHTML = payload.html
+        const tmp = parseInertHTML(payload.html)
         // A saved branch can move to a different DOM position after a refresh.
         const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
@@ -603,14 +695,13 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         if (openPaths) {
           for (const branch of main.querySelectorAll('[data-config-path]')) {
             branch.open = openPaths.has(branch.dataset.configPath)
-            if (focusedPath === branch.dataset.configPath) branch.querySelector('summary').focus({ preventScroll: true })
+            if (focusedPath === branch.dataset.configPath) branch.querySelector('summary')?.focus({ preventScroll: true })
           }
           refreshConfigFind()
         }
         if (typeof payload.rail === 'string') {
           const currentNav = document.querySelector('.rail nav[aria-label="Main navigation"]')
-          const railTemplate = document.createElement('div')
-          railTemplate.innerHTML = payload.rail
+          const railTemplate = parseInertHTML(payload.rail)
           const nextNav = railTemplate.querySelector('.rail nav[aria-label="Main navigation"]')
           if (currentNav && nextNav) {
             const expanded = new Map(Array.from(currentNav.querySelectorAll('[data-rail-branch]'),
@@ -627,15 +718,11 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         }
         const sheet = document.querySelector('[data-tree-contents]')
         if (sheet && typeof payload.tree === 'string') {
-          const next = document.createElement('div')
-          next.innerHTML = payload.tree
-          morphChildren(sheet, next)
+          morphChildren(sheet, parseInertHTML(payload.tree))
         }
         const crumb = document.querySelector('.breadcrumb')
         if (crumb && typeof payload.breadcrumb === 'string') {
-          const next = document.createElement('div')
-          next.innerHTML = payload.breadcrumb
-          morphChildren(crumb, next)
+          morphChildren(crumb, parseInertHTML(payload.breadcrumb))
         }
         // Re-apply saved column visibility without re-binding listeners.
         const chooser = document.querySelector('[data-columns]')
@@ -650,6 +737,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
     }
 
     const disconnect = () => {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
       if (!es) return
       es.close()
       es = null
@@ -673,7 +762,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
       const link = event.target.closest('a[href]')
       if (!link || link.target || link.hasAttribute('download')) return
       const href = link.getAttribute('href')
-      if (!href || href.startsWith('#')) return
+      if (!href || href.startsWith('#') || href.startsWith('/api/export')) return
       disconnect()
     })
     window.addEventListener('beforeunload', disconnect)

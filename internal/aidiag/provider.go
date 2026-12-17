@@ -77,12 +77,18 @@ func (c Connection) resolve() (Connection, error) {
 	}
 	c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 	u, err := url.Parse(c.Endpoint)
+	scheme := ""
+	if u != nil {
+		scheme = strings.ToLower(u.Scheme)
+	}
 	if err != nil || len(c.Endpoint) > 2048 || u == nil || u.Hostname() == "" ||
-		(u.Scheme != "https" && u.Scheme != "http") || u.User != nil ||
+		(scheme != "https" && scheme != "http") || u.User != nil ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" ||
 		strings.Contains(u.Path, "..") || strings.ContainsAny(u.Path, "\\ \t\r\n") {
 		return c, errors.New("Use an HTTP(S) API base URL without credentials, query parameters, fragments or encoded paths.")
 	}
+	u.Scheme = scheme
+	c.Endpoint = strings.TrimRight(u.String(), "/")
 	return c, nil
 }
 

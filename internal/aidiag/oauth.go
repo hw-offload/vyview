@@ -154,7 +154,13 @@ type boundedTransport struct{ next http.RoundTripper }
 func (t boundedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.RoundTrip(req)
 	if err == nil {
-		resp.Body = boundedBody{io.LimitReader(resp.Body, 2<<20), resp.Body}
+		limit := int64(2 << 20)
+		// Streaming SSE responses carry substantial JSON framing overhead even
+		// when decoded assistant text stays under 64 KiB.
+		if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+			limit = 16 << 20
+		}
+		resp.Body = boundedBody{io.LimitReader(resp.Body, limit), resp.Body}
 	}
 	return resp, err
 }

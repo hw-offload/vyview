@@ -143,6 +143,9 @@ func ReadDNSSetup(root fs.FS) DNSSetup {
 		setup.Resolvers = append(setup.Resolvers, newResolver(role, "", netip.AddrPortFrom(a, 53), true))
 	}
 	if !hasRecursor {
+		if len(setup.Resolvers) > maxResolvers {
+			setup.Resolvers = setup.Resolvers[:maxResolvers]
+		}
 		return setup
 	}
 

@@ -6,9 +6,11 @@ import (
 	"net/netip"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/m-lab/ndt7-client-go"
 	"github.com/m-lab/ndt7-client-go/spec"
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 type clientOptions struct {
@@ -120,12 +122,12 @@ func newOfficialClient(options clientOptions) (measurementClient, error) {
 		client.Server = options.server
 	}
 
-	dialer := &net.Dialer{}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if options.sourceIP.IsValid() {
 		dialer.LocalAddr = &net.TCPAddr{IP: net.IP(options.sourceIP.Unmap().AsSlice())}
 	}
 	client.Dialer.NetDialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
-		conn, err := dialer.DialContext(dialCtx, dialNetwork(options.ipVersion, options.sourceIP, network), address)
+		conn, err := netutil.SafeDialContext(dialer, dialNetwork(options.ipVersion, options.sourceIP, network))(dialCtx, network, address)
 		if err != nil {
 			return nil, err
 		}

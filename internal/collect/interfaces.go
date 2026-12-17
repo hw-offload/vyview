@@ -660,6 +660,8 @@ func classifyInterface(iface Interface) (kind, group string, kernelInternal bool
 		return "IPsec", "Tunnels & VPN Overlays", false
 	case "vrf":
 		return "VRF", "Loopback & Control", true
+	case "veth":
+		return "Virtual", "Loopback & Control", true
 	case "dummy":
 		return "Dummy", "Loopback & Control", false
 	case "tun", "tap", "gre", "gretap", "ipip", "sit", "vxlan", "geneve":

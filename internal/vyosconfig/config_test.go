@@ -127,3 +127,49 @@ system {
 		t.Fatalf("expected both description diff and HMAC secret diff, got %+v", snap.Diff)
 	}
 }
+
+func TestRedactsTacplusMultilinePEMAndSecretBlockHeaders(t *testing.T) {
+	raw := `system {
+    login {
+        tacplus-server 10.0.0.5 {
+            key super-secret-tacplus-key
+        }
+    }
+}
+pki {
+    key-pair mykey {
+        private {
+            key "-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC
+-----END PRIVATE KEY-----"
+        }
+    }
+}
+service {
+    snmp {
+        community secret-comm-ro {
+            authorization ro
+        }
+    }
+}
+`
+	root := Parse(raw)
+	lines, flat := Flatten(root)
+	for _, leak := range []string{"super-secret-tacplus-key", "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC", "secret-comm-ro"} {
+		if strings.Contains(flat, leak) {
+			t.Fatalf("flattened config leaked %q:\n%s", leak, flat)
+		}
+	}
+	var sawComm bool
+	for _, l := range lines {
+		if strings.Contains(l.Path, "snmp community") {
+			sawComm = true
+			if !l.Redacted || l.hmacTag == "" {
+				t.Fatalf("secret block header dropped Redacted/hmacTag in Flatten: %+v", l)
+			}
+		}
+	}
+	if !sawComm {
+		t.Fatal("missing snmp community line")
+	}
+}

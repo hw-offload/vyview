@@ -51,6 +51,25 @@ func TestRunAllowlistedMissingBinary(t *testing.T) {
 	}
 }
 
+func TestRunAllowlistedDoesNotDeadlockOnOversizedOutput(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bigout")
+	// Write 3 MiB (> 2 MiB maxOutputBytes) so an undrained StdoutPipe deadlocks until timeout.
+	script := "#!/bin/sh\nhead -c 3145728 /dev/zero | tr '\\0' x\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := runAllowlisted(context.Background(), bin, nil)
+	took := time.Since(start)
+	if took > 3*time.Second {
+		t.Fatalf("runAllowlisted deadlocked for %v on >2 MiB output (err=%v)", took, err)
+	}
+	if err == nil {
+		t.Fatal("expected truncation/overflow error for >2 MiB output")
+	}
+}
+
 func fakeJournalctl(t *testing.T, script string) (argsFile string) {
 	t.Helper()
 	dir := t.TempDir()

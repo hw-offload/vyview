@@ -2,6 +2,7 @@ package probe
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -267,6 +268,10 @@ func summarizeNftMatch(m map[string]any) string {
 	return fmt.Sprintf("%s %v", lhs, m["right"])
 }
 
+// maxTrackedTalkers caps unique IP keys tracked in ParseConntrack so a WAN
+// scan or flood cannot exhaust vyview-probe's 32 MiB MemoryMax.
+const maxTrackedTalkers = 4096
+
 // ParseConntrack parses Linux /proc/net/nf_conntrack up to maxFlows returned rows
 // while accurately counting all total/offloaded/NAT flows and aggregating top-64
 // per-client talkers across the entire table.
@@ -277,8 +282,14 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 	var snap ConntrackSnapshot
 	type talkerAcc struct {
 		ClientTalker
-		protos map[string]struct{}
+		protoMask uint8
 	}
+	const (
+		protoTCP uint8 = 1 << iota
+		protoUDP
+		protoICMP
+		protoOther
+	)
 	talkerMap := make(map[string]*talkerAcc)
 	addTalker := func(ip, proto string, offloaded bool, rxB, txB, rxP, txP uint64) {
 		if ip == "" || isNoiseIP(ip) {
@@ -286,9 +297,11 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 		}
 		acc, ok := talkerMap[ip]
 		if !ok {
+			if len(talkerMap) >= maxTrackedTalkers {
+				return
+			}
 			acc = &talkerAcc{
 				ClientTalker: ClientTalker{IP: ip},
-				protos:       make(map[string]struct{}, 3),
 			}
 			talkerMap[ip] = acc
 		}
@@ -300,8 +313,17 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 		acc.TxBytes += txB
 		acc.RxPackets += rxP
 		acc.TxPackets += txP
-		if proto != "" {
-			acc.protos[proto] = struct{}{}
+		switch proto {
+		case "TCP":
+			acc.protoMask |= protoTCP
+		case "UDP":
+			acc.protoMask |= protoUDP
+		case "ICMP", "ICMPv6":
+			acc.protoMask |= protoICMP
+		default:
+			if proto != "" {
+				acc.protoMask |= protoOther
+			}
 		}
 	}
 
@@ -449,11 +471,19 @@ func ParseConntrack(r io.Reader, maxFlows int) ConntrackSnapshot {
 	if len(talkerMap) > 0 {
 		talkers := make([]ClientTalker, 0, len(talkerMap))
 		for _, acc := range talkerMap {
-			ps := make([]string, 0, len(acc.protos))
-			for p := range acc.protos {
-				ps = append(ps, p)
+			var ps []string
+			if acc.protoMask&protoICMP != 0 {
+				ps = append(ps, "ICMP")
 			}
-			slices.Sort(ps)
+			if acc.protoMask&protoOther != 0 {
+				ps = append(ps, "OTHER")
+			}
+			if acc.protoMask&protoTCP != 0 {
+				ps = append(ps, "TCP")
+			}
+			if acc.protoMask&protoUDP != 0 {
+				ps = append(ps, "UDP")
+			}
 			acc.Protocols = strings.Join(ps, ", ")
 			talkers = append(talkers, acc.ClientTalker)
 		}
@@ -495,7 +525,7 @@ func isNoiseIP(s string) bool {
 	}
 	if addr.Is4() {
 		b := addr.As4()
-		if b[3] == 255 || (b[0] >= 224) {
+		if b == [4]byte{255, 255, 255, 255} || b[0] >= 224 {
 			return true
 		}
 	}
@@ -576,26 +606,34 @@ func ParseTCQdiscJSON(raw []byte) []Qdisc {
 // ParseWGDump parses `wg show all dump` while strictly discarding private keys
 // (column 1 on interface lines) and preshared keys (column 2 on peer lines).
 func ParseWGDump(text string, now time.Time) WGSnapshot {
+	return ParseWGDumpBytes([]byte(text), now)
+}
+
+// ParseWGDumpBytes parses raw `wg show all dump` bytes without allocating
+// immutable heap strings for private keys or preshared keys so the caller can
+// immediately zero the input buffer.
+func ParseWGDumpBytes(raw []byte, now time.Time) WGSnapshot {
 	var snap WGSnapshot
 	ifaceIdx := map[string]int{}
-	sc := bufio.NewScanner(strings.NewReader(text))
+	sc := bufio.NewScanner(bytes.NewReader(raw))
 	for sc.Scan() {
-		fields := strings.Split(sc.Text(), "\t")
+		fields := bytes.Split(sc.Bytes(), []byte{'\t'})
 		switch len(fields) {
 		case 5:
 			// iface \t PRIVATE_KEY(DROP!) \t public_key \t listen_port \t fwmark
-			port, _ := strconv.Atoi(fields[3])
-			ifaceIdx[fields[0]] = len(snap.Interfaces)
+			port, _ := strconv.Atoi(string(fields[3]))
+			ifaceName := string(fields[0])
+			ifaceIdx[ifaceName] = len(snap.Interfaces)
 			snap.Interfaces = append(snap.Interfaces, WGInterface{
-				Name:       fields[0],
-				PublicKey:  fields[2],
+				Name:       ifaceName,
+				PublicKey:  string(fields[2]),
 				ListenPort: port,
 			})
 		case 9:
 			// iface \t public_key \t PSK(DROP!) \t endpoint \t allowed_ips \t latest_handshake \t rx_bytes \t tx_bytes \t keepalive
-			hs, _ := strconv.ParseInt(fields[5], 10, 64)
-			rx, _ := strconv.ParseUint(fields[6], 10, 64)
-			tx, _ := strconv.ParseUint(fields[7], 10, 64)
+			hs, _ := strconv.ParseInt(string(fields[5]), 10, 64)
+			rx, _ := strconv.ParseUint(string(fields[6]), 10, 64)
+			tx, _ := strconv.ParseUint(string(fields[7]), 10, 64)
 			var age int64 = -1
 			if hs > 0 {
 				age = now.Unix() - hs
@@ -603,28 +641,29 @@ func ParseWGDump(text string, now time.Time) WGSnapshot {
 					age = 0
 				}
 			}
-			ep := fields[3]
+			ep := string(fields[3])
 			if ep == "(none)" {
 				ep = "—"
 			}
-			ka := fields[8]
+			ka := string(fields[8])
 			if ka == "off" {
 				ka = "off"
 			} else {
 				ka += " s"
 			}
+			ifaceName := string(fields[0])
 			snap.Peers = append(snap.Peers, WGPeer{
-				Interface:         fields[0],
-				PublicKey:         fields[1],
+				Interface:         ifaceName,
+				PublicKey:         string(fields[1]),
 				Endpoint:          ep,
-				AllowedIPs:        fields[4],
+				AllowedIPs:        string(fields[4]),
 				LatestHandshake:   hs,
 				HandshakeAgeSec:   age,
 				RxBytes:           rx,
 				TxBytes:           tx,
 				PersistentKeepalv: ka,
 			})
-			if idx, ok := ifaceIdx[fields[0]]; ok {
+			if idx, ok := ifaceIdx[ifaceName]; ok {
 				snap.Interfaces[idx].Peers++
 			}
 		}

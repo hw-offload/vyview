@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/mihakralj/vyview/internal/clients"
 	"github.com/mihakralj/vyview/internal/collect"
 	"github.com/mihakralj/vyview/internal/containers"
@@ -52,6 +54,7 @@ type Provider struct {
 	WAN             *wan.Service
 
 	cacheMu          sync.Mutex
+	sfGroup          singleflight.Group
 	journalCache     map[string]cachedJournal
 	journalPages     map[string]cachedJournalPage
 	countCache       map[string]cachedCounts
@@ -277,6 +280,13 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	}
 
 	snap, ok := p.store.Latest()
+	interval := p.SampleInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	// Evaluate snapshot staleness immediately before cached config/journal I/O
+	// so a slow background command never falsely wipes a fresh live sample.
+	stale := ok && time.Since(snap.Timestamp) > 2*interval
 	o := demo.Overview{
 		Scenario:     scenario,
 		RangeID:      rangeID,
@@ -332,11 +342,6 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		}
 	}
 	o.Refreshed = demo.EvidenceTime(snap.Timestamp)
-	interval := p.SampleInterval
-	if interval <= 0 {
-		interval = time.Second
-	}
-	stale := ok && time.Since(snap.Timestamp) > 2*interval
 	if stale {
 		snap = ring.Snapshot{}
 	}
@@ -1581,22 +1586,37 @@ func activeAlerts(snap ring.Snapshot) []demo.Record {
 
 func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	if time.Since(p.configCachedAt) < 5*time.Second {
-		return p.configCache, p.hasConfigCache
+		snap, ok := p.configCache, p.hasConfigCache
+		p.cacheMu.Unlock()
+		return snap, ok
 	}
-	if p.ConfigRoot == nil {
+	root := p.ConfigRoot
+	p.cacheMu.Unlock()
+	if root == nil {
 		return vyosconfig.Snapshot{}, false
 	}
-	snap, err := vyosconfig.LoadFromFS(p.ConfigRoot, -1)
-	p.configCachedAt = time.Now()
-	if err != nil {
-		p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
-		return p.configCache, false
+	type res struct {
+		snap vyosconfig.Snapshot
+		ok   bool
 	}
-	p.configCache = snap
-	p.hasConfigCache = true
-	return snap, true
+	v, _, _ := p.sfGroup.Do("config", func() (any, error) {
+		snap, err := vyosconfig.LoadFromFS(root, -1)
+		now := time.Now()
+		p.cacheMu.Lock()
+		p.configCachedAt = now
+		if err != nil {
+			p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
+			p.cacheMu.Unlock()
+			return res{}, nil
+		}
+		p.configCache = snap
+		p.hasConfigCache = true
+		p.cacheMu.Unlock()
+		return res{snap: snap, ok: true}, nil
+	})
+	r := v.(res)
+	return r.snap, r.ok
 }
 
 const journalTailTTL = 5 * time.Second
@@ -1700,17 +1720,28 @@ func (p *Provider) countsFor(image, window string) (counts logs.Counts, err erro
 // across all images and windows, and caches its result for later page loads.
 func (p *Provider) scanCounts(image, window string, fn func(context.Context, string, string) (logs.Counts, error), scan chan struct{}) {
 	key := image + "|" + window
+	defer func() {
+		p.cacheMu.Lock()
+		delete(p.countRunning, key)
+		p.cacheMu.Unlock()
+	}()
 	scan <- struct{}{}
-	counts, err := fn(context.Background(), image, window)
-	<-scan
+	counts, err := func() (logs.Counts, error) {
+		defer func() { <-scan }()
+		return fn(context.Background(), image, window)
+	}()
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
 	if p.countCache == nil {
 		p.countCache = make(map[string]cachedCounts)
 	}
+	ttl := countTTL(window)
+	if image != "" {
+		ttl = 24 * time.Hour
+	}
 	if prev, ok := p.countCache[key]; err != nil && ok && prev.err == nil {
 		// Keep the last good counts and retry after the short error TTL.
-		prev.at = time.Now().Add(countErrorTTL - countTTL(window))
+		prev.at = time.Now().Add(countErrorTTL - ttl)
 		p.countCache[key] = prev
 	} else {
 		if image != "" && len(p.countCache) >= maxCountCache {
@@ -1724,7 +1755,6 @@ func (p *Provider) scanCounts(image, window string, fn func(context.Context, str
 		}
 		p.countCache[key] = cachedCounts{counts: counts, err: err, at: time.Now()}
 	}
-	delete(p.countRunning, key)
 }
 
 // maxCountCache bounds cached counts: every running-journal window plus a few archived ones.
@@ -2593,69 +2623,22 @@ func (p *Provider) loadNftCached(ctx context.Context) (probe.NftSnapshot, bool) 
 	if p.Probe == nil {
 		return probe.NftSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasNftCache && time.Since(p.nftCachedAt) < 5*time.Second {
-		s := p.nftCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Nft(ctx)
-	if err != nil {
-		return probe.NftSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.nftCache = s
-	p.nftCachedAt = time.Now()
-	p.hasNftCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:nft", 5*time.Second, &p.nftCache, &p.nftCachedAt, &p.hasNftCache, p.Probe.Nft, ctx)
 }
 
 func (p *Provider) loadConntrackCached(ctx context.Context) (probe.ConntrackSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.ConntrackSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasCTCache && time.Since(p.ctCachedAt) < 3*time.Second {
-		s := p.ctCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Conntrack(ctx, 200)
-	if err != nil {
-		return probe.ConntrackSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.ctCache = s
-	p.ctCachedAt = time.Now()
-	p.hasCTCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:conntrack", 3*time.Second, &p.ctCache, &p.ctCachedAt, &p.hasCTCache,
+		func(c context.Context) (probe.ConntrackSnapshot, error) { return p.Probe.Conntrack(c, 200) }, ctx)
 }
 
 func (p *Provider) loadQdiscsCached(ctx context.Context) ([]probe.Qdisc, bool) {
 	if p.Probe == nil {
 		return nil, false
 	}
-	p.cacheMu.Lock()
-	if p.hasQdiscCache && time.Since(p.qdiscCachedAt) < 5*time.Second {
-		s := p.qdiscCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Qdiscs(ctx)
-	if err != nil {
-		return nil, false
-	}
-	p.cacheMu.Lock()
-	p.qdiscCache = s
-	p.qdiscCachedAt = time.Now()
-	p.hasQdiscCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:qdiscs", 5*time.Second, &p.qdiscCache, &p.qdiscCachedAt, &p.hasQdiscCache, p.Probe.Qdiscs, ctx)
 }
 
 // loadContainersCached reads the probe's Podman snapshot at most every 10 s.
@@ -2663,23 +2646,7 @@ func (p *Provider) loadContainersCached(ctx context.Context) (containers.Snapsho
 	if p.Probe == nil {
 		return containers.Snapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasPodCache && time.Since(p.podCachedAt) < 10*time.Second {
-		s := p.podCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Containers(ctx)
-	if err != nil {
-		return containers.Snapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.podCache = s
-	p.podCachedAt = time.Now()
-	p.hasPodCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:containers", 10*time.Second, &p.podCache, &p.podCachedAt, &p.hasPodCache, p.Probe.Containers, ctx)
 }
 
 // containersPage shows live Podman state, or the saved `container` configuration
@@ -2720,23 +2687,7 @@ func (p *Provider) loadWGCached(ctx context.Context) (probe.WGSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.WGSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasWGCache && time.Since(p.wgCachedAt) < 5*time.Second {
-		s := p.wgCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.WireGuard(ctx)
-	if err != nil {
-		return probe.WGSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.wgCache = s
-	p.wgCachedAt = time.Now()
-	p.hasWGCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:wg", 5*time.Second, &p.wgCache, &p.wgCachedAt, &p.hasWGCache, p.Probe.WireGuard, ctx)
 }
 
 func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.ModuleInfo, bool) {
@@ -2983,23 +2934,7 @@ func (p *Provider) loadDataplaneCached(ctx context.Context) (probe.DataplaneSnap
 	if p.Probe == nil {
 		return probe.DataplaneSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasDPCache && time.Since(p.dpCachedAt) < 5*time.Second {
-		s := p.dpCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Dataplane(ctx)
-	if err != nil {
-		return probe.DataplaneSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.dpCache = s
-	p.dpCachedAt = time.Now()
-	p.hasDPCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:dataplane", 5*time.Second, &p.dpCache, &p.dpCachedAt, &p.hasDPCache, p.Probe.Dataplane, ctx)
 }
 
 func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
@@ -3039,7 +2974,10 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 		})
 
 		if a.MURAMTotal > 0 {
-			used := a.MURAMTotal - a.MURAMFree
+			var used uint64
+			if a.MURAMTotal > a.MURAMFree {
+				used = a.MURAMTotal - a.MURAMFree
+			}
 			usedPct := 100.0 * float64(used) / float64(a.MURAMTotal)
 			st := "Active"
 			kpiSt := "ok"

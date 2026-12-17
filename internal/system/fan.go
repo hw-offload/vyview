@@ -2,6 +2,7 @@ package system
 
 import (
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -32,7 +33,8 @@ func fanPIDSpeeds(root fs.FS) (speeds map[string]int, published bool) {
 	uptime, _, _ := strings.Cut(readFileString(root, "proc/uptime"), " ")
 	now, errNow := strconv.ParseFloat(uptime, 64)
 	at, errAt := strconv.ParseFloat(values["export_updated"], 64)
-	if errNow != nil || errAt != nil || now-at > fanPIDMaxAge {
+	age := now - at
+	if errNow != nil || errAt != nil || math.IsNaN(age) || math.IsInf(age, 0) || age > fanPIDMaxAge || age < -5 {
 		return nil, values["tach_source"] == "raw-m1"
 	}
 	speeds = map[string]int{}

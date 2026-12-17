@@ -3,6 +3,7 @@
 package collect
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,17 +11,27 @@ import (
 	"time"
 )
 
+const slowNetlinkTTL = 10 * time.Second
+
 var (
 	cfgCacheMu    sync.Mutex
 	cfgCacheMtime time.Time
 	cfgCacheSize  int64
 	cfgCacheMeta  map[string]VyOSMeta
+
+	slowNetMu     sync.Mutex
+	slowNetAt     time.Time
+	cachedRoute   *DefaultRoute
+	cachedRoute6  *DefaultRoute
+	cachedNeighs  []Neighbor
 )
 
 // CollectInterfaces queries the Linux kernel via read-only RTNetlink dumps
 // (RTM_GETLINK, RTM_GETADDR, RTM_GETROUTE), enriches hardware properties from
 // /sys/class/net, and caches non-sensitive interface descriptions from
 // /config/config.boot by mtime so unchanged config is not reparsed every second.
+// Full routing and neighbor table dumps are cached for 10 s so large BGP/ARP
+// tables are not walked at 1 Hz.
 func CollectInterfaces() (InterfaceSnapshot, error) {
 	linkBuf, err := syscall.NetlinkRIB(syscall.RTM_GETLINK, syscall.AF_UNSPEC)
 	if err != nil {
@@ -51,14 +62,28 @@ func CollectInterfaces() (InterfaceSnapshot, error) {
 	}
 
 	var defRoute, defRoute6 *DefaultRoute
-	if routeBuf, err := syscall.NetlinkRIB(syscall.RTM_GETROUTE, syscall.AF_UNSPEC); err == nil {
-		defRoute, defRoute6 = ParseDefaultRoutes(routeBuf, indexToName)
-		if defRoute == nil {
-			defRoute = defRoute6
-		}
+	var neighs []Neighbor
+	now := time.Now()
+	slowNetMu.Lock()
+	refreshSlow := slowNetAt.IsZero() || now.Sub(slowNetAt) >= slowNetlinkTTL
+	if !refreshSlow {
+		defRoute, defRoute6, neighs = cachedRoute, cachedRoute6, cachedNeighs
 	}
+	slowNetMu.Unlock()
 
-	neighs, _ := CollectNeighbors(indexToName)
+	if refreshSlow {
+		if routeBuf, err := syscall.NetlinkRIB(syscall.RTM_GETROUTE, syscall.AF_UNSPEC); err == nil {
+			defRoute, defRoute6 = ParseDefaultRoutes(routeBuf, indexToName)
+			if defRoute == nil {
+				defRoute = defRoute6
+			}
+		}
+		neighs, _ = CollectNeighbors(indexToName)
+		slowNetMu.Lock()
+		cachedRoute, cachedRoute6, cachedNeighs = defRoute, defRoute6, neighs
+		slowNetAt = now
+		slowNetMu.Unlock()
+	}
 
 	return InterfaceSnapshot{
 		Interfaces:    ordered,
@@ -78,7 +103,12 @@ func cachedVyOSMeta(cfgPath string) map[string]VyOSMeta {
 	if cfgCacheMeta != nil && info.ModTime().Equal(cfgCacheMtime) && info.Size() == cfgCacheSize {
 		return cfgCacheMeta
 	}
-	data, err := os.ReadFile(cfgPath)
+	f, err := os.Open(cfgPath)
+	if err != nil {
+		return cfgCacheMeta
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 16<<20))
 	if err != nil {
 		return cfgCacheMeta
 	}

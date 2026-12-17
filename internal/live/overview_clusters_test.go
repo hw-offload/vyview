@@ -270,3 +270,26 @@ type echoTransport string
 func (e echoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(e))), Request: r, Header: http.Header{}}, nil
 }
+
+func TestOffloadVitalDoesNotDoubleCountHardwareFlows(t *testing.T) {
+	in := clusterInputs{
+		live: true,
+		conntrack: &probe.ConntrackSnapshot{
+			Total:           100,
+			Offloaded:       100, // ParseConntrack counts Hardware flows in both Offloaded and HardwareOffload
+			HardwareOffload: 100,
+		},
+	}
+	cards := buildClusterCards(in)
+	for _, group := range cards {
+		for _, v := range group {
+			if v.Title == "Offload" {
+				if v.Value != "100\u00a0%" {
+					t.Fatalf("Offload value = %q (detail=%q), want 100%% (double-counted)", v.Value, v.Detail)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("Offload vital missing")
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -56,19 +57,25 @@ func (s *Server) ListenAndServe(ctx context.Context, sockPath string) error {
 		_ = ln.Close()
 		return err
 	}
+	ln = wrapProbePeerCheck(ln, nil)
 
 	httpSrv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
-		_ = os.Remove(sockPath)
 	}()
 	err = httpSrv.Serve(ln)
+	_ = os.Remove(sockPath)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -127,7 +134,8 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "wg unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, ParseWGDump(string(raw), time.Now().UTC()))
+		defer clear(raw)
+		writeJSON(w, ParseWGDumpBytes(raw, time.Now().UTC()))
 	})
 	mux.HandleFunc("GET /v1/module", func(w http.ResponseWriter, r *http.Request) {
 		iface := r.URL.Query().Get("iface")
@@ -154,7 +162,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, snap)
 	})
+	authSlots := make(chan struct{}, 4)
 	mux.HandleFunc("POST /v1/auth", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case authSlots <- struct{}{}:
+			defer func() { <-authSlots }()
+		default:
+			http.Error(w, "too many concurrent auth requests", http.StatusTooManyRequests)
+			return
+		}
+		started := time.Now()
 		var req struct {
 			Username string `json:"username"`
 			Password string `json:"password"`
@@ -169,15 +186,29 @@ func (s *Server) Handler() http.Handler {
 			allowed = []string{"vyattacfg", "vyattaop", "sudo", "adm"}
 		}
 		verifyFn := s.VerifyFn
+		reject := func() {
+			// Normalize fast-path rejection timing to reduce username enumeration.
+			if verifyFn == nil {
+				if rem := 50*time.Millisecond - time.Since(started); rem > 0 {
+					t := time.NewTimer(rem)
+					select {
+					case <-t.C:
+					case <-r.Context().Done():
+						t.Stop()
+					}
+				}
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
 		if verifyFn == nil {
 			verifyFn = vyexec.VerifyUnixPassword
 			if !userInAllowedGroups(req.Username, allowed) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				reject()
 				return
 			}
 		}
 		if err := verifyFn(r.Context(), req.Username, req.Password); err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			reject()
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true, "user": req.Username})
@@ -263,6 +294,7 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
@@ -331,7 +363,9 @@ func (c *Client) VerifyAuth(ctx context.Context, username, password string) erro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return errors.New("invalid credentials")
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }

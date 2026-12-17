@@ -49,6 +49,14 @@ const formatUnit = (v, unit) => {
   return u === '%' ? `${num}%` : `${num} ${u}`.trim()
 }
 
+// rangeSec parses a range token ("24h", "7d", ...) into seconds.
+const rangeSec = (range) => {
+  const m = /^(\d+)([mhd])$/.exec(String(range || '').trim())
+  if (!m) return 0
+  const n = Number(m[1])
+  return m[2] === 'm' ? n * 60 : m[2] === 'h' ? n * 3600 : n * 86400
+}
+
 // formatTime names a timestamp precisely enough for the visible span.
 const formatTime = (sec, spanSec) => {
   const d = new Date(sec * 1000)
@@ -98,6 +106,7 @@ class VyChart extends HTMLElement {
     this._meta = null
     this._zoomed = false
     this._resizeObs = null
+    this._abort = null
     this._onTick = (ev) => this._handleTick(ev.detail)
     window.addEventListener('vyview:tick', this._onTick)
     this._load()
@@ -108,6 +117,10 @@ class VyChart extends HTMLElement {
     queueMicrotask(() => {
       if (this.isConnected) return
       window.removeEventListener('vyview:tick', this._onTick)
+      if (this._abort) {
+        this._abort.abort()
+        this._abort = null
+      }
       if (this._resizeObs) {
         this._resizeObs.disconnect()
         this._resizeObs = null
@@ -124,16 +137,20 @@ class VyChart extends HTMLElement {
     const metric = this.dataset.metric
     const range = this.dataset.range || 'live'
     if (!metric) return
+    if (this._abort) this._abort.abort()
+    const controller = new AbortController()
+    this._abort = controller
     try {
       const resp = await fetch(`/api/series?metric=${encodeURIComponent(metric)}&range=${encodeURIComponent(range)}`, {
         headers: { Accept: 'application/json' },
+        signal: controller.signal,
       })
       if (!resp.ok) return
       const payload = await resp.json()
-      if (!this.isConnected) return
+      if (!this.isConnected || this._abort !== controller) return
       this._initChart(payload)
     } catch {
-      // Keep server-rendered SVG fallback visible if fetch fails.
+      // Keep server-rendered SVG fallback visible if fetch fails or aborts.
     }
   }
 
@@ -182,6 +199,8 @@ class VyChart extends HTMLElement {
     this._units = this._smeta.map((m) => m.unit || unit)
     this._markers = this._smeta.map((m) => m.style === 'markers')
     const isSpeedLatency = isSpeed && unit === 'ms'
+    const windowSec = Number(payload.windowSec) || rangeSec(payload.range || this.dataset.range)
+    const showSpeedMarkers = isSpeed && unit === 'bps' && windowSec <= 86400
     const pingIndex = isSpeedLatency ? this._labels.indexOf('Ping average') : -1
     const jitterIndex = isSpeedLatency ? this._labels.indexOf('Jitter average') : -1
     this._jitterIndex = jitterIndex
@@ -223,6 +242,7 @@ class VyChart extends HTMLElement {
         const a = document.createElement('a')
         a.className = 'vy-chart-export'
         a.href = `/api/export?metric=${encodeURIComponent(expMetric)}&range=${encodeURIComponent(expRange)}&format=${fmt}`
+        a.download = ''
         a.textContent = fmt.toUpperCase()
         a.title = `Export ${expMetric} (${expRange}) as ${fmt.toUpperCase()}`
         actions.append(a)
@@ -271,8 +291,8 @@ class VyChart extends HTMLElement {
       const stroke = this._colors[i]
       const scale = this._smeta[i].scale || 'y'
       if (this._markers[i]) {
-        // Latency provider readings are for the tooltip and stats only.
-        seriesOpts.push({ label: this._labels[i], stroke, scale, show: !isSpeedLatency, width: 0, paths: () => null, points: { show: false } })
+        // Provider readings on latency and >24h throughput views are for the tooltip and stats only.
+        seriesOpts.push({ label: this._labels[i], stroke, scale, show: !isSpeed || showSpeedMarkers, width: 0, paths: () => null, points: { show: false } })
         continue
       }
       const negative = this._negative[i]
@@ -330,17 +350,18 @@ class VyChart extends HTMLElement {
     const drawHooks = []
     const drawClearHooks = []
     if (isSpeed) {
-      if (unit === 'bps') drawHooks.push((u) => this._drawMarkers(u, surface))
+      if (showSpeedMarkers) drawHooks.push((u) => this._drawMarkers(u, surface))
       if (pingIndex >= 0 && jitterIndex >= 0) drawClearHooks.push((u) => this._drawJitterBand(u, pingIndex, jitterIndex))
       drawHooks.push((u) => this._drawHoverMarkers(u, surface))
     }
     if (isMirrored) {
       drawHooks.push((u) => {
+        const dpr = window.devicePixelRatio || 1
         const y0 = Math.round(u.valToPos(0, 'y', true)) + 0.5
         const ctx = u.ctx
         ctx.save()
         ctx.strokeStyle = cssVar('--border-strong', '#475569')
-        ctx.lineWidth = 1
+        ctx.lineWidth = dpr
         ctx.beginPath()
         ctx.moveTo(u.bbox.left, y0)
         ctx.lineTo(u.bbox.left + u.bbox.width, y0)
@@ -388,9 +409,12 @@ class VyChart extends HTMLElement {
           } : {}),
           ...(isSpeed ? {
             splits: (_u, _axisIdx, _min, max) => {
-              const step = unit === 'bps' ? 1e9 : 10
-              const end = Math.max(unit === 'bps' ? 1e9 : 60, Math.ceil((max || 0) / step) * step)
-              return Array.from({ length: Math.floor(end / step) + 1 }, (_, i) => i * step)
+              let step = unit === 'bps' ? 1e9 : 10
+              const ceiling = Math.max(unit === 'bps' ? 1e9 : 60, Number.isFinite(max) ? max : 0)
+              // Cap tick count to avoid unbounded allocations on extreme spikes.
+              while (ceiling / step > 20) step *= 2
+              const end = Math.ceil(ceiling / step) * step
+              return Array.from({ length: Math.min(25, Math.floor(end / step) + 1) }, (_, i) => i * step)
             },
           } : {}),
           values: (_u, splits) => splits.map((v) => formatAxisTick(v, unit)),
@@ -413,6 +437,9 @@ class VyChart extends HTMLElement {
     }
 
     this._uplot = new uPlot(opts, this._data, host)
+    document.fonts?.ready.then(() => {
+      if (this.isConnected && this._uplot) this._uplot.redraw(false)
+    })
     this._tip = document.createElement('div')
     this._tip.className = 'vy-chart-tip mono'
     this._tip.hidden = true
@@ -563,7 +590,11 @@ class VyChart extends HTMLElement {
   // _gradient fades an area from the line toward the zero baseline.
   _gradient(u, color, negative) {
     const { top, height } = u.bbox
-    const y0 = Math.min(Math.max(u.valToPos(0, 'y', true), top), top + height)
+    const rawY0 = u.valToPos(0, 'y', true)
+    if (!Number.isFinite(top) || !Number.isFinite(height) || height <= 0 || !Number.isFinite(rawY0)) {
+      return hexToRgba(color, this._isSpeed ? 0.12 : 0.08)
+    }
+    const y0 = Math.min(Math.max(rawY0, top), top + height)
     const g = negative ? u.ctx.createLinearGradient(0, top + height, 0, y0) : u.ctx.createLinearGradient(0, top, 0, y0)
     g.addColorStop(0, hexToRgba(color, this._isSpeed ? 0.16 : 0.12))
     g.addColorStop(1, hexToRgba(color, 0))
@@ -777,6 +808,9 @@ class VyChart extends HTMLElement {
 
   _handleTick(tick) {
     if (!tick || !tick.metrics || !this._uplot || !this._data || !this._meta) return
+    // Pause in-place data mutation while zoomed so uPlot's active viewport and
+    // hover indices stay aligned until the user resets zoom.
+    if (this._zoomed) return
     const metric = this.dataset.metric
     const vals = tick.metrics[metric]
     if (!Array.isArray(vals) || vals.length === 0) return
@@ -807,10 +841,7 @@ class VyChart extends HTMLElement {
       for (let s = 0; s < this._data.length; s++) this._data[s].shift()
     }
     this._frame(ts)
-
-    if (!this._zoomed) {
-      this._uplot.setData(this._data, true)
-    }
+    this._uplot.setData(this._data, true)
     this._updateStats()
   }
 }

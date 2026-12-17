@@ -273,8 +273,15 @@ func readDisks(paths []string) []diskUsage {
 			continue
 		}
 		seen[id] = true
+		if st.Bsize <= 0 {
+			continue
+		}
 		bs := uint64(st.Bsize)
-		out = append(out, diskUsage{Path: path, Size: st.Blocks * bs, Used: (st.Blocks - st.Bfree) * bs})
+		var usedBlocks uint64
+		if st.Blocks > st.Bfree {
+			usedBlocks = st.Blocks - st.Bfree
+		}
+		out = append(out, diskUsage{Path: path, Size: st.Blocks * bs, Used: usedBlocks * bs})
 	}
 	return out
 }
@@ -393,10 +400,13 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 			Status: threshold(pct, 80, 90), Path: "/conntrack", Fallback: "/system"})
 	}
 	if ct := in.conntrack; ct != nil && ct.Total > 0 {
-		pct := 100 * float64(ct.Offloaded+ct.HardwareOffload) / float64(ct.Total)
+		// ParseConntrack counts hardware-offloaded flows inside ct.Offloaded too,
+		// so ct.Offloaded is already the total fast-path flow count.
+		fastPath := min(ct.Offloaded, ct.Total)
+		pct := 100 * float64(fastPath) / float64(ct.Total)
 		add(demo.ClusterSecurity, demo.Vital{Title: "Offload", Icon: "icon-acceleration",
 			Value:  fmt.Sprintf("%.0f\u00a0%%", pct),
-			Detail: fmt.Sprintf("%d of %d flows on the fast path", ct.Offloaded+ct.HardwareOffload, ct.Total),
+			Detail: fmt.Sprintf("%d of %d flows on the fast path", fastPath, ct.Total),
 			Status: "ok", Path: "/conntrack"})
 	}
 	if in.firewallLog != nil {

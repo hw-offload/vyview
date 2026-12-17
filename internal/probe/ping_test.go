@@ -62,3 +62,32 @@ func TestPingReachesOnlyDefaultGatewaysAndTheUpstreamAnchor(t *testing.T) {
 		t.Fatalf("raw ICMP sent to %v, want only %v", pinged, want)
 	}
 }
+
+func TestPingRejectsArbitraryIPv6ZoneBypass(t *testing.T) {
+	srv := &Server{
+		GatewaysFn: func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("fe80::1%eth0")}, nil },
+		PingFn: func(_ context.Context, target string, count int) (diag.ProbeResult, error) {
+			return diag.ProbeResult{Method: "ICMP", Reachable: true, HasData: true, LossMeasured: true, AvgMS: 1.0}, nil
+		},
+	}
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srv.Handler()}
+	go func() { _ = httpSrv.Serve(ln) }()
+	defer httpSrv.Close()
+	client := NewClient(sock)
+
+	// Arbitrary zone ID must not bypass target check or rate limit.
+	if _, err := client.Ping(context.Background(), "fe80::1%eth1", 1); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("expected 403 for mismatched IPv6 zone, got %v", err)
+	}
+	if _, err := client.Ping(context.Background(), "fe80::1%eth0", 1); err != nil {
+		t.Fatalf("expected matching zone to succeed, got %v", err)
+	}
+	if _, err := client.Ping(context.Background(), "fe80::1", 1); err == nil || !strings.Contains(err.Error(), "429") && !strings.Contains(err.Error(), "403") {
+		t.Fatalf("expected rate-limit or zone rejection, got %v", err)
+	}
+}

@@ -21,6 +21,11 @@ type Options struct {
 func Measure(ctx context.Context, opts Options, sink shared.Sink) error {
 	c := defaultConfig()
 	c.format = string(shared.JSON)
+	// Bound per-run transfer volume on embedded routers so high-speed links
+	// cannot transfer unbounded data or trigger cgroup memory pressure.
+	if c.maxTotalBytes == 0 {
+		c.maxTotalBytes = 512 << 20
+	}
 	if opts.MaxDuration != 0 {
 		c.maxDuration = opts.MaxDuration
 	}
