@@ -40,6 +40,7 @@
 
 :root {
   color-scheme: dark;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --bg: #0b1220;
   --rail: #0d1526;
   --surface: #111a2e;
@@ -167,6 +168,32 @@ a:focus-visible,
 summary:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
+}
+
+.rail a:focus-visible,
+.rail button:focus-visible {
+  outline-offset: -3px;
+}
+
+main,
+.card,
+.vy-chart-body,
+.vy-chart-canvas {
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .vy-chart-reset,
+  .vy-chart-export,
+  .copy-icon-btn,
+  .logout-btn,
+  .range a {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
 }
 
 .skip-link {

@@ -118,6 +118,14 @@ if [ "$UNINSTALL" -eq 1 ] && [ "$RESET_DATA" -eq 1 ]; then
   die "--reset-data cannot be combined with --uninstall"
 fi
 
+[[ "$INTERVAL" =~ ^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$ ]] ||
+  die "Invalid --interval: $INTERVAL (expected a Go duration such as 1s or 500ms)"
+
+if [ -n "$DATA_DIR" ]; then
+  [[ "$DATA_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$DATA_DIR" != *..* ]] ||
+    die "Invalid --data-dir: $DATA_DIR (expected an absolute path without spaces or metacharacters)"
+fi
+
 if [ "$UNINSTALL" -eq 0 ] && [ "$RESET_DATA" -eq 0 ]; then
   if [ -n "${VYVIEW_NETSPEED:-}" ]; then
     warn "VYVIEW_NETSPEED is deprecated and ignored: the bandwidth tests are built into vyview and run by default."
@@ -317,15 +325,19 @@ download_release_binary() {
     fi
     log "Querying GitHub release metadata (${REPO} @ ${VERSION})..."
     local meta="$TMPDIR/release.json"
+    local curl_cfg="$TMPDIR/curl.cfg"
+    (umask 077 && printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$curl_cfg")
     curl -fsSL \
-      -H "Authorization: Bearer ${TOKEN}" \
+      -K "$curl_cfg" \
       -H "Accept: application/vnd.github+json" \
       "$api_url" -o "$meta" || die "Failed to fetch release metadata from $api_url"
 
-    local asset_url sums_url
+    local asset_url sums_url resolved_tag
     if command -v python3 >/dev/null 2>&1; then
       asset_url="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); a=[x["url"] for x in r.get("assets",[]) if x["name"]==sys.argv[2]]; print(a[0] if a else "")' "$meta" "$asset")"
       sums_url="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); a=[x["url"] for x in r.get("assets",[]) if x["name"]=="SHA256SUMS"]; print(a[0] if a else "")' "$meta")"
+      resolved_tag="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tag_name",""))' "$meta")"
+      [ -z "$resolved_tag" ] || RESOLVED_VERSION="$resolved_tag"
     else
       die "python3 is required to parse GitHub API metadata when using --token"
     fi
@@ -333,15 +345,15 @@ download_release_binary() {
 
     log "Downloading ${asset}..."
     curl -fsSL \
-      -H "Authorization: Bearer ${TOKEN}" \
+      -K "$curl_cfg" \
       -H "Accept: application/octet-stream" \
       "$asset_url" -o "$out" || die "Failed to download ${asset}"
 
-    if [ -n "$sums_url" ] && command -v sha256sum >/dev/null 2>&1; then
-      if curl -fsSL -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/octet-stream" "$sums_url" -o "$TMPDIR/SHA256SUMS" 2>/dev/null; then
-        verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
-      fi
-    fi
+    [ -n "$sums_url" ] || die "Release ${VERSION} in ${REPO} has no SHA256SUMS asset; refusing unverified binary."
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify downloaded binaries."
+    curl -fsSL -K "$curl_cfg" -H "Accept: application/octet-stream" "$sums_url" -o "$TMPDIR/SHA256SUMS" ||
+      die "Failed to download SHA256SUMS; refusing unverified binary."
+    verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
   else
     # Public GitHub Release direct download.
     local base_url
@@ -349,17 +361,15 @@ download_release_binary() {
       base_url="https://github.com/${REPO}/releases/latest/download"
     else
       base_url="https://github.com/${REPO}/releases/download/${VERSION}"
+      RESOLVED_VERSION="$VERSION"
     fi
     log "Downloading ${base_url}/${asset}..."
     curl -fsSL "${base_url}/${asset}" -o "$out" || die "Failed to download ${base_url}/${asset} (if repo is private, pass --token or set GITHUB_TOKEN)"
 
-    if command -v sha256sum >/dev/null 2>&1; then
-      if curl -fsSL "${base_url}/SHA256SUMS" -o "$TMPDIR/SHA256SUMS" 2>/dev/null; then
-        verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
-      else
-        warn "No SHA256SUMS asset found in release; skipping checksum check."
-      fi
-    fi
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify downloaded binaries."
+    curl -fsSL "${base_url}/SHA256SUMS" -o "$TMPDIR/SHA256SUMS" ||
+      die "Failed to download SHA256SUMS; refusing unverified binary."
+    verify_checksum "$out" "$asset" "$TMPDIR/SHA256SUMS"
   fi
 
   verify_elf "$out"
@@ -371,8 +381,7 @@ verify_checksum() {
   local expected actual
   expected="$(awk -v name="$asset" '$2 == name || $2 == "dist/" name || $2 == "*" name { print $1; exit }' "$sums")"
   if [ -z "$expected" ]; then
-    warn "Asset ${asset} not listed in SHA256SUMS; skipping checksum verification."
-    return 0
+    die "Asset ${asset} not listed in SHA256SUMS; refusing unverified binary."
   fi
   actual="$(sha256sum "$file" | awk '{print $1}')"
   if [ "$actual" != "$expected" ]; then
@@ -562,6 +571,14 @@ EOF
     fi
   fi
 
+  local web_group="$run_group"
+  if getent group www-data >/dev/null 2>&1; then
+    web_group="www-data"
+    if [ "$run_group" != "www-data" ]; then
+      supp_groups="${run_group}${supp_groups:+ $supp_groups}"
+    fi
+  fi
+
   cat > "$WEB_UNIT" <<EOF
 [Unit]
 Description=vyview read-only VyOS telemetry dashboard
@@ -571,11 +588,11 @@ Wants=network-online.target vyview-probe.service
 [Service]
 Type=simple
 User=${run_user}
-Group=${run_group}
+Group=${web_group}
 ${supp_groups:+SupplementaryGroups=${supp_groups}}
 RuntimeDirectory=vyview-web
-RuntimeDirectoryMode=0755
-ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval ${INTERVAL} -auth ${AUTH_MODE} -data-path ${ddir}/vyview.ring${speed_flags}${update_flags}
+RuntimeDirectoryMode=0750
+ExecStart=${BIN_PATH} -mode live -unix /run/vyview-web/web.sock -interval "${INTERVAL}" -auth "${AUTH_MODE}" -data-path "${ddir}/vyview.ring"${speed_flags}${update_flags}
 SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=3s
@@ -586,7 +603,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=${ddir}
+ReadWritePaths="${ddir}"
 MemoryMax=${memory_max}
 OOMPolicy=continue
 
@@ -637,8 +654,8 @@ configure_nginx() {
         proxy_pass http://unix:/run/vyview-web/web.sock;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Client-Verify $ssl_client_verify;
         proxy_set_header X-Client-DN $ssl_client_s_dn;
@@ -648,13 +665,27 @@ configure_nginx() {
         proxy_read_timeout 3600s;
     }
 
+    # AI review completions can run up to 120s upstream
+    location = /api/ai/review {
+        proxy_pass http://unix:/run/vyview-web/web.sock;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Client-Verify $ssl_client_verify;
+        proxy_set_header X-Client-DN $ssl_client_s_dn;
+        proxy_buffering off;
+        proxy_read_timeout 150s;
+    }
+
     # HTML, JSON API, and immutable static assets (gzip-enabled over HTTP/2)
     location / {
         proxy_pass http://unix:/run/vyview-web/web.sock;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Client-Verify $ssl_client_verify;
         proxy_set_header X-Client-DN $ssl_client_s_dn;
@@ -738,16 +769,13 @@ install_upgrade_persistence() {
       install -m 0755 "${BASH_SOURCE[0]}" "${CONFIG_PERSIST_DIR}/install.sh"
     fi
   else
-    # Piped via `curl ... | sudo bash`, so there is no file to copy. Refresh the saved copy: one kept
-    # from an older release would reject options the boot hook now passes.
-    local fetched="$TMPDIR/install.sh.persist"
-    if curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" -o "$fetched" 2>/dev/null &&
-      bash -n "$fetched" 2>/dev/null && installer_accepts_hook_options "$fetched"; then
-      install -m 0755 "$fetched" "${CONFIG_PERSIST_DIR}/install.sh"
-    elif [ -x "${CONFIG_PERSIST_DIR}/install.sh" ] && installer_accepts_hook_options "${CONFIG_PERSIST_DIR}/install.sh"; then
-      warn "Could not refresh ${CONFIG_PERSIST_DIR}/install.sh; keeping the existing copy."
+    # Piped via `curl ... | sudo bash`, so there is no local script file to copy.
+    # Never fetch and execute an unpinned branch as root; keep a verified existing
+    # persisted copy or ask the operator to re-run from a local verified install.sh.
+    if [ -x "${CONFIG_PERSIST_DIR}/install.sh" ] && installer_accepts_hook_options "${CONFIG_PERSIST_DIR}/install.sh"; then
+      warn "Running from stdin; keeping existing ${CONFIG_PERSIST_DIR}/install.sh for upgrade persistence."
     else
-      warn "Could not save a current install.sh in ${CONFIG_PERSIST_DIR}; vyview will not be reinstalled after an image upgrade. Re-run the installer from a local copy of install.sh to fix this."
+      warn "Could not save install.sh in ${CONFIG_PERSIST_DIR} when piped via stdin; re-run from a local verified copy of install.sh to enable automatic post-upgrade reinstall."
     fi
   fi
 
@@ -766,8 +794,8 @@ install_upgrade_persistence() {
   remove_bootup_hook
   cat >> "$BOOTUP_SCRIPT" <<EOF
 # BEGIN VYVIEW
-if [ ! -x ${BIN_PATH} ] && [ -x ${CONFIG_PERSIST_DIR}/install.sh ] && [ -x ${CONFIG_PERSIST_DIR}/vyview ]; then
-  ${CONFIG_PERSIST_DIR}/install.sh --local ${CONFIG_PERSIST_DIR}/vyview --auth ${AUTH_MODE} --interval ${INTERVAL}${speed_args}${update_args} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
+if [ ! -x "${BIN_PATH}" ] && [ -x "${CONFIG_PERSIST_DIR}/install.sh" ] && [ -x "${CONFIG_PERSIST_DIR}/vyview" ]; then
+  "${CONFIG_PERSIST_DIR}/install.sh" --local "${CONFIG_PERSIST_DIR}/vyview" --auth "${AUTH_MODE}" --interval "${INTERVAL}"${speed_args}${update_args} --no-persist >/var/log/vyview-boot-install.log 2>&1 || true
 fi
 # END VYVIEW
 EOF
@@ -780,7 +808,17 @@ main() {
   ddir="$(detect_data_dir)"
 
   run_user="vyos"
-  id -u "$run_user" >/dev/null 2>&1 || run_user="root"
+  if ! id -u "$run_user" >/dev/null 2>&1; then
+    run_user="vyview"
+    if ! id -u "$run_user" >/dev/null 2>&1; then
+      if command -v useradd >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin "$run_user" ||
+          die "Failed to create unprivileged system user '${run_user}'; refusing to run vyview.service as root."
+      else
+        die "Unprivileged user 'vyos' not found and useradd is unavailable; refusing to run vyview.service as root."
+      fi
+    fi
+  fi
   run_group="vyattacfg"
   getent group "$run_group" >/dev/null 2>&1 || run_group="$(id -gn "$run_user")"
 

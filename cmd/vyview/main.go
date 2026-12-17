@@ -181,7 +181,11 @@ func main() {
 	rootMux := http.NewServeMux()
 	rootMux.Handle("GET /metrics", metrics.Handler(ringStore, pc))
 	rootMux.Handle("/", uiHandler)
-	var handler http.Handler = rootMux
+	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		rootMux.ServeHTTP(w, r)
+	})
 
 	switch *authMode {
 	case "off":
@@ -204,6 +208,7 @@ func main() {
 			authCfg.OnSessionEnd = accounts.EndSession
 		}
 		mgr := auth.NewManager(authCfg)
+		mgr.StartReaper(ctx)
 		handler = mgr.Wrap(handler)
 		log.Printf("Authentication enabled: mode=%s trustProxy=%v", *authMode, *unixSock != "")
 	default:
@@ -221,10 +226,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("listen unix %s: %v", *unixSock, err)
 		}
-		// Allow reverse proxy (e.g. VyOS nginx / www-data) to connect to the local UNIX socket.
-		if err := os.Chmod(*unixSock, 0o666); err != nil {
+		// Restrict the local UNIX socket to owner + reverse-proxy group (never world-writable)
+		// and enforce SO_PEERCRED on Linux so untrusted local processes cannot forge proxy headers.
+		if err := os.Chmod(*unixSock, 0o660); err != nil {
 			log.Fatalf("chmod unix %s: %v", *unixSock, err)
 		}
+		ln = wrapUnixPeerCheck(ln)
 		defer os.Remove(*unixSock)
 	} else {
 		ln, err = net.Listen("tcp", *addr)
@@ -236,10 +243,13 @@ func main() {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
+		hub.Close()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutCtx)

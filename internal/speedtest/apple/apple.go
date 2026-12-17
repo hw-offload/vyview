@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
@@ -153,13 +154,15 @@ func (s *session) transport() *http.Transport {
 	}
 	tlsConfig.MinVersion = tls.VersionTLS13
 	t := &http.Transport{
-		DialContext:            (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		Proxy:                  nil,
+		DialContext:            netutil.SafeDialContext(&net.Dialer{Timeout: 10 * time.Second}, ""),
 		TLSClientConfig:        tlsConfig,
 		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
 		ForceAttemptHTTP2:      true,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 64 << 10,
-		HTTP2:                  &http.HTTP2Config{MaxReceiveBufferPerConnection: 64 << 20, MaxReceiveBufferPerStream: 32 << 20},
+		HTTP2:                  &http.HTTP2Config{MaxReceiveBufferPerConnection: 4 << 20, MaxReceiveBufferPerStream: 2 << 20},
 		Protocols:              new(http.Protocols),
 	}
 	t.Protocols.SetHTTP2(true)
@@ -306,6 +309,7 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 	defer tick.Stop()
 	probeTick := time.NewTicker(interval / probeRate)
 	defer probeTick.Stop()
+	probeSlots := make(chan struct{}, 4)
 	var perInterval, durations, averages, rpms []float64
 	var last uint64
 	lastAt := time.Now()
@@ -328,8 +332,22 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 				continue
 			}
 			self := loads[rand.IntN(len(loads))]
-			wg.Go(func() { probes.foreign(ctx, s) })
-			wg.Go(func() { probes.self(ctx, s, self) })
+			select {
+			case probeSlots <- struct{}{}:
+				wg.Go(func() {
+					defer func() { <-probeSlots }()
+					probes.foreign(ctx, s)
+				})
+			default:
+			}
+			select {
+			case probeSlots <- struct{}{}:
+				wg.Go(func() {
+					defer func() { <-probeSlots }()
+					probes.self(ctx, s, self)
+				})
+			default:
+			}
 		case <-tick.C:
 			at := time.Now()
 			now := total.Load()

@@ -385,15 +385,26 @@ func (s *Store) ProviderSpeedHistory(providers []string, limit int) map[string][
 func (s *Store) SpeedBaseline(limit int) (downBps, upBps float64, runs int) {
 	s.mu.RLock()
 	var down, up []float64
-	for i := len(s.speed) - 2; i >= 0 && len(down) < limit; i-- {
-		down = append(down, s.speed[i].DownBps)
-		up = append(up, s.speed[i].UpBps)
+	for i := len(s.speed) - 2; i >= 0 && (len(down) < limit || len(up) < limit); i-- {
+		if d := s.speed[i].DownBps; !math.IsNaN(d) && !math.IsInf(d, 0) && d > 0 && len(down) < limit {
+			down = append(down, d)
+		}
+		if u := s.speed[i].UpBps; !math.IsNaN(u) && !math.IsInf(u, 0) && u > 0 && len(up) < limit {
+			up = append(up, u)
+		}
 	}
 	s.mu.RUnlock()
-	if len(down) == 0 {
+	runs = max(len(down), len(up))
+	if runs == 0 {
 		return 0, 0, 0
 	}
-	return median(down), median(up), len(down)
+	if len(down) > 0 {
+		downBps = median(down)
+	}
+	if len(up) > 0 {
+		upBps = median(up)
+	}
+	return downBps, upBps, runs
 }
 
 func median(v []float64) float64 {

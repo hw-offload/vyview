@@ -1,6 +1,6 @@
 .palette-dialog {
   width: min(42rem, calc(100vw - 2rem));
-  max-height: 80vh;
+  max-height: min(80vh, calc(100dvh - 2rem));
   padding: 0;
   color: var(--text);
   background: var(--surface);

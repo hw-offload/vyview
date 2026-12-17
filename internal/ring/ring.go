@@ -2,6 +2,7 @@ package ring
 
 import (
 	"context"
+	"log"
 	"math"
 	"os"
 	"slices"
@@ -447,10 +448,21 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 			addAcc(s.minuteAcc, "iface:all:tx_bps", sumTxBps)
 		}
 	}
+	// Evict departed interfaces whose last sample fell outside the live RAM window.
+	if len(s.ifaces) > len(netSnap.Interfaces)+32 {
+		cutoff := ts.Add(-15 * time.Minute)
+		for name, ser := range s.ifaces {
+			if ser.lastTS.Before(cutoff) {
+				delete(s.ifaces, name)
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	if flushRF != nil && len(flushAggs) > 0 {
-		_ = flushRF.WriteT2Slot(flushSec, flushAggs)
+		if err := flushRF.WriteT2Slot(flushSec, flushAggs); err != nil {
+			log.Printf("vyview.ring: write T2 slot: %v", err)
+		}
 	}
 }
 
@@ -833,6 +845,9 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 				rxOut = append(rxOut, ramRX[i])
 				txOut = append(txOut, ramTX[i])
 			}
+		}
+		if name != "all" && ser == nil && len(tsOut) == 0 {
+			return ColumnarSeries{}, false
 		}
 		tsOut, rxOut, txOut = capTwoSeries(tsOut, rxOut, txOut, 900)
 		return ColumnarSeries{

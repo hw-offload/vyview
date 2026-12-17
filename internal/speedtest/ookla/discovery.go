@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 type rawEngineFields struct {
@@ -549,6 +551,8 @@ func fetchConfiguration(ctx context.Context, options discoveryOptions) (configur
 	}
 	parsed.RawQuery = query.Encode()
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.MaxResponseHeaderBytes = 64 << 10
 	defer transport.CloseIdleConnections()
 	pool := options.caPool
 	if pool == nil && options.CAPath != "" {
@@ -560,10 +564,11 @@ func fetchConfiguration(ctx context.Context, options discoveryOptions) (configur
 	if pool != nil {
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
 	}
+	dialer := &net.Dialer{Timeout: options.Timeout}
 	if options.SourceIP != nil {
-		dialer := &net.Dialer{Timeout: options.Timeout, LocalAddr: &net.TCPAddr{IP: options.SourceIP}}
-		transport.DialContext = dialer.DialContext
+		dialer.LocalAddr = &net.TCPAddr{IP: options.SourceIP}
 	}
+	transport.DialContext = netutil.SafeDialContext(dialer, "")
 	client := &http.Client{
 		Transport: transport, Timeout: options.Timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {

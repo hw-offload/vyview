@@ -8,7 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
+
+func fallocateFile(f *os.File, size int64) error {
+	return unix.Fallocate(int(f.Fd()), 0, 0, size)
+}
 
 // hasSpaceHeadroom verifies that allocating needBytes still leaves at least 20%
 // free space on the target partition (protecting VyOS image upgrades).

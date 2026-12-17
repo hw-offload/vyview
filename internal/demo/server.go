@@ -14,12 +14,15 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mihakralj/vyview/internal/aidiag"
@@ -33,8 +36,15 @@ import (
 var files embed.FS
 
 var (
-	assetVersion string
-	assetETags   map[string]string
+	assetVersion   string
+	assetETags     map[string]string
+	validMetricPat = regexp.MustCompile(`^[A-Za-z0-9:._-]{1,64}$`)
+)
+
+const (
+	maxSSEConnections = 64
+	maxSSERatePerMin  = 10
+	sseWriteDeadline  = 10 * time.Second
 )
 
 func init() {
@@ -124,11 +134,12 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		_, _ = w.Write(body)
 	}
 	providerError := func(w http.ResponseWriter, r *http.Request, err error) {
+		w.Header().Set("Cache-Control", "no-store")
 		if errors.Is(err, ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		log.Printf("read snapshot for %s: %v", r.URL.Path, err)
+		log.Printf("read snapshot for %q: %v", r.URL.Path, err)
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
 
@@ -295,7 +306,8 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		if rangeID == "" {
 			rangeID = "live"
 		}
-		if metric == "" || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+		if !validMetricPat.MatchString(metric) || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid series parameters", http.StatusBadRequest)
 			return
 		}
@@ -344,8 +356,9 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		if format == "" {
 			format = "csv"
 		}
-		if metric == "" || (format != "csv" && format != "json") ||
+		if !validMetricPat.MatchString(metric) || (format != "csv" && format != "json") ||
 			(rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid export parameters", http.StatusBadRequest)
 			return
 		}
@@ -358,7 +371,9 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		w.Header().Set("Cache-Control", "no-store")
 		if format == "json" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.json"`, safeName, rangeID))
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+				"filename": fmt.Sprintf("vyview-%s-%s.json", safeName, rangeID),
+			}))
 			_ = json.NewEncoder(w).Encode(data)
 			return
 		}
@@ -382,7 +397,9 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			return
 		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.csv"`, safeName, rangeID))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+			"filename": fmt.Sprintf("vyview-%s-%s.csv", safeName, rangeID),
+		}))
 		var hdr strings.Builder
 		hdr.WriteString("timestamp_utc")
 		for i, s := range col.Series {
@@ -412,10 +429,65 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		}
 	})
 
+	sseSlots := make(chan struct{}, maxSSEConnections)
+	var (
+		sseRateMu sync.Mutex
+		sseRates  = map[string][]time.Time{}
+	)
+	allowSSE := func(r *http.Request) bool {
+		key := auth.SessionKeyFromContext(r.Context())
+		if key == "" {
+			return true
+		}
+		now := time.Now()
+		cutoff := now.Add(-time.Minute)
+		sseRateMu.Lock()
+		defer sseRateMu.Unlock()
+		if len(sseRates) > 1024 {
+			for k, ts := range sseRates {
+				if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
+					delete(sseRates, k)
+				}
+			}
+		}
+		kept := sseRates[key][:0]
+		for _, ts := range sseRates[key] {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) >= maxSSERatePerMin {
+			sseRates[key] = kept
+			return false
+		}
+		sseRates[key] = append(kept, now)
+		return true
+	}
+
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		streamer, ok := provider.(StreamProvider)
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if !allowSSE(r) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "too many event streams", http.StatusTooManyRequests)
+			return
+		}
+		select {
+		case sseSlots <- struct{}{}:
+			defer func() { <-sseSlots }()
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "too many active event streams", http.StatusServiceUnavailable)
 			return
 		}
 		q := r.URL.Query()
@@ -424,7 +496,8 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			targetPath = "/"
 		}
 		if !strings.HasPrefix(targetPath, "/") || strings.Contains(targetPath, "..") ||
-			targetPath == "/events" || strings.HasPrefix(targetPath, "/assets/") || targetPath == "/settings" || targetPath == "/search" {
+			targetPath == "/events" || targetPath == "/ai-diagnostics" || strings.HasPrefix(targetPath, "/assets/") || targetPath == "/settings" || targetPath == "/search" {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid event stream path", http.StatusBadRequest)
 			return
 		}
@@ -432,6 +505,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		// Validate initial render before switching to SSE headers.
 		tmplName, viewData, badReq, err := buildView(r.Context(), targetPath, q)
 		if badReq != "" {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, badReq, http.StatusBadRequest)
 			return
 		}
@@ -441,9 +515,10 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store, no-cache")
 		w.Header().Set("X-Accel-Buffering", "no")
 		rc := http.NewResponseController(w)
+		flushDeadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteDeadline)) }
 
 		var lastFragHash [32]byte
 		var hasLastFrag bool
@@ -502,6 +577,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			}
 			lastFragHash = h
 			hasLastFrag = true
+			flushDeadline()
 			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", frag); err != nil {
 				return err
 			}
@@ -521,6 +597,7 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			if err != nil {
 				return err
 			}
+			flushDeadline()
 			if _, err := fmt.Fprintf(w, "event: tick\ndata: %s\n\n", payload); err != nil {
 				return err
 			}
@@ -557,11 +634,17 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			case <-r.Context().Done():
 				return
 			case <-keepalive.C:
+				flushDeadline()
 				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 					return
 				}
-				_ = rc.Flush()
-			case <-ticks:
+				if err := rc.Flush(); err != nil {
+					return
+				}
+			case _, ok := <-ticks:
+				if !ok {
+					return
+				}
 				if err := sendTick(); err != nil {
 					return
 				}

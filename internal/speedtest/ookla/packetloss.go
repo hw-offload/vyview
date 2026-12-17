@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 type lossSnapshot struct {
@@ -214,11 +216,11 @@ func startPacketLoss(ctx context.Context, server Server, sourceIP net.IP, timeou
 		return nil, errors.New("native control remote address is not TCP")
 	}
 	remoteUDP := &net.UDPAddr{IP: remoteTCP.IP, Port: remoteTCP.Port, Zone: remoteTCP.Zone}
-	dialer := net.Dialer{}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	if sourceIP != nil {
 		dialer.LocalAddr = &net.UDPAddr{IP: sourceIP}
 	}
-	udpConn, err := dialer.DialContext(ctx, "udp", remoteUDP.String())
+	udpConn, err := netutil.SafeDialContext(dialer, "udp")(ctx, "udp", remoteUDP.String())
 	if err != nil {
 		_ = control.Close()
 		return nil, err

@@ -857,3 +857,16 @@ func TestSpeedTesterSkipsDisabledProvidersWithoutMovingSlots(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestHoldUntilClampsUnboundedRetryAfter(t *testing.T) {
+	tester := NewSpeedTester([]speedtest.Provider{{Name: "cloudflare"}}, time.Hour)
+	now := time.Now()
+	farFuture := time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+	tester.mu.Lock()
+	tester.holdUntil(tester.Providers[0], farFuture)
+	due := tester.status.Due["cloudflare"]
+	tester.mu.Unlock()
+	if due.Sub(now) > 25*time.Hour {
+		t.Fatalf("unbounded Retry-After was not clamped: due in %v (%v)", due.Sub(now), due)
+	}
+}

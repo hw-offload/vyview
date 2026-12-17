@@ -126,3 +126,48 @@ func TestAnalyzeSecurityOpenConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeSecurityFlagsIPv6DefaultAcceptBehindIPv4DefaultDrop(t *testing.T) {
+	raw := `firewall {
+    ipv4 {
+        name WAN-LOCAL-V4 {
+            default-action drop
+        }
+    }
+    ipv6 {
+        name WAN-LOCAL-V6 {
+            default-action accept
+        }
+    }
+    zone LOCAL {
+        local-zone
+        from WAN {
+            firewall {
+                name WAN-LOCAL-V4
+                ipv6-name WAN-LOCAL-V6
+            }
+        }
+    }
+    zone WAN {
+        interface eth0
+    }
+}
+`
+	zones, _ := ExtractZones(Parse(raw))
+	var found bool
+	for _, z := range zones {
+		if z.Name == "LOCAL" {
+			for _, fp := range z.From {
+				if fp.FromZone == "WAN" {
+					found = true
+					if fp.Action == "drop" {
+						t.Fatalf("zone policy masked IPv6 default-action accept behind IPv4 drop: %+v", fp)
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing LOCAL <- WAN zone policy")
+	}
+}

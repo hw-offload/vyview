@@ -302,3 +302,23 @@ func TestOverviewQuietEventWindow(t *testing.T) {
 		t.Fatalf("quiet Overview: events = %+v, empty = %q, err = %v", o.Events, o.EventsEmpty, err)
 	}
 }
+
+func TestOverviewSlowJournalDoesNotWipeFreshSnapshot(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{Hostname: "fresh-router"}, collect.InterfaceSnapshot{})
+	p := NewProvider(store)
+	p.SampleInterval = 50 * time.Millisecond
+	p.ConfigRoot = nil
+	p.JournalCountFn = nil
+	p.JournalFn = func(context.Context, int, string, ...string) (logs.Snapshot, error) {
+		time.Sleep(150 * time.Millisecond) // slower than 2*SampleInterval
+		return logs.Snapshot{}, nil
+	}
+	o, err := p.Overview(context.Background(), "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.PromptHost != "fresh-router" {
+		t.Fatalf("slow journal wiped fresh snapshot: PromptHost=%q, want fresh-router", o.PromptHost)
+	}
+}

@@ -279,3 +279,91 @@ test('provider switches lead each row and save through the provider endpoint', a
   const results = await new AxeBuilder({ page }).include('#wan-bandwidth').analyze()
   expect(results.violations).toEqual([])
 })
+
+test('WAN throughput chart hides individual test dots beyond 24h while keeping stats and tooltips', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const t0 = Math.floor(Date.now() / 1000) - 7200
+  const windowByRange = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400, '90d': 90 * 86400 }
+  await page.route('**/api/series?*', (route) => {
+    const url = new URL(route.request().url())
+    const range = url.searchParams.get('range') || '24h'
+    route.fulfill({
+      json: {
+        metric: 'wan:speedtest',
+        range,
+        unit: 'bps',
+        mode: 'speed',
+        windowSec: windowByRange[range] || 86400,
+        timestamps: [t0, t0 + 3600, t0 + 7200],
+        values: [
+          [2.8e9, 3.0e9, 3.1e9], [2.4e9, 2.6e9, 2.7e9], [5, 5.5, 6], [2, 8, 4],
+          [5.4e9, null, 5.2e9], [4.6e9, null, 4.5e9], [5, null, 7], [2, null, 4],
+          [null, 4.9e9, null], [null, 4.1e9, null], [null, 6, null], [null, 8, null],
+        ],
+        series: [
+          { label: 'Download average', color: '--chart-rx', unit: 'bps', headline: true },
+          { label: 'Upload average', color: '--chart-tx', unit: 'bps', headline: true },
+          { label: 'Ping average', color: '--chart-10', unit: 'ms', scale: 'ms', headline: true },
+          { label: 'Jitter average', color: '--chart-11', unit: 'ms', scale: 'ms', headline: true },
+          { label: 'ookla download', color: '--chart-1', unit: 'bps', style: 'markers', legend: 'ookla' },
+          { label: 'ookla upload', color: '--chart-1', unit: 'bps', style: 'markers', legend: 'ookla' },
+          { label: 'ookla ping', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', legend: 'ookla' },
+          { label: 'ookla jitter', color: '--chart-1', unit: 'ms', scale: 'ms', style: 'markers', legend: 'ookla' },
+          { label: 'fast download', color: '--chart-2', unit: 'bps', style: 'markers', legend: 'fast' },
+          { label: 'fast upload', color: '--chart-2', unit: 'bps', style: 'markers', legend: 'fast' },
+          { label: 'fast ping', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', legend: 'fast' },
+          { label: 'fast jitter', color: '--chart-2', unit: 'ms', scale: 'ms', style: 'markers', legend: 'fast' },
+        ],
+      },
+    })
+  })
+
+  const probeDots = async (range) => {
+    await page.goto(`/test/wan-bandwidth?tab=bandwidth&range=${range}`)
+    const chart = page.locator('#bandwidth-chart')
+    await expect(chart.locator('.vy-stat-note').nth(0)).toContainText('best 5.40 Gb/s · ookla')
+    await expect(chart.locator('.vy-stat-note').nth(1)).toContainText('best 4.60 Gb/s · ookla')
+    const result = await chart.evaluate(async (el) => {
+      const u = el._uplot
+      const markerShows = el._markers.map((isMarker, i) => (isMarker ? u.series[i + 1].show : null)).filter((v) => v !== null)
+      const draw = async () => {
+        u.setData(el._data)
+        await new Promise(requestAnimationFrame)
+        return u.ctx.canvas.toDataURL()
+      }
+      const before = await draw()
+      const idx = el._data[5].findIndex((v) => v != null)
+      const saved = el._data[5][idx]
+      el._data[5][idx] = 1.2e9
+      const after = await draw()
+      el._data[5][idx] = saved
+      await draw()
+      return {
+        markerShows,
+        maxY: u.scales.y.max,
+        providerDotsChangePlot: before !== after,
+      }
+    })
+    return result
+  }
+
+  const day = await probeDots('24h')
+  expect(day.markerShows).toEqual([true, true, true, true])
+  expect(day.maxY).toBe(6e9)
+  expect(day.providerDotsChangePlot).toBe(true)
+
+  for (const range of ['7d', '30d', '90d']) {
+    const wide = await probeDots(range)
+    expect(wide.markerShows, range).toEqual([false, false, false, false])
+    expect(wide.maxY, range).toBe(4e9)
+    expect(wide.providerDotsChangePlot, range).toBe(false)
+  }
+
+  // Hover tooltip still names the provider test on 90d even without dots.
+  const chart = page.locator('#bandwidth-chart')
+  const over = chart.locator('.u-over')
+  await over.scrollIntoViewIfNeeded()
+  const box = await over.boundingBox()
+  await page.mouse.move(box.x + box.width - 10, box.y + box.height / 2)
+  await expect(chart.locator('.vy-chart-tip')).toContainText('ookla test: 5.40 Gb/s down · 4.60 Gb/s up')
+})

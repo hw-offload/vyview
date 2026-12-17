@@ -59,10 +59,10 @@ func ParseChronySources(raw []byte) []NTPSource {
 		if rx, err := strconv.ParseInt(f[6], 10, 64); err == nil && rx >= 0 && rx != math.MaxUint32 {
 			s.LastRxSec = rx
 		}
-		if v, err := strconv.ParseFloat(f[7], 64); err == nil {
+		if v, err := strconv.ParseFloat(f[7], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			s.OffsetMs = v * 1000
 		}
-		if v, err := strconv.ParseFloat(f[9], 64); err == nil {
+		if v, err := strconv.ParseFloat(f[9], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			s.ErrorMs = v * 1000
 		}
 		out = append(out, s)

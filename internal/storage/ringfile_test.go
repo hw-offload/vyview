@@ -153,3 +153,42 @@ func TestReadRangeSeamKeepsEachMinuteOnce(t *testing.T) {
 		t.Fatalf("minutes = %v, rollup avg = %v", minutes, got[0].Avg)
 	}
 }
+
+func TestRecoverPreservesHistoryWhenSlot0TornOnWrap(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "vyview.ring")
+	rf, err := Open(Options{Path: p, Profile: ProfileLean, T2Slots: 8, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Minute)
+	// Write 9 slots into an 8-slot ring so slot 0 wraps around.
+	for m := 0; m < 9; m++ {
+		if err := rf.WriteT2Slot(base.Add(time.Duration(m)*time.Minute).Unix(), map[string]Aggregate{
+			"k": {Min: 1, Avg: float32(m + 1), Max: 1, P95: 1, Valid: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t2Off := int64(rf.sb.t2.offset)
+	_ = rf.Close()
+
+	// Simulate a torn write on slot 0 during wrap-around (valid magic, corrupt payload CRC).
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte{0xFF, 0xFF, 0xFF, 0xFF}, t2Off+16); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	rf2, err := Open(Options{Path: p, Profile: ProfileLean, SkipSpaceCheck: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rf2.Close()
+	pts := rf2.ReadRange([]string{"k"}, base.Add(-time.Hour), base.Add(time.Hour), 0)["k"]
+	if len(pts) < 7 {
+		t.Fatalf("torn slot 0 wiped ring history: got %d points, want >= 7", len(pts))
+	}
+}

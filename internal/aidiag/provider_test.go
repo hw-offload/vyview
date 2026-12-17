@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,5 +99,15 @@ func TestCompletionCancellation(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(time.Second):
 		t.Fatal("upstream request context was not cancelled")
+	}
+}
+
+func TestResolveNormalizesUppercaseScheme(t *testing.T) {
+	c, err := (Connection{Provider: "custom", Endpoint: "HTTPS://Example.Invalid/v1/"}).resolve()
+	if err != nil {
+		t.Fatalf("uppercase HTTPS scheme rejected: %v", err)
+	}
+	if !strings.HasPrefix(c.Endpoint, "https://") {
+		t.Fatalf("endpoint scheme not normalized: %q", c.Endpoint)
 	}
 }

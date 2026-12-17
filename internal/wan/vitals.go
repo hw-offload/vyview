@@ -101,14 +101,22 @@ func (s *Service) Vitals(ctx context.Context) Vitals {
 	s.mu.Unlock()
 
 	// A closed browser tab must not abort the shared collection.
+	// Always clear s.inflight and close ch in defer so a panic never wedges future callers.
+	var v Vitals
+	completed := false
+	defer func() {
+		s.mu.Lock()
+		if completed {
+			s.cached, s.cachedAt = v, time.Now()
+		}
+		s.inflight = nil
+		s.mu.Unlock()
+		close(ch)
+	}()
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), collectTimeout)
-	v := s.collect(cctx)
+	v = s.collect(cctx)
 	cancel()
-
-	s.mu.Lock()
-	s.cached, s.cachedAt, s.inflight = v, time.Now(), nil
-	s.mu.Unlock()
-	close(ch)
+	completed = true
 	v.Speed = s.Speed.Status()
 	return v
 }

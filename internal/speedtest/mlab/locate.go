@@ -17,6 +17,7 @@ import (
 
 	v2 "github.com/m-lab/locate/api/v2"
 	"github.com/m-lab/ndt7-client-go"
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 const maxLocateResponseBytes = 1 << 19
@@ -99,15 +100,18 @@ func newLocateHTTPTransport(ipVersion string, sourceIP netip.Addr) *http.Transpo
 			ExpectContinueTimeout: 1 * time.Second,
 		}
 	}
+	transport.Proxy = nil
+	transport.MaxResponseHeaderBytes = 64 << 10
+	transport.ResponseHeaderTimeout = 15 * time.Second
 	dialer := &net.Dialer{
-		Timeout:   30 * time.Second,
+		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
 	if sourceIP.IsValid() {
 		dialer.LocalAddr = &net.TCPAddr{IP: net.IP(sourceIP.Unmap().AsSlice())}
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return dialer.DialContext(ctx, dialNetwork(ipVersion, sourceIP, network), address)
+		return netutil.SafeDialContext(dialer, dialNetwork(ipVersion, sourceIP, network))(ctx, network, address)
 	}
 	return transport
 }

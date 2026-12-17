@@ -414,6 +414,7 @@ func VerifyUnixPassword(ctx context.Context, username, password string) error {
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, UnixChkpwdPath, username, "nonull")
+	cmd.WaitDelay = 500 * time.Millisecond
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/sbin:/sbin:/usr/bin:/bin"}
 	cmd.Stdin = bytes.NewReader(append([]byte(password), 0))
 	cmd.Stdout = io.Discard
@@ -457,11 +458,16 @@ func isSafeIfaceName(name string) bool {
 	return true
 }
 
+// ErrOutputTruncated reports that an allowlisted subprocess wrote more than
+// maxOutputBytes to stdout and was stopped cleanly rather than blocking.
+var ErrOutputTruncated = errors.New("command output exceeded limit")
+
 func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, error) {
 	runCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.WaitDelay = 500 * time.Millisecond
 	cmd.Env = []string{"LANG=C", "LC_ALL=C", "PATH=/usr/bin:/bin"}
 
 	stdout, err := cmd.StdoutPipe()
@@ -474,10 +480,20 @@ func runAllowlisted(ctx context.Context, bin string, args []string) ([]byte, err
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	out, readErr := io.ReadAll(io.LimitReader(stdout, maxOutputBytes))
+	out, readErr := io.ReadAll(io.LimitReader(stdout, maxOutputBytes+1))
+	truncated := len(out) > maxOutputBytes
+	if truncated {
+		out = out[:maxOutputBytes]
+		// Stop the child and close stdout before Wait so it cannot deadlock on a full pipe.
+		cancel()
+		_ = stdout.Close()
+	}
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return nil, readErr
+	}
+	if truncated {
+		return out, fmt.Errorf("%s: %w", bin, ErrOutputTruncated)
 	}
 	if waitErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {

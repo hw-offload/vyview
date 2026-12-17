@@ -44,17 +44,27 @@ func kernelDefaultGateways() ([]netip.Addr, error) {
 
 // pingTargetAllowed admits only the current default gateways and vyview's fixed
 // upstream anchor, so the probe's raw socket cannot be aimed anywhere else.
+// When a gateway or target carries an IPv6 zone ID, both zones must match
+// strictly so callers cannot steer probes to arbitrary interfaces or bypass
+// rate limiting with fabricated zone suffixes.
 func pingTargetAllowed(target netip.Addr, gateways []netip.Addr) bool {
-	if target == netip.MustParseAddr(diag.DefaultUpstream) {
+	if target.Zone() == "" && target == netip.MustParseAddr(diag.DefaultUpstream) {
 		return true
 	}
 	for _, gw := range gateways {
-		if gw.WithZone("") == target.WithZone("") {
+		if target == gw {
+			return true
+		}
+		// Allow an unzoned link-local gateway match only if the kernel gateway
+		// itself had no zone recorded and the target also has no zone.
+		if target.Zone() == "" && gw.Zone() == "" && gw == target {
 			return true
 		}
 	}
 	return false
 }
+
+const maxPingLimiterEntries = 128
 
 type pingLimiter struct {
 	mu   sync.Mutex
@@ -62,15 +72,26 @@ type pingLimiter struct {
 }
 
 func (l *pingLimiter) allow(target netip.Addr, now time.Time) bool {
+	key := target.WithZone("")
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.last == nil {
 		l.last = map[netip.Addr]time.Time{}
 	}
-	if last, ok := l.last[target]; ok && now.Sub(last) < pingMinGap {
+	if last, ok := l.last[key]; ok && now.Sub(last) < pingMinGap {
 		return false
 	}
-	l.last[target] = now
+	if len(l.last) >= maxPingLimiterEntries {
+		for k, ts := range l.last {
+			if now.Sub(ts) >= pingMinGap {
+				delete(l.last, k)
+			}
+		}
+		if len(l.last) >= maxPingLimiterEntries {
+			return false
+		}
+	}
+	l.last[key] = now
 	return true
 }
 

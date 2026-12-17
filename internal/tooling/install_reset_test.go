@@ -148,3 +148,42 @@ func TestInstallerUnitsLogAsVyview(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallerRejectsUnsafeIntervalAndDataDir(t *testing.T) {
+	for _, args := range [][]string{
+		{"--interval", "1s;id"},
+		{"--data-dir", "/tmp/bad dir"},
+		{"--data-dir", "relative/path"},
+	} {
+		out, _, err := runInstaller(t, false, args...)
+		if err == nil {
+			t.Errorf("installer accepted unsafe args %v:\n%s", args, out)
+		}
+	}
+}
+
+func TestInstallerHardeningContracts(t *testing.T) {
+	scriptBytes, err := os.ReadFile(filepath.Join("..", "..", "scripts", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(scriptBytes)
+	if strings.Contains(s, "proxy_set_header Host $host;") {
+		t.Error("nginx snippet uses $host instead of $http_host, breaking non-443 same-origin checks")
+	}
+	if strings.Contains(s, "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;") {
+		t.Error("nginx snippet uses $proxy_add_x_forwarded_for, allowing client IP spoofing")
+	}
+	if !strings.Contains(s, "location = /api/ai/review") {
+		t.Error("nginx snippet lacks dedicated timeout location for /api/ai/review")
+	}
+	if strings.Contains(s, `run_user="root"`) {
+		t.Error("installer silently falls back to User=root for vyview.service")
+	}
+	if strings.Contains(s, `skipping checksum verification`) {
+		t.Error("installer fails open on missing SHA256SUMS entries")
+	}
+	if strings.Contains(s, `RuntimeDirectoryMode=0755`) {
+		t.Error("vyview-web runtime directory is world-traversable (0755)")
+	}
+}

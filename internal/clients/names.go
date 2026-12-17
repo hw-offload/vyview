@@ -159,19 +159,25 @@ func parseKeaCSV(r io.Reader, nowUnix int64, nm *NameMap) {
 		if idxAddr >= len(rec) || idxHost >= len(rec) {
 			continue
 		}
+		ip := strings.TrimSpace(rec[idxAddr])
+		active := true
 		if idxState >= 0 && idxState < len(rec) && rec[idxState] != "" && rec[idxState] != "0" {
-			continue
+			active = false
 		}
-		if idxExp >= 0 && idxExp < len(rec) && rec[idxExp] != "" {
-			if exp, err := strconv.ParseInt(rec[idxExp], 10, 64); err == nil && exp > 0 && exp < nowUnix {
-				continue
+		if active && idxExp >= 0 && idxExp < len(rec) && rec[idxExp] != "" {
+			if exp, err := strconv.ParseInt(rec[idxExp], 10, 64); err == nil && (exp <= 0 || exp < nowUnix) {
+				active = false
 			}
+		}
+		if !active {
+			delete(nm.ByIP, ip)
+			continue
 		}
 		var mac string
 		if idxHW >= 0 && idxHW < len(rec) {
 			mac = rec[idxHW]
 		}
-		nm.set(rec[idxAddr], mac, rec[idxHost], "Kea DHCP")
+		nm.set(ip, mac, rec[idxHost], "Kea DHCP")
 	}
 }
 

@@ -95,8 +95,15 @@ func speedResult(provider string, final output.Instrumentation, ok bool, err err
 	res.Status, res.StopReason = final.Status, final.StopReason
 	res.DownBps, res.UpBps, res.LatencyMs = value(final.DownloadBPS), value(final.UploadBPS), value(final.LatencyMS)
 	res.JitterMs = value(final.JitterMS)
-	res.DownBytes, res.UpBytes = int64(count(final.DownloadBytes)), int64(count(final.UploadBytes))
+	res.DownBytes, res.UpBytes = clampInt64(count(final.DownloadBytes)), clampInt64(count(final.UploadBytes))
 	return res
+}
+
+func clampInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }
 
 func value(p *float64) float64 {
@@ -183,8 +190,9 @@ type SpeedTester struct {
 	// applies them; an error leaves the set unchanged. Nil keeps it in memory.
 	Persist func(disabled []string) error
 
-	mu       sync.Mutex
-	disabled map[string]bool
+	mu        sync.Mutex
+	persistMu sync.Mutex // serializes Persist disk I/O outside mu so Status() never stalls on fsync
+	disabled  map[string]bool
 	status   SpeedStatus
 	kick     chan struct{}
 	manual   chan string
@@ -321,12 +329,16 @@ func (t *SpeedTester) SetEnabled(name string, on bool) error {
 	if t == nil {
 		return ErrSpeedTestsOff
 	}
+	t.persistMu.Lock()
+	defer t.persistMu.Unlock()
+
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if !slices.ContainsFunc(t.Providers, func(p speedtest.Provider) bool { return p.Name == name }) {
+		t.mu.Unlock()
 		return ErrUnknownProvider
 	}
 	if t.disabled[name] == !on {
+		t.mu.Unlock()
 		return nil
 	}
 	next := maps.Clone(t.disabled)
@@ -338,15 +350,21 @@ func (t *SpeedTester) SetEnabled(name string, on bool) error {
 	} else {
 		next[name] = true
 	}
-	if t.Persist != nil {
-		if err := t.Persist(slices.Sorted(maps.Keys(next))); err != nil {
+	persist := t.Persist
+	t.mu.Unlock()
+
+	if persist != nil {
+		if err := persist(slices.Sorted(maps.Keys(next))); err != nil {
 			return err
 		}
 	}
+
+	t.mu.Lock()
 	t.disabled = next
 	if !on {
 		t.initial = slices.DeleteFunc(t.initial, func(p speedtest.Provider) bool { return p.Name == name })
 	}
+	t.mu.Unlock()
 	return nil
 }
 
@@ -577,6 +595,10 @@ func (t *SpeedTester) Run(ctx context.Context) {
 				// The manual run was the last provider the sweep still needed.
 				next = t.notBeforeDue(SlotAt(later(next, time.Now().Add(InitialCooldown)), t.Interval))
 				log.Printf("WAN speed tests: initial sweep finished; one every %s from %s", t.Interval, next.UTC().Format("15:04 UTC"))
+			} else if t.Status().Offline != "" {
+				// Re-check connectivity on the short offline retry cadence rather than
+				// staying trapped in Offline until the next hourly slot.
+				next = time.Now().Add(t.retry())
 			}
 			continue
 		}
@@ -654,10 +676,17 @@ func retryAfterUntil(err error, now time.Time) (time.Time, bool) {
 	return retry.RetryAfterUntil(now)
 }
 
+// maxRetryAfter caps server-supplied Retry-After windows so a hostile or
+// misconfigured remote response cannot permanently wedge a provider or group.
+const maxRetryAfter = 24 * time.Hour
+
 // holdUntil keeps p, and every provider sharing its limitGroup, from
 // running before until, as a server's Retry-After asks. Other providers keep
 // their turns. t.mu is held.
 func (t *SpeedTester) holdUntil(p speedtest.Provider, until time.Time) {
+	if capTime := time.Now().Add(maxRetryAfter); until.After(capTime) {
+		until = capTime
+	}
 	group := limitGroup(p)
 	for _, q := range t.Providers {
 		if q.Name != p.Name && (group == "" || limitGroup(q) != group) {

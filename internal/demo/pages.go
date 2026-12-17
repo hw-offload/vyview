@@ -764,6 +764,15 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			v.Records = append(v.Records, RecordView{Record: record, Href: href, SparkPath: sparkline(record.Spark), UnderlayLink: underlayLink, CountersHref: countersHref, TXLine: txLine, TXArea: txArea, RXLine: rxLine, RXArea: rxArea})
 		}
 	}
+	slices.SortStableFunc(v.Records, func(a, b RecordView) int {
+		switch v.Sort {
+		case "name":
+			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		case "status":
+			return strings.Compare(a.Status, b.Status)
+		}
+		return 0
+	})
 	grouped := page.Path == "/interfaces" && v.ViewMode == "hierarchy" ||
 		page.Path != "/interfaces" && slices.ContainsFunc(v.Records, func(r RecordView) bool { return r.Group != "" })
 	if grouped {
@@ -819,15 +828,6 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			}
 		}
 	}
-	slices.SortStableFunc(v.Records, func(a, b RecordView) int {
-		switch v.Sort {
-		case "name":
-			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-		case "status":
-			return strings.Compare(a.Status, b.Status)
-		}
-		return 0
-	})
 	if page.Path == "/settings" {
 		if !shared.Live {
 			for _, candidate := range []string{"normal", "warning", "unavailable"} {

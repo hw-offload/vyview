@@ -1,7 +1,6 @@
 package waveform
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 	shared "github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
@@ -172,19 +172,18 @@ func (c config) httpClient() (*http.Client, error) {
 	}
 
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, address)
-		},
-		DisableCompression:    true,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   32,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   c.requestTimeout,
-		ResponseHeaderTimeout: c.requestTimeout,
-		ExpectContinueTimeout: time.Second,
-		TLSClientConfig:       tlsConfig,
+		Proxy:                  nil,
+		DialContext:            netutil.SafeDialContext(dialer, network),
+		DisableCompression:     true,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           64,
+		MaxIdleConnsPerHost:    32,
+		MaxResponseHeaderBytes: 64 << 10,
+		IdleConnTimeout:        90 * time.Second,
+		TLSHandshakeTimeout:    c.requestTimeout,
+		ResponseHeaderTimeout:  c.requestTimeout,
+		ExpectContinueTimeout:  time.Second,
+		TLSClientConfig:        tlsConfig,
 	}
 	return &http.Client{
 		Transport: transport,

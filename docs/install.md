@@ -46,6 +46,8 @@ save
 exit
 ```
 
+To bind `service https` to a custom port, a specific LAN address, or a custom self-signed certificate, see [§14](#14-custom-port-and-self-signed-certificate).
+
 ---
 
 ## 3. Quick Install
@@ -171,6 +173,7 @@ The generated unit files are described in [Deployment & Packaging](architecture/
 - HTTP/2 is enabled with `http2 on;` on Nginx 1.25.1 or newer. On older versions, `http2` is appended to `listen ... ssl;` lines.
 - The installer runs `nginx -t`. If the test fails, it restores both files, removes the snippet and aborts. If the test passes, it reloads Nginx when the service is active.
 - If no `nginx` binary exists, the installer warns and skips this step.
+- To serve the dashboard on a custom port or with a custom self-signed certificate, see [§14](#14-custom-port-and-self-signed-certificate).
 
 ### 5.5 Image-Upgrade Boot Hook
 
@@ -189,7 +192,7 @@ The hook writes its output to `/var/log/vyview-boot-install.log`. It reinstalls 
 
 ## 6. Open the Dashboard and Sign In
 
-1. Browse to `https://<router-address>/`, using an address on which `service https` listens. Expect a certificate warning if the router uses a self-signed certificate.
+1. Browse to `https://<router-address>/` (or `https://<router-address>:<port>/` when using a custom port; see [§14](#14-custom-port-and-self-signed-certificate)), using an address on which `service https` listens. Expect a certificate warning if the router uses a self-signed certificate.
 2. In `vyos` mode, vyview redirects unauthenticated browsers to `/login`.
 3. Sign in with your operator or administrator account. The `vyview-probe` helper checks the password of the local account with `unix_chkpwd`. It accepts members of the `vyattacfg`, `vyattaop`, `sudo` or `adm` groups.
 4. **Keep me signed in on this browser** is selected by default. Only a session token is remembered, not your password. The banner shows your username and a **Sign out** icon.
@@ -479,3 +482,39 @@ ChatGPT account sign-in on **AI Diagnostics** works without extra setup once the
 | `-ai-gemini-project <id>` | none | Google Cloud project ID that pays for Gemini requests. |
 
 Keep the client JSON readable only by the vyview user. See the [page contract](ui/pages/19-ai-diagnostics.md#implemented-account-sign-in) for the sign-in flow.
+
+---
+
+## 14. Custom Port and Self-Signed Certificate
+
+vyview does not terminate TLS or open a public TCP listener itself. In a router install, `vyview.service` listens only on `/run/vyview-web/web.sock`, and VyOS `service https` (Nginx) handles the listening IP, port, and TLS certificate. Configuring both in VyOS keeps them in `/config/config.boot` so they survive commits and image upgrades.
+
+1. **Self-signed certificate:** If no certificate is configured under `service https`, VyOS generates and uses a self-signed certificate automatically. To create your own named self-signed certificate in VyOS PKI (for example, with custom subject/SANs), run in operational mode:
+
+   ```sh
+   generate pki certificate self-signed install vyview-cert
+   ```
+
+2. **Port, listen address, and certificate:** In configuration mode, set your chosen port, restrict listening to a LAN or management address, and attach the certificate:
+
+   ```sh
+   configure
+   set service https port 8443
+   set service https listen-address <router-lan-ip>
+   set service https certificates certificate vyview-cert   # omit to use VyOS's default self-signed cert
+   # Optional: restrict allowed client subnets
+   set service https allow-client address <lan-subnet-cidr>
+   commit
+   save
+   exit
+   ```
+
+   If your router enforces a `local` or input firewall policy, allow TCP `8443` from your LAN or management subnet and keep it blocked from WAN.
+
+3. **Install or keep vyview:** No extra installer options are required. Because `scripts/install.sh` adds `include snippets/vyview.conf;` to `/usr/share/vyos/templates/https/nginx.default.j2`, subsequent `service https` commits regenerate Nginx's configuration while keeping vyview wired in. The snippet forwards `Host $http_host` and `X-Forwarded-Proto $scheme`, so non-443 ports and HTTPS login redirects work without changes.
+
+4. **Verify:** Open `https://<router-lan-ip>:8443/` in a browser (accepting the self-signed certificate warning), or check from a LAN host:
+
+   ```sh
+   curl -k -s -o /dev/null -w '%{http_code}\n' https://<router-lan-ip>:8443/login
+   ```

@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -224,5 +225,49 @@ func TestTopbarShowsBuildAndNewerRelease(t *testing.T) {
 	}
 	if bar := topbar("/"); !strings.Contains(bar, `class="version-chip"`) || !strings.Contains(bar, ">"+release.Version+"<") {
 		t.Errorf("default handler omits the running build %q:\n%s", release.Version, bar)
+	}
+}
+
+type fakeExportProvider struct{ Fixtures }
+
+func (fakeExportProvider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	return map[string]any{"metric": metric, "range": rangeID}, true
+}
+func (fakeExportProvider) LatestTick(context.Context) (any, bool) { return nil, false }
+
+func TestExportRejectsContentDispositionInjection(t *testing.T) {
+	h, err := HandlerWithOptions(fakeExportProvider{}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", `/api/export?metric=iface:eth0%22%3Bfilename=%22evil.exe&format=json`, nil)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe export metric returned %d (Content-Disposition=%q), want 400", rec.Code, rec.Header().Get("Content-Disposition"))
+	}
+}
+
+func TestGroupedPageSortsRecordsInsideGroups(t *testing.T) {
+	page := Page{
+		Path:  "/firewall",
+		Title: "Firewall",
+		Sections: []Section{{
+			ID: "rules", Title: "Rules", Columns: []string{"Action"},
+			Records: []Record{
+				{ID: "r1", Name: "z-rule", Group: "WAN-IN", Status: "ok", Values: []string{"drop"}},
+				{ID: "r2", Name: "a-rule", Group: "WAN-IN", Status: "ok", Values: []string{"accept"}},
+			},
+		}},
+	}
+	v, err := pageView(page, Shell{}, url.Values{"sort": {"name"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.RecordGroups) != 1 || len(v.RecordGroups[0].Records) != 2 {
+		t.Fatalf("unexpected groups: %+v", v.RecordGroups)
+	}
+	if v.RecordGroups[0].Records[0].Name != "a-rule" {
+		t.Fatalf("grouped records not sorted: got %q before %q", v.RecordGroups[0].Records[0].Name, v.RecordGroups[0].Records[1].Name)
 	}
 }
