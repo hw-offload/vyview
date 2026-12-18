@@ -430,6 +430,37 @@
           </svg>
         </div>
       </section>{{end}}
+      {{if .ShowNetMap}}{{with .NetMap}}<section class="card analytics netmap-card" aria-labelledby="netmap-title" data-netmap>
+        <div class="card-heading">
+          <h2 id="netmap-title">{{.Title}}</h2><span class="source">{{.Summary}}</span>
+          <div class="netmap-tools" hidden><button type="button" data-netmap-zoom="out" aria-label="Zoom out">−</button><button
+              type="button" data-netmap-zoom="in" aria-label="Zoom in">+</button><button type="button" data-netmap-zoom="fit">Fit</button></div>
+        </div>
+        <div class="netmap-box">
+          <svg class="netmap" viewBox="{{.ViewBox}}" data-home="{{.ViewBox}}" role="group" aria-labelledby="netmap-title" aria-describedby="netmap-desc">
+            <desc id="netmap-desc">{{.Description}}</desc>
+            <g class="netmap-rings">{{range .Rings}}<circle class="netmap-ring{{if .Beyond}} netmap-ring-beyond{{end}}" r="{{.R}}"></circle><text
+                class="netmap-ring-label" x="6" y="{{.LabelY}}">{{.Label}}</text>{{end}}</g>
+            <g class="netmap-edges">{{range .Edges}}<line class="netmap-edge netmap-edge-{{.Kind}}" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}"></line>{{end}}</g>
+            {{range .Nodes}}<g class="netmap-node netmap-{{.Kind}} netmap-via-{{.Edge}}" data-node="{{.ID}}" data-facts="{{.Tooltip}}"{{if .Href}} data-href="{{.Href}}"{{end}} tabindex="0" role="button" aria-label="{{.Name}} {{.Addr}}">
+              <title>{{.Tooltip}}</title>
+              {{if eq .Kind "host"}}<circle class="netmap-shape" cx="{{.X}}" cy="{{.Y}}" r="{{.Size}}"></circle>{{else}}<rect class="netmap-shape" x="{{.ShapeX}}" y="{{.ShapeY}}" width="{{.ShapeW}}" height="{{.ShapeH}}"{{if .ShapeRX}} rx="{{.ShapeRX}}"{{end}}></rect>{{end}}
+              {{if .Label.Radial}}<g transform="{{.Label.Transform}}"><text class="netmap-name" x="{{.Label.X}}" y="{{.Label.Y1}}" text-anchor="{{.Label.Anchor}}">{{.Name}}</text> <text
+                  class="netmap-addr mono" x="{{.Label.X}}" y="{{.Label.Y2}}" text-anchor="{{.Label.Anchor}}">{{.Addr}}</text></g>{{else}}<text
+                class="netmap-name" x="{{.Label.X}}" y="{{.Label.Y1}}" text-anchor="{{.Label.Anchor}}">{{.Name}}</text> <text
+                class="netmap-addr mono" x="{{.Label.X}}" y="{{.Label.Y2}}" text-anchor="{{.Label.Anchor}}">{{.Addr}}</text>{{end}}
+            </g>{{end}}
+          </svg>
+        </div>
+        <ul class="netmap-legend">
+          <li><svg aria-hidden="true" width="14" height="14"><rect class="netmap-key-shape" x="2" y="2" width="10" height="10"></rect></svg>router or gateway</li>
+          <li><svg aria-hidden="true" width="14" height="14"><circle class="netmap-key-shape" cx="7" cy="7" r="5"></circle></svg>host</li>
+          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-known" x1="1" y1="7" x2="27" y2="7"></line></svg>known hop</li>
+          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-tunnel" x1="1" y1="7" x2="27" y2="7"></line></svg>tunnel (WireGuard, IPsec)</li>
+          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-unknown" x1="1" y1="7" x2="27" y2="7"></line></svg>hop count unknown (BGP, unreachable OSPF)</li>
+        </ul>
+        <div class="netmap-detail" data-netmap-detail aria-live="polite"><p class="netmap-hint">Hover a node for details. Click, tap or press Enter to keep them here.</p></div>
+      </section>{{end}}{{end}}
       {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">

@@ -3844,6 +3844,210 @@ a.bw-name:hover {
   outline: none;
 }
 
+.netmap-card .card-heading {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.netmap-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.netmap-tools[hidden] {
+  display: none;
+}
+
+.netmap-tools button {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.netmap-tools button:hover,
+.netmap-tools button:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.netmap-box {
+  height: clamp(320px, 62vh, 640px);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+
+.netmap-box.dragging {
+  cursor: grabbing;
+}
+
+.netmap {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  user-select: none;
+}
+
+.netmap .mono {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.netmap text {
+  pointer-events: none;
+}
+
+.netmap-ring {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.netmap-ring-beyond {
+  stroke-dasharray: 6 6;
+}
+
+.netmap-ring-label {
+  fill: var(--text-muted);
+  font-size: 12px;
+}
+
+.netmap-edge {
+  stroke: var(--ok);
+  stroke-width: 1.6;
+  stroke-opacity: 0.85;
+}
+
+.netmap-edge-tunnel {
+  stroke: var(--chart-2);
+  stroke-width: 2.5;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+
+.netmap-edge-unknown {
+  stroke: var(--info);
+  stroke-dasharray: 6 5;
+}
+
+.netmap-shape,
+.netmap-key-shape {
+  fill: var(--surface);
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+
+.netmap-via-tunnel .netmap-shape {
+  stroke: var(--chart-2);
+}
+
+.netmap-via-unknown .netmap-shape {
+  stroke: var(--info);
+  stroke-dasharray: 4 3;
+}
+
+.netmap-self .netmap-shape {
+  fill: var(--surface-2);
+  stroke-width: 2.5;
+}
+
+.netmap-node {
+  cursor: pointer;
+}
+
+.netmap-node:focus {
+  outline: none;
+}
+
+.netmap-node:focus-visible .netmap-shape,
+.netmap-node.selected .netmap-shape {
+  stroke: var(--accent);
+  stroke-width: 3.5;
+}
+
+.netmap-name,
+.netmap-addr {
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.netmap-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.netmap-addr {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.netmap-self .netmap-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.netmap-self .netmap-addr {
+  font-size: 10px;
+}
+
+.netmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--type-small, 12px);
+}
+
+.netmap-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.netmap-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.netmap-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.netmap-detail dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+}
+
+.netmap-detail dt {
+  color: var(--text-muted);
+}
+
+.netmap-detail dd {
+  margin: 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
 .datastore-facts {
   margin: 0 0 12px;
 }

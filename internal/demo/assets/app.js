@@ -518,6 +518,172 @@ if (document.querySelector('#log-sources')) {
   pollCounts()
 }
 
+// Network map: fit, zoom, pan and node details only change this browser's view.
+// State lives on the card, which survives live patches; the SVG itself is replaced.
+const netMapState = new WeakMap()
+
+function initNetMaps() {
+  for (const card of document.querySelectorAll('[data-netmap]')) {
+    const box = card.querySelector('.netmap-box')
+    const detail = card.querySelector('[data-netmap-detail]')
+    if (!box || !detail || !box.querySelector('svg.netmap')) continue
+    let st = netMapState.get(card)
+    if (!st) {
+      st = { view: null, pinned: null, hint: detail.cloneNode(true).childNodes }
+      netMapState.set(card, st)
+      bindNetMap(card, box, detail, st)
+    }
+    card.querySelector('.netmap-tools')?.removeAttribute('hidden')
+    applyNetMapView(box, st.view || netMapHome(box))
+    if (st.pinned) {
+      const node = box.querySelector(`[data-node="${CSS.escape(st.pinned)}"]`)
+      if (node) node.classList.add('selected')
+      else st.pinned = null
+    }
+  }
+}
+
+function netMapHome(box) {
+  const svg = box.querySelector('svg.netmap')
+  const [x, y, w, h] = (svg.dataset.home || svg.getAttribute('viewBox')).split(/\s+/).map(Number)
+  const W = box.clientWidth || 1
+  const H = box.clientHeight || 1
+  const s = Math.max(w / W, h / H)
+  return { x: x - (W * s - w) / 2, y: y - (H * s - h) / 2, w: W * s, h: H * s }
+}
+
+function applyNetMapView(box, v) {
+  const svg = box.querySelector('svg.netmap')
+  if (svg) svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`)
+}
+
+function bindNetMap(card, box, detail, st) {
+  const current = () => st.view || netMapHome(box)
+  const set = v => { st.view = v; applyNetMapView(box, v) }
+  const zoomAt = (f, cx, cy) => {
+    const v = current()
+    const home = netMapHome(box)
+    const r = box.getBoundingClientRect()
+    const px = v.x + (cx - r.left) / r.width * v.w
+    const py = v.y + (cy - r.top) / r.height * v.h
+    const w = Math.min(Math.max(v.w * f, home.w * 0.08), home.w * 3)
+    const k = w / v.w
+    set({ x: px - (px - v.x) * k, y: py - (py - v.y) * k, w: v.w * k, h: v.h * k })
+  }
+  const centre = () => { const r = box.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] }
+  card.addEventListener('click', event => {
+    const button = event.target.closest('[data-netmap-zoom]')
+    if (!button) return
+    const action = button.dataset.netmapZoom
+    if (action === 'fit') { st.view = null; applyNetMapView(box, netMapHome(box)) } else zoomAt(action === 'in' ? 0.75 : 1 / 0.75, ...centre())
+  })
+  box.addEventListener('wheel', event => {
+    event.preventDefault()
+    zoomAt(event.deltaY < 0 ? 0.88 : 1 / 0.88, event.clientX, event.clientY)
+  }, { passive: false })
+
+  const show = node => {
+    const lines = (node.dataset.facts || '').split('\n')
+    const head = document.createElement('p')
+    const name = document.createElement('strong')
+    name.textContent = lines.shift() || ''
+    head.append(name)
+    const dl = document.createElement('dl')
+    for (const line of lines) {
+      const at = line.indexOf(': ')
+      if (at < 0) continue
+      const dt = document.createElement('dt')
+      const dd = document.createElement('dd')
+      dt.textContent = line.slice(0, at)
+      dd.textContent = line.slice(at + 2)
+      dl.append(dt, dd)
+    }
+    const parts = [head, dl]
+    if (node.dataset.href) {
+      const a = document.createElement('a')
+      a.href = node.dataset.href
+      a.textContent = 'Open record'
+      parts.push(a)
+    }
+    detail.replaceChildren(...parts)
+  }
+  const pin = node => {
+    box.querySelectorAll('.netmap-node.selected').forEach(n => n.classList.remove('selected'))
+    if (!node) {
+      st.pinned = null
+      detail.replaceChildren(...Array.from(st.hint, n => n.cloneNode(true)))
+      return
+    }
+    st.pinned = node.dataset.node
+    node.classList.add('selected')
+    show(node)
+  }
+  box.addEventListener('mouseover', event => {
+    const node = event.target.closest('.netmap-node')
+    if (node && !st.pinned) show(node)
+  })
+  box.addEventListener('keydown', event => {
+    const node = event.target.closest('.netmap-node')
+    if (event.key === 'Escape') pin(null)
+    else if (node && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); pin(node) }
+  })
+
+  const pointers = new Map()
+  let last = null
+  let pinch = 0
+  let moved = false
+  box.addEventListener('pointerdown', event => {
+    pointers.set(event.pointerId, event)
+    moved = false
+    last = { x: event.clientX, y: event.clientY }
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    }
+  })
+  box.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return
+    pointers.set(event.pointerId, event)
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+      if (pinch && d) zoomAt(pinch / d, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
+      pinch = d
+      moved = true
+      return
+    }
+    const dx = event.clientX - last.x
+    const dy = event.clientY - last.y
+    if (!moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      moved = true
+      box.classList.add('dragging')
+      box.setPointerCapture(event.pointerId)
+    }
+    if (moved) {
+      const v = current()
+      const r = box.getBoundingClientRect()
+      set({ ...v, x: v.x - dx / r.width * v.w, y: v.y - dy / r.height * v.h })
+    }
+    last = { x: event.clientX, y: event.clientY }
+  })
+  const release = event => {
+    pointers.delete(event.pointerId)
+    if (pointers.size < 2) pinch = 0
+    box.classList.remove('dragging')
+  }
+  box.addEventListener('pointerup', release)
+  box.addEventListener('pointercancel', release)
+  box.addEventListener('click', event => {
+    if (moved) return
+    const node = event.target.closest('.netmap-node')
+    pin(node && node.dataset.node !== st.pinned ? node : null)
+  })
+  // Keep an unzoomed map fitted when the box changes size (scrollbar, rail, rotation).
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (!st.view) applyNetMapView(box, netMapHome(box)) }).observe(box)
+}
+
+initNetMaps()
+
 // Real-time SSE fragment updates in live router mode (strict CSP, zero eval).
 if (document.body.dataset.live === 'true' && typeof EventSource === 'function') {
   const path = window.location.pathname
@@ -599,6 +765,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
             cur.dataset.range === next.dataset.range) {
           continue
         }
+        // A pinned network-map node keeps its details until the user lets go of it.
+        if (cur.hasAttribute('data-netmap-detail')) continue
         // The speed-test status line belongs to the last Run now click, not to the server render.
         if (cur.hasAttribute('data-speedtest-status')) continue
         // Preserve in-flight provider toggle buttons until their POST completes.
@@ -689,6 +857,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
+        initNetMaps()
         tickCountdowns()
         fitAllColumns()
         loadAsyncSections()

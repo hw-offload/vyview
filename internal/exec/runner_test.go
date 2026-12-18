@@ -23,6 +23,43 @@ func TestRunVtyshRejectsDisallowedQuery(t *testing.T) {
 	}
 }
 
+func TestVtyshQueriesAreFixedReadOnlyShowCommands(t *testing.T) {
+	want := map[string]string{
+		"ip-route":         "show ip route json",
+		"ipv6-route":       "show ipv6 route json",
+		"bgp-summary":      "show bgp summary json",
+		"bfd-peers":        "show bfd peers json",
+		"ospf-neighbor":    "show ip ospf neighbor json",
+		"ospf-router-lsa":  "show ip ospf database router json",
+		"ospf6":            "show ipv6 ospf6 json",
+		"ospf6-neighbor":   "show ipv6 ospf6 neighbor json",
+		"ospf6-router-lsa": "show ipv6 ospf6 database router detail json",
+		// Per-protocol tables, used when the full table exceeds the output cap.
+		"ip-route-kernel":      "show ip route kernel json",
+		"ip-route-connected":   "show ip route connected json",
+		"ip-route-static":      "show ip route static json",
+		"ip-route-ospf":        "show ip route ospf json",
+		"ipv6-route-kernel":    "show ipv6 route kernel json",
+		"ipv6-route-connected": "show ipv6 route connected json",
+		"ipv6-route-static":    "show ipv6 route static json",
+		"ipv6-route-ospf6":     "show ipv6 route ospf6 json",
+	}
+	for query, cmd := range want {
+		got, ok := vtyshCommand(query)
+		if !ok || got != cmd {
+			t.Errorf("vtyshCommand(%q) = %q, %v; want %q", query, got, ok, cmd)
+		}
+	}
+	if len(vtyshQueries) != len(want) {
+		t.Errorf("allowlist has %d queries, want exactly %d", len(vtyshQueries), len(want))
+	}
+	for query, cmd := range vtyshQueries {
+		if !strings.HasPrefix(cmd, "show ") || !strings.HasSuffix(cmd, " json") {
+			t.Errorf("query %q maps to %q, want a show ... json command", query, cmd)
+		}
+	}
+}
+
 func TestRunEthtoolRejectsUnsafeInterface(t *testing.T) {
 	for _, bad := range []string{"", "-v", "eth0;id", "../eth0", "eth0 eth1", "waytoolonginterfacename"} {
 		if _, err := RunEthtoolModule(context.Background(), bad); err == nil {
