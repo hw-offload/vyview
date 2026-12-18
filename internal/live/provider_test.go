@@ -868,6 +868,8 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 	defer os.RemoveAll(dir)
 	ctFile := filepath.Join(dir, "ct")
 	ctData := "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.101 dst=1.1.1.1 sport=50000 dport=443 packets=120 bytes=64000 src=1.1.1.1 dst=203.0.113.5 sport=443 dport=50000 packets=400 bytes=512000 [ASSURED] [HW_OFFLOAD] mark=0 use=2\n"
+	// The router's own address talks too (here to a resolver); it is not a client.
+	ctData += "ipv4 2 udp 17 30 src=192.168.1.185 dst=9.9.9.9 sport=40000 dport=53 packets=1 bytes=60 src=9.9.9.9 dst=192.168.1.185 sport=53 dport=40000 packets=1 bytes=120 mark=0 use=1\n"
 	if err := os.WriteFile(ctFile, []byte(ctData), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -921,18 +923,23 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		path string
-		want []string
+		path   string
+		want   []string
+		absent []string
 	}{
-		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB"}},
-		{"/clients", []string{"workstation", "192.168.1.101", "500.0 KiB", "1/1 offloaded"}},
-		{"/clients?tab=neighbors", []string{"workstation", "aa:bb:cc:dd:ee:01"}},
-		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}},
-		{"/diagnostics?tab=targets", []string{"Default gateway", "DNS resolver", "Upstream internet", "ICMP"}},
-		{"/diagnostics?tab=history", []string{"WAN connectivity check", "GW 0.7 ms"}},
-		{"/api/series?metric=diag:rtt&range=live", []string{`"metric":"diag:rtt"`, `"unit":"ms"`, `"windowSec":300`, `"Gateway"`, `"Upstream"`, `"DNS"`}},
+		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB"}, nil},
+		{"/clients", []string{"workstation", "192.168.1.101", "500.0 KiB", "1/1 offloaded",
+			// Network map: the client on-link, the default gateway from netlink, the router's own address left out.
+			`data-netmap`, `aria-label="workstation 192.168.1.101"`, `data-node="gw:192.168.1.1"`, "1 host · 1 router<"},
+			// The router's own address is not a client, in the records or the count.
+			[]string{"host-192.168.1.185", ">192.168.1.185<"}},
+		{"/clients?tab=neighbors", []string{"workstation", "aa:bb:cc:dd:ee:01"}, nil},
+		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}, nil},
+		{"/diagnostics?tab=targets", []string{"Default gateway", "DNS resolver", "Upstream internet", "ICMP"}, nil},
+		{"/diagnostics?tab=history", []string{"WAN connectivity check", "GW 0.7 ms"}, nil},
+		{"/api/series?metric=diag:rtt&range=live", []string{`"metric":"diag:rtt"`, `"unit":"ms"`, `"windowSec":300`, `"Gateway"`, `"Upstream"`, `"DNS"`}, nil},
 		// The chart spans the selected range even though the probe history is short.
-		{"/api/series?metric=diag:rtt&range=24h", []string{`"windowSec":86400`, `"values":[[0.7]`}},
+		{"/api/series?metric=diag:rtt&range=24h", []string{`"windowSec":86400`, `"values":[[0.7]`}, nil},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -946,7 +953,22 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 					t.Errorf("GET %s: missing %q", tc.path, w)
 				}
 			}
+			for _, a := range tc.absent {
+				if strings.Contains(body, a) {
+					t.Errorf("GET %s: should not contain %q", tc.path, a)
+				}
+			}
 		})
+	}
+}
+
+func TestRoutingViewSaysWhenBGPRoutesAreNotListed(t *testing.T) {
+	page := routingView(routing.Snapshot{TooLarge: []int{4}}, true)
+	if note := page.TabNotes["routes"]; !strings.Contains(note, "IPv4") || !strings.Contains(note, "BGP routes are not listed") {
+		t.Fatalf("routes tab note = %q", note)
+	}
+	if note := routingView(routing.Snapshot{}, true).TabNotes["routes"]; note != "" {
+		t.Fatalf("a complete table needs no note, got %q", note)
 	}
 }
 

@@ -23,6 +23,7 @@
 - **FRR (`vtysh` batched JSON):** `30 s` for BGP, OSPF, and route summaries; `5 s` for BFD.
 - **Kernel FIB:** `RTM_GETROUTE` netlink (`5–30 s`).
 - **Expensive tables (full RIB / BGP received prefixes / OSPF LSDB):** Fetched on demand only while viewed.
+- **Full-table fallback:** every vtysh answer is capped at 2 MiB, and a full BGP table is far larger. When `show ip route json` or `show ipv6 route json` is cut off, vyview reads the kernel, connected, static and OSPF tables of that family one at a time instead, and the RIB / FIB tab says that BGP routes are not listed. BGP prefix counts stay on the neighbor rows.
 
 ---
 

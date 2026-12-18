@@ -3,6 +3,7 @@ package routing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,6 +39,38 @@ type Neighbor struct {
 type Snapshot struct {
 	Routes    []Route
 	Neighbors []Neighbor
+	OSPF      OSPFTopology
+	// TooLarge lists the address families (4, 6) whose full table exceeded the
+	// exec output cap; their Routes hold only kernel, connected, static and OSPF.
+	TooLarge []int
+}
+
+// runVtysh is the allowlisted FRR runner; tests replace it.
+var runVtysh = vyexec.RunVtyshJSON
+
+// fallbackQueries are read one at a time when a full table is too large.
+var fallbackQueries = map[int][]string{
+	4: {"ip-route-kernel", "ip-route-connected", "ip-route-static", "ip-route-ospf"},
+	6: {"ipv6-route-kernel", "ipv6-route-connected", "ipv6-route-static", "ipv6-route-ospf6"},
+}
+
+// collectRoutes reads one family's table. When the output is cut off (a full
+// BGP table runs to hundreds of MiB), it reads the smaller per-protocol tables
+// instead and reports that BGP routes are not included.
+func collectRoutes(ctx context.Context, query string, family int) (routes []Route, tooLarge bool, err error) {
+	raw, err := runVtysh(ctx, query)
+	if err == nil {
+		return ParseRoutesJSON(raw, family), false, nil
+	}
+	if !errors.Is(err, vyexec.ErrOutputTruncated) {
+		return nil, false, err
+	}
+	for _, q := range fallbackQueries[family] {
+		if raw, qerr := runVtysh(ctx, q); qerr == nil {
+			routes = append(routes, ParseRoutesJSON(raw, family)...)
+		}
+	}
+	return routes, true, nil
 }
 
 // Collect queries FRR read-only JSON endpoints concurrently via the allowlisted exec runner.
@@ -45,46 +78,100 @@ func Collect(ctx context.Context) (Snapshot, error) {
 	var (
 		v4Routes, v6Routes []Route
 		bgpPeers, bfdPeers []Neighbor
+		v4Large, v6Large   bool
 		firstErr           error
 		wg                 sync.WaitGroup
 	)
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		if raw, err := vyexec.RunVtyshJSON(ctx, "ip-route"); err == nil {
-			v4Routes = ParseRoutesJSON(raw, 4)
-		} else {
+		var err error
+		v4Routes, v4Large, err = collectRoutes(ctx, "ip-route", 4)
+		if err != nil {
 			firstErr = err
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		if raw, err := vyexec.RunVtyshJSON(ctx, "ipv6-route"); err == nil {
-			v6Routes = ParseRoutesJSON(raw, 6)
-		}
+		v6Routes, v6Large, _ = collectRoutes(ctx, "ipv6-route", 6)
 	}()
 	go func() {
 		defer wg.Done()
-		if raw, err := vyexec.RunVtyshJSON(ctx, "bgp-summary"); err == nil {
+		if raw, err := runVtysh(ctx, "bgp-summary"); err == nil {
 			bgpPeers = ParseBGPSummaryJSON(raw)
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		if raw, err := vyexec.RunVtyshJSON(ctx, "bfd-peers"); err == nil {
+		if raw, err := runVtysh(ctx, "bfd-peers"); err == nil {
 			bfdPeers = ParseBFDPeersJSON(raw)
 		}
+	}()
+	var ospf OSPFTopology
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ospf = collectOSPF(ctx)
 	}()
 	wg.Wait()
 
 	snap := Snapshot{
 		Routes:    append(v4Routes, v6Routes...),
 		Neighbors: append(bgpPeers, bfdPeers...),
+		OSPF:      ospf,
+	}
+	if v4Large {
+		snap.TooLarge = append(snap.TooLarge, 4)
+	}
+	if v6Large {
+		snap.TooLarge = append(snap.TooLarge, 6)
 	}
 	if len(snap.Routes) == 0 && len(snap.Neighbors) == 0 && firstErr != nil {
 		return snap, firstErr
 	}
 	return snap, nil
+}
+
+// collectOSPF reads OSPFv2 and OSPFv3 neighbors and router-LSAs one query at a
+// time, so it adds a single concurrent vtysh to Collect. The database is read
+// only when that OSPF version answers its neighbor query.
+func collectOSPF(ctx context.Context) OSPFTopology {
+	var (
+		nbrs []OSPFNeighbor
+		lsas []OSPFRouterLSA
+		self string
+	)
+	if raw, err := runVtysh(ctx, "ospf-neighbor"); err == nil {
+		if n := ParseOSPFNeighborsJSON(raw, 2); len(n) > 0 {
+			nbrs = append(nbrs, n...)
+			if raw, err := runVtysh(ctx, "ospf-router-lsa"); err == nil {
+				id, l := ParseOSPFRouterLSAsJSON(raw)
+				self = id
+				lsas = append(lsas, l...)
+			}
+		}
+	}
+	if raw, err := runVtysh(ctx, "ospf6-neighbor"); err == nil {
+		if n := ParseOSPFNeighborsJSON(raw, 3); len(n) > 0 {
+			nbrs = append(nbrs, n...)
+			if raw, err := runVtysh(ctx, "ospf6-router-lsa"); err == nil {
+				_, l := ParseOSPFRouterLSAsJSON(raw)
+				lsas = append(lsas, l...)
+			}
+			if self == "" {
+				if raw, err := runVtysh(ctx, "ospf6"); err == nil {
+					self = ParseOSPF6RouterID(raw)
+				}
+			}
+		}
+	}
+	if len(nbrs) == 0 {
+		return OSPFTopology{}
+	}
+	topo := BuildOSPFTopology(self, lsas)
+	slices.SortStableFunc(nbrs, func(a, b OSPFNeighbor) int { return strings.Compare(a.RouterID, b.RouterID) })
+	topo.Neighbors = nbrs
+	return topo
 }
 
 type frrRouteEntry struct {

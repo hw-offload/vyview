@@ -2073,6 +2073,14 @@ func routingView(rSnap routing.Snapshot, ok bool) demo.Page {
 		page.Description = "FRR routing snapshot unavailable (requires frrvty group access to vtysh)."
 		return page
 	}
+	if len(rSnap.TooLarge) > 0 {
+		var fams []string
+		for _, f := range rSnap.TooLarge {
+			fams = append(fams, fmt.Sprintf("IPv%d", f))
+		}
+		page.TabNotes = map[string]string{"routes": strings.Join(fams, " and ") +
+			" table is too large to read whole: showing kernel, connected, static and OSPF routes. BGP routes are not listed; see the neighbor prefix counts."}
+	}
 	for i, rt := range rSnap.Routes {
 		st := "Installed"
 		if !rt.Installed {
@@ -2255,15 +2263,21 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 			acctDetail = "enable nf_conntrack_acct=1 for bytes"
 			acctStatus = "warning"
 		}
+		// The router's own addresses talk too (DNS, NTP, updates); they are not clients.
+		talkers := ct.Talkers
+		if hasSnap {
+			talkers = filterOverviewTalkers(talkers, snap.Interfaces)
+		}
 		page.Summaries = map[string][]demo.KPI{
 			"talkers": {
-				{Name: "Active clients", Value: fmt.Sprintf("%d", len(ct.Talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
+				{Name: "Active clients", Value: fmt.Sprintf("%d", len(talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
 				{Name: "Tracked flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
 				{Name: "Byte accounting", Value: acctLabel, Detail: acctDetail, Status: acctStatus},
 				{Name: "Known neighbors", Value: fmt.Sprintf("%d", len(neighByIP)), Detail: "ARP / NDP cache", Status: "ok"},
 			},
 		}
-		for _, tk := range ct.Talkers {
+		var mapClients []demo.NetMapClient
+		for _, tk := range talkers {
 			var ifaceName, mac string
 			if n, ok := neighByIP[tk.IP]; ok {
 				ifaceName = n.IfName
@@ -2308,7 +2322,15 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 				MAC:     mac,
 				Values:  []string{tk.IP, ifaceName, fmt.Sprintf("%d", tk.Flows), recvStr, sentStr, offStr},
 			})
+			_, onLink := neighByIP[tk.IP]
+			mapClients = append(mapClients, demo.NetMapClient{
+				Name: displayName, IP: tk.IP, Iface: ifaceName, OnLink: onLink,
+				Href:  "/clients?tab=talkers&sel=" + url.QueryEscape("host-"+tk.IP) + "#details",
+				Facts: []demo.NetMapFact{{Key: "Flows", Value: fmt.Sprintf("%d", tk.Flows)}, {Key: "Received", Value: recvStr}, {Key: "Sent", Value: sentStr}},
+			})
 		}
+		page.NetMap = demo.BuildNetMap(p.netMapInput(ctx, snap, hasSnap, mapClients))
+		page.NetMapTab = "talkers"
 	}
 
 	// Tab 2: Live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.

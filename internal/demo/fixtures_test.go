@@ -206,6 +206,10 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		return Page{}, ErrNotFound
 	}
 	page.Path = path
+	if path == "/clients" {
+		page.NetMap = BuildNetMap(exampleNetMapInput())
+		page.NetMapTab = "talkers"
+	}
 	if path == "/interfaces" {
 		page.PhysicalPorts = physicalPorts()
 		page.Sections[0].Columns = []string{"Addresses", "VRF", "Link", "Throughput (1h)"}
@@ -219,6 +223,7 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.InterfaceDetail = nil
 		page.Series = nil
 		page.ContainerMap = nil
+		page.NetMap = nil
 		if path == ContainersPath || strings.HasPrefix(path, ContainersPath+"/") {
 			page.Summaries = nil
 		}

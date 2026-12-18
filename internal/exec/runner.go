@@ -322,19 +322,37 @@ func IsSafeJournalIdentifier(id string) bool {
 	return true
 }
 
+// vtyshQueries is the compile-time allowlist of read-only FRR JSON queries.
+var vtyshQueries = map[string]string{
+	"ip-route":         "show ip route json",
+	"ipv6-route":       "show ipv6 route json",
+	"bgp-summary":      "show bgp summary json",
+	"bfd-peers":        "show bfd peers json",
+	"ospf-neighbor":    "show ip ospf neighbor json",
+	"ospf-router-lsa":  "show ip ospf database router json",
+	"ospf6":            "show ipv6 ospf6 json",
+	"ospf6-neighbor":   "show ipv6 ospf6 neighbor json",
+	"ospf6-router-lsa": "show ipv6 ospf6 database router detail json",
+	// Per-protocol tables, used when the full table exceeds the output cap.
+	"ip-route-kernel":      "show ip route kernel json",
+	"ip-route-connected":   "show ip route connected json",
+	"ip-route-static":      "show ip route static json",
+	"ip-route-ospf":        "show ip route ospf json",
+	"ipv6-route-kernel":    "show ipv6 route kernel json",
+	"ipv6-route-connected": "show ipv6 route connected json",
+	"ipv6-route-static":    "show ipv6 route static json",
+	"ipv6-route-ospf6":     "show ipv6 route ospf6 json",
+}
+
+func vtyshCommand(query string) (string, bool) {
+	cmd, ok := vtyshQueries[query]
+	return cmd, ok
+}
+
 // RunVtyshJSON executes one of the compile-time allowlisted read-only FRR JSON queries.
 func RunVtyshJSON(ctx context.Context, query string) ([]byte, error) {
-	var cmd string
-	switch query {
-	case "ip-route":
-		cmd = "show ip route json"
-	case "ipv6-route":
-		cmd = "show ipv6 route json"
-	case "bgp-summary":
-		cmd = "show bgp summary json"
-	case "bfd-peers":
-		cmd = "show bfd peers json"
-	default:
+	cmd, ok := vtyshCommand(query)
+	if !ok {
 		return nil, fmt.Errorf("disallowed vtysh query %q", query)
 	}
 	return runAllowlisted(ctx, VtyshPath, []string{"-c", cmd})
