@@ -54,7 +54,7 @@ Never:
 - Pull open findings before editing touched files (or repo-wide for triage) and fix relevant ones alongside the request:
   - Code Scanning (SARIF + CodeQL): `gh api 'repos/hw-offload/vyview/code-scanning/alerts?state=open&per_page=100'`
   - Latest CI run: `gh run list --workflow=scan.yml --limit 1` / `gh run view <id> --log-failed`
-  - SonarQube US: `https://sonarqube.us/api/issues/search?componentKeys=mihakralj_vyview&resolved=false`
+  - SonarQube US: `https://sonarqube.us/api/issues/search?componentKeys=hw-offload_vyview&resolved=false`
   - Local reports: `dist/scan/` (`make lint`, `make scan`)
 - Priority: (1) secrets/auth/CSP/read-only (`gitleaks`, `.semgrep/vyview.yaml`, `gosec`, CodeQL), (2) reachable CVEs (`govulncheck`, `osv-scanner`, `npm audit`), (3) installer/CI (`shellcheck`, `zizmor`, `actionlint`), (4) races, lint, SonarQube.
 - Fix root causes; suppress only verified false positives with an inline reason.
