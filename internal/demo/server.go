@@ -78,6 +78,9 @@ type Options struct {
 	// AIAccounts holds OAuth account sign-ins for AI Diagnostics. Nil leaves
 	// account sign-in unavailable.
 	AIAccounts *aidiag.Accounts
+	// Preferences keeps signed-in users' display preferences. Nil answers
+	// preference writes with 404.
+	Preferences PreferenceStore
 }
 
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
@@ -277,6 +280,9 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	mux.Handle("POST /api/ai/", aiHandler)
 	mux.HandleFunc("POST "+SpeedTestRunPath, handleSpeedTestRun(provider))
 	mux.HandleFunc("POST "+SpeedTestProvidersPath, handleSpeedTestSwitch(provider))
+	mux.HandleFunc("POST "+PreferencesPath, handlePreferences(opts.Preferences, func(r *http.Request) (string, string) {
+		return auth.UserFromContext(r.Context()), auth.SessionKeyFromContext(r.Context())
+	}))
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/assets/")

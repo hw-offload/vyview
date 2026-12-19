@@ -29,7 +29,7 @@ func fansVital(fans []system.FanSensor) (demo.Vital, bool) {
 		parts := strings.Split(f.Name, " · ")
 		return parts[len(parts)-1]
 	}
-	v := demo.Vital{Title: "Fans", Icon: "icon-system", Path: "/system", Status: "ok", Value: fmt.Sprintf("%d\u00a0rpm", fans[0].RPM)}
+	v := demo.Vital{ID: demo.CardFans, Title: "Fans", Icon: "icon-system", Path: "/system", Status: "ok", Value: fmt.Sprintf("%d\u00a0rpm", fans[0].RPM)}
 	detail := []string{channel(fans[0])}
 	for i, f := range fans {
 		if f.RPM == 0 {

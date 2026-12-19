@@ -30,6 +30,7 @@ var actionPaths = map[string]bool{
 	"/api/ai/models": true, "/api/ai/review": true,
 	"/api/ai/oauth/start": true, "/api/ai/oauth/finish": true, "/api/ai/oauth/cancel": true, "/api/ai/disconnect": true,
 	"/api/speedtest/run": true, "/api/speedtest/providers": true,
+	"/api/preferences": true,
 }
 
 type ctxKey int
@@ -199,6 +200,7 @@ func (m *Manager) Wrap(next http.Handler) http.Handler {
 		// Analysis POSTs carry transient secrets, never router mutations. The
 		// AI account POSTs hold provider tokens in memory for this session only.
 		// The speed-test POST starts one bandwidth run and changes no configuration.
+		// The preferences POST writes only the caller's display preferences.
 		action := r.Method == http.MethodPost && actionPaths[r.URL.Path]
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !action {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
