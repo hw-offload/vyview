@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 // KernelFirewallSource names the kernel lines VyOS firewall rules log. It is

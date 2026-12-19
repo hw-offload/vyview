@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/smooth"
-	"github.com/mihakralj/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/smooth"
+	"github.com/hw-offload/vyview/internal/storage"
 )
 
 const (

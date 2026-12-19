@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/opmode"
 )
 
 func TestPaletteInputNeverSubmitsCommand(t *testing.T) {

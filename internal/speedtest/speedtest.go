@@ -15,15 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/release"
-	"github.com/mihakralj/vyview/internal/speedtest/apple"
-	"github.com/mihakralj/vyview/internal/speedtest/cloudflare"
-	"github.com/mihakralj/vyview/internal/speedtest/fast"
-	"github.com/mihakralj/vyview/internal/speedtest/fastly"
-	"github.com/mihakralj/vyview/internal/speedtest/mlab"
-	"github.com/mihakralj/vyview/internal/speedtest/ookla"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
-	"github.com/mihakralj/vyview/internal/speedtest/waveform"
+	"github.com/hw-offload/vyview/internal/release"
+	"github.com/hw-offload/vyview/internal/speedtest/apple"
+	"github.com/hw-offload/vyview/internal/speedtest/cloudflare"
+	"github.com/hw-offload/vyview/internal/speedtest/fast"
+	"github.com/hw-offload/vyview/internal/speedtest/fastly"
+	"github.com/hw-offload/vyview/internal/speedtest/mlab"
+	"github.com/hw-offload/vyview/internal/speedtest/ookla"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/waveform"
 )
 
 // DefaultTimeout bounds one provider run, including discovery and drains.

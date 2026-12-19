@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 	v2 "github.com/m-lab/locate/api/v2"
 	"github.com/m-lab/ndt7-client-go"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

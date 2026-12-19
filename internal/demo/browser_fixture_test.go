@@ -10,8 +10,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/aidiag"
-	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/hw-offload/vyview/internal/aidiag"
+	"github.com/hw-offload/vyview/internal/auth"
 )
 
 // TestBrowserFixtureServer is an opt-in entry point for the browser harness.

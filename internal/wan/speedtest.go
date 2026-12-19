@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // SpeedResult is the final snapshot of one provider run.

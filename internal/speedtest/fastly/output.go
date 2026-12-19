@@ -6,7 +6,7 @@ import (
 	"sync"
 	"unicode"
 
-	shared "github.com/mihakralj/vyview/internal/speedtest/output"
+	shared "github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 type eventOutput struct {

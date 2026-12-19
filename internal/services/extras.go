@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // DHCPPool represents one configured DHCPv4 subnet and its live lease occupancy.

@@ -2,7 +2,7 @@
 
 # vyview Monitoring Gap Brief: What ntopng, btop and Router Peers Collect, and What to Add
 
-I could not read the vyview repo, so this brief does not confirm what is already planned. The docs/, plans/ and README URLs for mihakralj/vyview were refused by the fetch tool. Seven separate web searches, plus a dedicated sub-agent, found no indexed copy of the repo on GitHub, DeepWiki or any third-party site. The repo may be private, too new to be indexed, or named differently. What follows is therefore a full target scope built from what ntopng, btop and router-focused peers actually do. Each item has a priority and implementation notes for an ARM64 LS1046A box. The "already planned" column is left as UNVERIFIED so you can fill it in against your own plan files. No item below claims that vyview's plans contain or lack anything.
+I could not read the vyview repo, so this brief does not confirm what is already planned. The docs/, plans/ and README URLs for hw-offload/vyview were refused by the fetch tool. Seven separate web searches, plus a dedicated sub-agent, found no indexed copy of the repo on GitHub, DeepWiki or any third-party site. The repo may be private, too new to be indexed, or named differently. What follows is therefore a full target scope built from what ntopng, btop and router-focused peers actually do. Each item has a priority and implementation notes for an ARM64 LS1046A box. The "already planned" column is left as UNVERIFIED so you can fill it in against your own plan files. No item below claims that vyview's plans contain or lack anything.
 
 ## TL;DR
 

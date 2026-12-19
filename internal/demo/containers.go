@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // ContainersPath is the route of the read-only Containers view.

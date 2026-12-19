@@ -9,15 +9,15 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/diag"
-	"github.com/mihakralj/vyview/internal/logs"
-	"github.com/mihakralj/vyview/internal/probe"
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/services"
-	"github.com/mihakralj/vyview/internal/system"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/diag"
+	"github.com/hw-offload/vyview/internal/logs"
+	"github.com/hw-offload/vyview/internal/probe"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/services"
+	"github.com/hw-offload/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func TestOverviewVerdictUsesCorroboratedFreshSymptoms(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // ContainerDetailPath returns the route of one container's detail page.

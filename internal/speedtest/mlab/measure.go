@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 	"github.com/m-lab/ndt7-client-go"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 type config struct {

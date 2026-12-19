@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
-	shared "github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
+	shared "github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 const (

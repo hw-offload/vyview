@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func TestNativeJSONLPingShapeAndFixedTimestamp(t *testing.T) {

@@ -26,8 +26,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // DefaultConfigURL is the test configuration networkQuality fetches.

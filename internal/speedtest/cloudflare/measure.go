@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // Options bounds one in-process Cloudflare measurement.

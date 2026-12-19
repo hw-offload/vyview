@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	shared "github.com/mihakralj/vyview/internal/speedtest/output"
+	shared "github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // Options bounds one in-process Fastly capacity measurement.

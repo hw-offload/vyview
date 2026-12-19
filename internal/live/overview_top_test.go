@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/system"
 )
 
 func TestOverviewTop(t *testing.T) {

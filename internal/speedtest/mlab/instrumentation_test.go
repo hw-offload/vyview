@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 	"github.com/m-lab/ndt7-client-go/spec"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 func TestInstrumentationSnapshotUsesLatestSafeSamples(t *testing.T) {

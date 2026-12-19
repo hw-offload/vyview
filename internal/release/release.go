@@ -20,11 +20,11 @@ import (
 )
 
 // Version is the running build. Release builds set it at link time with
-// -ldflags "-X github.com/mihakralj/vyview/internal/release.Version=v0.1.7".
+// -ldflags "-X github.com/hw-offload/vyview/internal/release.Version=v0.1.7".
 var Version = "dev"
 
 const (
-	Repository = "https://github.com/mihakralj/vyview"
+	Repository = "https://github.com/hw-offload/vyview"
 	// DefaultFeedURL resolves to version.json of the newest non-prerelease.
 	DefaultFeedURL = Repository + "/releases/latest/download/version.json"
 

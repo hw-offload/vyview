@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/containers"
 )
 
 // fixtureNow is the demo clock shared with the fixture journal.

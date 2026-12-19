@@ -7,8 +7,8 @@
 # registers an upgrade-safe boot hook in /config/scripts/vyos-postconfig-bootup.script.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
-#   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
+#   curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.0
 #   sudo bash scripts/install.sh --local ./dist/vyview-linux-arm64
 #   sudo bash scripts/install.sh --speedtest             # enable the hourly bandwidth tests
 #   sudo bash scripts/install.sh --reset-data            # clear history: start over with an empty vyview.ring
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-REPO="${VYVIEW_REPO:-mihakralj/vyview}"
+REPO="${VYVIEW_REPO:-hw-offload/vyview}"
 VERSION="${VYVIEW_VERSION:-latest}"
 TOKEN="${GITHUB_TOKEN:-}"
 LOCAL_BIN=""
@@ -34,6 +34,9 @@ SPEEDTEST_INTERVAL="${VYVIEW_SPEEDTEST_INTERVAL:-}"
 # Bandwidth tests asked for by option rather than by default: a binary without them is then an error.
 SPEEDTEST_EXPLICIT=0
 if [[ "${VYVIEW_SPEEDTEST:-}" = 1 ]]; then SPEEDTEST_EXPLICIT=1; fi
+# Bandwidth tests explicitly turned off by --no-speedtest or VYVIEW_SPEEDTEST=0.
+SPEEDTEST_DISABLED=0
+if [[ "${VYVIEW_SPEEDTEST:-}" = 0 ]]; then SPEEDTEST_DISABLED=1; fi
 # Set by check_speedtest_support when the binary has built-in bandwidth tests (-speedtest).
 SPEEDTEST_BUILTIN=0
 
@@ -56,7 +59,7 @@ vyview installer for VyOS (Mono Gateway ARM64 & x86_64)
 
 Options:
   --version <tag>     Release tag to install (default: latest)
-  --repo <owner/name> GitHub repository (default: mihakralj/vyview)
+  --repo <owner/name> GitHub repository (default: hw-offload/vyview)
   --token <token>     GitHub token for private releases (or set GITHUB_TOKEN)
   --local <path>      Install from a local binary instead of downloading
   --auth <mode>       Auth mode: vyos (default), mtls, or off
@@ -68,9 +71,11 @@ Options:
                       selected vyview release has none
   --speedtest-providers <list>
                       Comma-separated providers: ookla, fast, fastly, apple,
-                      mlab, cloudflare, waveform (default: all but waveform)
+                      mlab, cloudflare, waveform (default: all but waveform);
+                      implies --speedtest
   --speedtest-interval <dur>
-                      Bandwidth test interval, e.g. 1h or 6h (default: 1h)
+                      Bandwidth test interval, e.g. 1h or 6h (default: 1h);
+                      implies --speedtest
   --no-update-check   Do not poll GitHub for newer vyview releases
   --no-persist        Do not install /config/user-data upgrade survival hook
   --skip-nginx        Do not modify VyOS service https Nginx configuration
@@ -95,11 +100,11 @@ while [[ $# -gt 0 ]]; do
     --auth)       AUTH_MODE="${2:-}"; shift 2 ;;
     --interval)   INTERVAL="${2:-}"; shift 2 ;;
     --data-dir)   DATA_DIR="${2:-}"; shift 2 ;;
-    --speedtest)  SPEEDTEST=1; SPEEDTEST_EXPLICIT=1; shift ;;
-    --no-speedtest) SPEEDTEST=0; SPEEDTEST_EXPLICIT=0; shift ;;
+    --speedtest)  SPEEDTEST=1; SPEEDTEST_EXPLICIT=1; SPEEDTEST_DISABLED=0; shift ;;
+    --no-speedtest) SPEEDTEST=0; SPEEDTEST_EXPLICIT=0; SPEEDTEST_DISABLED=1; shift ;;
     --netspeed)
       warn "--netspeed is deprecated and its path is ignored: the bandwidth providers are built into vyview and run by default."
-      SPEEDTEST=1; SPEEDTEST_EXPLICIT=1
+      SPEEDTEST=1; SPEEDTEST_EXPLICIT=1; SPEEDTEST_DISABLED=0
       if [[ $# -ge 2 ]] && [[ "$2" != -* ]]; then shift 2; else shift; fi ;;
     --speedtest-providers) SPEEDTEST_PROVIDERS="${2:-}"; shift 2 ;;
     --speedtest-interval)  SPEEDTEST_INTERVAL="${2:-}"; shift 2 ;;
@@ -131,7 +136,8 @@ if [[ "$UNINSTALL" -eq 0 ]] && [[ "$RESET_DATA" -eq 0 ]]; then
   fi
   [[ "$SPEEDTEST" =~ ^[01]$ ]] || die "Invalid VYVIEW_SPEEDTEST: $SPEEDTEST (expected 0 or 1)"
   if [[ -n "$SPEEDTEST_PROVIDERS" ]] || [[ -n "$SPEEDTEST_INTERVAL" ]]; then
-    [[ "$SPEEDTEST" -eq 1 ]] || die "--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)"
+    [[ "$SPEEDTEST_DISABLED" -eq 0 ]] || die "--speedtest-providers and --speedtest-interval cannot be combined with --no-speedtest (VYVIEW_SPEEDTEST=0)"
+    SPEEDTEST=1
     SPEEDTEST_EXPLICIT=1
   fi
   if [[ -n "$SPEEDTEST_PROVIDERS" ]]; then

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func compactServer(t *testing.T, metadataStatus int) (*httptest.Server, *atomic.Int32, *atomic.Int32) {

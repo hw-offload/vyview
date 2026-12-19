@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func plaintextTestConn(ctx context.Context, conn net.Conn, timeout time.Duration) *nativeConn {

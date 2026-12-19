@@ -5,8 +5,8 @@ import (
 	"errors"
 	"log"
 
-	"github.com/mihakralj/vyview/internal/aidiag"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/aidiag"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func (p *Provider) DiagnosticContext(ctx context.Context) (aidiag.Snapshot, error) {

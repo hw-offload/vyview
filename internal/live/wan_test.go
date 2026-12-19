@@ -11,13 +11,13 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/speedtest"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
-	"github.com/mihakralj/vyview/internal/system"
-	"github.com/mihakralj/vyview/internal/wan"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/speedtest"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/wan"
 )
 
 func TestWANUsesOnlyDefaultRouteInterface(t *testing.T) {

@@ -63,8 +63,8 @@ func TestNewCheckerFeedPolicy(t *testing.T) {
 	}
 }
 
-const feedV017 = `[{"version":"v0.1.7","url":"https://github.com/mihakralj/vyview/releases/tag/v0.1.7","timestamp":"2026-12-14T09:30:00Z",
- "assets":{"linux-arm64":{"url":"https://github.com/mihakralj/vyview/releases/download/v0.1.7/vyview-linux-arm64","sha256":"00"}}}]`
+const feedV017 = `[{"version":"v0.1.7","url":"https://github.com/hw-offload/vyview/releases/tag/v0.1.7","timestamp":"2026-12-14T09:30:00Z",
+ "assets":{"linux-arm64":{"url":"https://github.com/hw-offload/vyview/releases/download/v0.1.7/vyview-linux-arm64","sha256":"00"}}}]`
 
 func feedServer(t *testing.T, handler http.HandlerFunc) *Checker {
 	t.Helper()
@@ -97,7 +97,7 @@ func TestCheckFollowsRedirectAndReportsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := c.Status()
-	if s.Latest != "v0.1.7" || !s.Available || s.URL != "https://github.com/mihakralj/vyview/releases/tag/v0.1.7" || s.Err != "" {
+	if s.Latest != "v0.1.7" || !s.Available || s.URL != "https://github.com/hw-offload/vyview/releases/tag/v0.1.7" || s.Err != "" {
 		t.Fatalf("status = %+v", s)
 	}
 	if want := time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC); !s.Published.Equal(want) {
@@ -113,7 +113,7 @@ func TestCheckFollowsRedirectAndReportsUpdate(t *testing.T) {
 
 func TestCheckSameVersionIsNotAnUpdate(t *testing.T) {
 	c := feedServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"version":"v0.1.6","url":"https://github.com/mihakralj/vyview/releases/tag/v0.1.6","timestamp":"2026-12-12T07:00:00Z"}]`))
+		_, _ = w.Write([]byte(`[{"version":"v0.1.6","url":"https://github.com/hw-offload/vyview/releases/tag/v0.1.6","timestamp":"2026-12-12T07:00:00Z"}]`))
 	})
 	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)

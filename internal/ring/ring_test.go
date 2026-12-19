@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/smooth"
-	"github.com/mihakralj/vyview/internal/storage"
-	"github.com/mihakralj/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/smooth"
+	"github.com/hw-offload/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/system"
 )
 
 func TestCurrentReadingsDisappearAndRequireFreshBaseline(t *testing.T) {

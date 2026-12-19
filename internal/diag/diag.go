@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/ring"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"

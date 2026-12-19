@@ -52,6 +52,105 @@ func TestInstallerAcceptsAppleProvider(t *testing.T) {
 	}
 }
 
+func TestInstallerSpeedtestOptionsImplySpeedtest(t *testing.T) {
+	stubs := t.TempDir()
+	writeStub(t, filepath.Join(stubs, "id"), "#!/bin/sh\necho 1\n")
+	cases := []struct {
+		name string
+		env  []string
+		args []string
+	}{
+		{
+			name: "providers and interval without --speedtest",
+			args: []string{"--version", "v0.1.16", "--speedtest-providers", "ookla,fast,fastly,apple,cloudflare", "--speedtest-interval", "1h"},
+		},
+		{
+			name: "providers only",
+			args: []string{"--speedtest-providers", "ookla"},
+		},
+		{
+			name: "interval only",
+			args: []string{"--speedtest-interval", "6h"},
+		},
+		{
+			name: "providers env var",
+			env:  []string{"VYVIEW_SPEEDTEST_PROVIDERS=ookla"},
+		},
+		{
+			name: "cli --speedtest overrides VYVIEW_SPEEDTEST=0",
+			env:  []string{"VYVIEW_SPEEDTEST=0"},
+			args: []string{"--speedtest", "--speedtest-providers", "ookla"},
+		},
+		{
+			name: "--speedtest after --no-speedtest wins",
+			args: []string{"--no-speedtest", "--speedtest", "--speedtest-providers", "ookla"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", append([]string{"../../scripts/install.sh"}, tc.args...)...)
+			cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"))
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "Please run as root") {
+				t.Fatalf("expected validation to pass to root check, got err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestInstallerSpeedtestOptionsRejectExplicitNoSpeedtest(t *testing.T) {
+	stubs := t.TempDir()
+	writeStub(t, filepath.Join(stubs, "id"), "#!/bin/sh\necho 1\n")
+	cases := []struct {
+		name string
+		env  []string
+		args []string
+	}{
+		{
+			name: "--no-speedtest before --speedtest-providers",
+			args: []string{"--no-speedtest", "--speedtest-providers", "ookla"},
+		},
+		{
+			name: "--no-speedtest after --speedtest-providers",
+			args: []string{"--speedtest-providers", "ookla", "--no-speedtest"},
+		},
+		{
+			name: "--no-speedtest with --speedtest-interval",
+			args: []string{"--no-speedtest", "--speedtest-interval", "1h"},
+		},
+		{
+			name: "VYVIEW_SPEEDTEST=0 with --speedtest-providers",
+			env:  []string{"VYVIEW_SPEEDTEST=0"},
+			args: []string{"--speedtest-providers", "ookla"},
+		},
+		{
+			name: "VYVIEW_SPEEDTEST=0 with --speedtest-interval",
+			env:  []string{"VYVIEW_SPEEDTEST=0"},
+			args: []string{"--speedtest-interval", "1h"},
+		},
+		{
+			name: "VYVIEW_SPEEDTEST=0 with VYVIEW_SPEEDTEST_PROVIDERS",
+			env:  []string{"VYVIEW_SPEEDTEST=0", "VYVIEW_SPEEDTEST_PROVIDERS=ookla"},
+		},
+		{
+			name: "--no-speedtest after --speedtest wins",
+			args: []string{"--speedtest", "--no-speedtest", "--speedtest-providers", "ookla"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("bash", append([]string{"../../scripts/install.sh"}, tc.args...)...)
+			cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"))
+			cmd.Env = append(cmd.Env, tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "cannot be combined with --no-speedtest") {
+				t.Fatalf("expected conflict error, got err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestInstallerResetDataMovesRingAsideAndRestarts(t *testing.T) {
 	ddir := t.TempDir()
 	ring := filepath.Join(ddir, "vyview.ring")

@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 )
 
 type lossSnapshot struct {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func TestResolveHostsKeaAndStaticMapping(t *testing.T) {

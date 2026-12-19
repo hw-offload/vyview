@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // NameMap resolves client IP and MAC addresses to hostnames discovered from

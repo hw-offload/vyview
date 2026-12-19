@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 func fakeBands(out map[string][]string, budget map[string]bool) countFunc {

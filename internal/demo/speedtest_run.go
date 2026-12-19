@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/hw-offload/vyview/internal/auth"
 )
 
 // SpeedTestRunPath is the only route that starts work on the router: one

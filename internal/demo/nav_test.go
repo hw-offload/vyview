@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func TestNativeNavigation(t *testing.T) {

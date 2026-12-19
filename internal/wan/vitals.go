@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
-	"github.com/mihakralj/vyview/internal/services"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/services"
 )
 
 const collectTimeout = 12 * time.Second

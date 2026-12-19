@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 	"github.com/m-lab/ndt7-client-go"
 	"github.com/m-lab/ndt7-client-go/spec"
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 type clientOptions struct {

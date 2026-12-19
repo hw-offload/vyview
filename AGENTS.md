@@ -52,7 +52,7 @@ Never:
 ## Scanning & triage
 
 - Pull open findings before editing touched files (or repo-wide for triage) and fix relevant ones alongside the request:
-  - Code Scanning (SARIF + CodeQL): `gh api 'repos/mihakralj/vyview/code-scanning/alerts?state=open&per_page=100'`
+  - Code Scanning (SARIF + CodeQL): `gh api 'repos/hw-offload/vyview/code-scanning/alerts?state=open&per_page=100'`
   - Latest CI run: `gh run list --workflow=scan.yml --limit 1` / `gh run view <id> --log-failed`
   - SonarQube US: `https://sonarqube.us/api/issues/search?componentKeys=mihakralj_vyview&resolved=false`
   - Local reports: `dist/scan/` (`make lint`, `make scan`)

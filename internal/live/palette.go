@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/opmode"
 )
 
 func (*Provider) OpModeCatalog() opmode.Catalog {

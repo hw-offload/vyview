@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 // A full BGP table is far larger than the exec output cap. The full-table

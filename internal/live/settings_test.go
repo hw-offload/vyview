@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/storage"
 )
 
 func openTestRing(t *testing.T, dir string) *ring.Store {

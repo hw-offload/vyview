@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 // Image is an installed but inactive VyOS image with its own persistent journal.
