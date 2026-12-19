@@ -18,12 +18,13 @@ Browser input is treated as untrusted; OS access is confined to compile-time all
 
 ### 1.1 Preferences Write Exception
 
-**Status:** Planned. This is the only web write that persists data, and it is limited to vyview's own preferences file, `settings.json` ([Storage Format §8](storage-format.md#8-preferences-file-settingsjson)). It never touches VyOS configuration, `/config`, `vyview.ring`, the probe, or any other file, and it never runs a command.
+**Status:** Implemented for `application/json` requests that set or clear the Overview layout (`overview`); the other display keys and the Settings form post are planned. This is the only web write that persists data, and it is limited to vyview's own preferences file, `settings.json` ([Storage Format §8](storage-format.md#8-preferences-file-settingsjson)). It never touches VyOS configuration, `/config`, `vyview.ring`, the probe, or any other file, and it never runs a command.
 
 - **Endpoint:** `POST /api/preferences` is the only route that writes the file. It accepts `application/json` from the page script (answers `204`) or a form post from the no-JavaScript Settings form (answers `303` back to `/settings`). The handler opens a single fixed path derived from the data directory; nothing from the request names a file.
 - **Authentication:** Requests require an authenticated dashboard identity: a password session or an mTLS certificate identity. The identity selects the record that changes; the request body cannot name a user. With `-auth off` there is no identity, so the endpoint answers `403` and preferences stay browser-local.
 - **CSRF and origin:** Cookie sessions require their CSRF token, as for `/logout`. Every request also requires a same-origin `Origin` header (or `Sec-Fetch-Site: same-origin`); cross-site requests are rejected before the body is read.
 - **Size limits:** The request body is at most `4 KiB`. Each user's serialized record is at most `4 KiB`, the file holds at most `64` user records, and the whole file is at most `256 KiB`. Requests over a limit are rejected with `413` and leave the file unchanged; a new identity beyond `64` records is rejected rather than evicting another user.
+- **Body:** A JSON object whose keys are preference keys. A value sets that key; `null` deletes it, which restores the dashboard default. Keys left out are unchanged.
 - **Schema limits:** Only the keys listed in the storage spec are accepted. An unknown key, a wrong type, or a value outside its enumeration rejects the whole request with `400`; nothing is partially applied. Free-text values are not accepted. The only user-supplied string is the time zone, which must load as an IANA zone.
 - **Rate limit and wear:** At most `10` writes per minute per session. Changes are coalesced and written at most once every `2 s`.
 - **No secrets:** The file never contains credentials, session IDs, AI keys, prompts, or router data.
