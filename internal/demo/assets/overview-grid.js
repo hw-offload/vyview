@@ -371,7 +371,7 @@
       select(null)
       undecorate()
       hint('')
-      if (dirty || resetPending) save()
+      if (dirty || resetPending) void save() // save handles its own errors
     }
   }
 
@@ -497,7 +497,7 @@
   const cellAt = (x, y) => {
     const rect = gridEl().getBoundingClientRect()
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null
-    const gap = parseFloat(getComputedStyle(gridEl()).columnGap) || 0
+    const gap = Number.parseFloat(getComputedStyle(gridEl()).columnGap) || 0
     const cw = (rect.width + gap) / state.cols
     const rh = (rect.height + gap) / state.rows
     return [Math.min(state.cols - 1, Math.floor((x - rect.left) / cw)), Math.min(state.rows - 1, Math.floor((y - rect.top) / rh))]
