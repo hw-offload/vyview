@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/probe"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/probe"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 const zonedFirewall = `firewall {

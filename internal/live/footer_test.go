@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/release"
-	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/release"
+	"github.com/hw-offload/vyview/internal/ring"
 )
 
 func TestFooterShowsVyviewVersion(t *testing.T) {

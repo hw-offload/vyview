@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/diag"
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/diag"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 const DefaultSocketPath = "/run/vyview/probe.sock"

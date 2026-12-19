@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 var errStageComplete = errors.New("transfer byte plan complete")

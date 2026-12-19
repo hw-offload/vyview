@@ -297,7 +297,7 @@ jobs:
 
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyview, 1.0)" \
+            -H "User-Agent: DiscordBot (https://github.com/hw-offload/vyview, 1.0)" \
             -H "Content-Type: application/json" \
             -d "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/${CHANNEL_ID}/messages")

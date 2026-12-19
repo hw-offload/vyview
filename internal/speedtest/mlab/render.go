@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 var csvHeader = []string{

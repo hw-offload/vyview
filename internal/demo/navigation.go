@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 var lenses = []Destination{

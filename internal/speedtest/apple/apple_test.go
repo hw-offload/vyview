@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // limiter shares one rate across every handler, like a bottleneck link.

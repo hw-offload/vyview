@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 type ASK2Fallbacks struct {

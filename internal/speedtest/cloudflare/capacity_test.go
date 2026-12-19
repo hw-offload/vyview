@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 // Each request is paced to streamRate bytes/s, like a single TCP flow held

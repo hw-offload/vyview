@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/diag"
+	"github.com/hw-offload/vyview/internal/diag"
 )
 
 func TestPingReachesOnlyDefaultGatewaysAndTheUpstreamAnchor(t *testing.T) {

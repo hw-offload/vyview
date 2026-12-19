@@ -7,9 +7,9 @@
 
 ## Sources and findings
 
-Reviewed the complete pick list and rationale in [issue #3](https://github.com/mihakralj/vyview/issues/3)
-and the complete pick list in [issue #4](https://github.com/mihakralj/vyview/issues/4),
-plus the partial list in [issue #2](https://github.com/mihakralj/vyview/issues/2).
+Reviewed the complete pick list and rationale in [issue #3](https://github.com/hw-offload/vyview/issues/3)
+and the complete pick list in [issue #4](https://github.com/hw-offload/vyview/issues/4),
+plus the partial list in [issue #2](https://github.com/hw-offload/vyview/issues/2).
 Issue #3 includes a six-page [semantics rationale PDF](https://github.com/user-attachments/files/36042699/Icon.semantics.rationale.-.Daegara.pdf).
 Issue #2 covers 67 slots; issues #3 and #4 each cover 260.
 

@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 	v2 "github.com/m-lab/locate/api/v2"
 	"github.com/m-lab/ndt7-client-go"
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
 )
 
 const maxLocateResponseBytes = 1 << 19

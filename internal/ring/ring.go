@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/storage"
-	"github.com/mihakralj/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/system"
 )
 
 // InterfaceRates holds the most recently computed rates and sliding-window fault deltas.

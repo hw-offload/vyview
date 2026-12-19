@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/mihakralj/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/opmode"
 )
 
 func (Fixtures) OpModeCatalog() opmode.Catalog {

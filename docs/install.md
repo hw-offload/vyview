@@ -34,7 +34,7 @@ flowchart LR
 | Tools | `curl` to download, `sha256sum` for the checksum check, and `python3` only with `--token`. |
 | WAN vitals | The **WAN** page sends outbound HTTPS to `api.ipify.org`/`api6.ipify.org`, `4.ident.me`/`6.ident.me` or `ipv4.seeip.org`/`ipv6.seeip.org`, and one DNS query to each upstream resolver, when the page is opened and at most once a minute. |
 | Bandwidth tests | On by default. Once an internet connection is detected, the web service runs five bandwidth providers every hour (`mlab` at most every six to nine hours); each full run saturates the WAN link for a few minutes and moves several GB. Turn them off with `--no-speedtest` or reduce them ([§12](#12-bandwidth-tests)). |
-| Update check | The web service fetches `https://github.com/mihakralj/vyview/releases/latest/download/version.json` (redirected to GitHub's release download host) 15 seconds after start and then every 12 hours, and shows a `vX.Y.Z available` chip in the header when a newer release exists. The request carries only `User-Agent: vyview/<version>`. Nothing is downloaded or installed; upgrade with [§8](#8-upgrade). Turn it off with `--no-update-check`. |
+| Update check | The web service fetches `https://github.com/hw-offload/vyview/releases/latest/download/version.json` (redirected to GitHub's release download host) 15 seconds after start and then every 12 hours, and shows a `vX.Y.Z available` chip in the header when a newer release exists. The request carries only `User-Agent: vyview/<version>`. Nothing is downloaded or installed; upgrade with [§8](#8-upgrade). Turn it off with `--no-update-check`. |
 
 Enable `service https` if it is not already enabled:
 
@@ -58,19 +58,19 @@ To bind `service https` to a custom port, a specific LAN address, or a custom se
 2. Run the installer. It downloads the latest release for the router's architecture:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
+   curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash
    ```
 
    To install a specific release, pass its tag:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.5
+   curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.5
    ```
 
    To install without the bandwidth tests:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --no-speedtest
+   curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --no-speedtest
    ```
 
 3. Wait for `[vyview] Installation complete! vyview-podman.service, vyview-probe.service and vyview.service are active.`
@@ -87,7 +87,7 @@ Pass options after `bash -s --` when piping from `curl`, or after the script pat
 | Option | Environment variable | Default | Effect |
 | --- | --- | --- | --- |
 | `--version <tag>` | `VYVIEW_VERSION` | `latest` | Release tag to download, for example `v0.1.5`. |
-| `--repo <owner/name>` | `VYVIEW_REPO` | `mihakralj/vyview` | GitHub repository to download releases from. |
+| `--repo <owner/name>` | `VYVIEW_REPO` | `hw-offload/vyview` | GitHub repository to download releases from. |
 | `--token <token>` | `GITHUB_TOKEN` | none | Download through the GitHub API with this token, for private repositories. Requires `python3`. |
 | `--local <path>` | none | none | Install this binary instead of downloading one. It must be an ELF binary. |
 | `--auth <mode>` | `VYVIEW_AUTH` | `vyos` | Authentication mode: `vyos`, `mtls`, or `off`. Passed to the binary as `-auth`. |
@@ -221,7 +221,7 @@ Behind the proxy, password sign-in works only over HTTPS. After five failed atte
    - `vyview-podman <version> read-only Podman snapshot: /run/vyview-podman/state.json every 10s`
    - `vyview-probe <version> read-only UNIX socket: /run/vyview/probe.sock`
    - `vyview <version>`
-   - `update check: https://github.com/mihakralj/vyview/releases/latest/download/version.json every 12h`, or `update check disabled` with `--no-update-check`
+   - `update check: https://github.com/hw-offload/vyview/releases/latest/download/version.json every 12h`, or `update check disabled` with `--no-update-check`
    - `Persistent datastore: <path> (...)`
    - With empty bandwidth history: `WAN speed tests: ookla,fast,fastly,apple,mlab,cloudflare initial sweep now, 2m0s cooldown after each provider, then one every 1h0m0s; each run waits for an internet connection`. With retained bandwidth: `WAN speed tests: ookla,fast,fastly,apple,mlab,cloudflare in rotation, one every 1h0m0s, first at 14:00 UTC; each run waits for an internet connection`. With `--no-speedtest`: `WAN speed tests: off (-speedtest=false)`.
    - `Authentication enabled: mode=vyos trustProxy=true`
@@ -258,10 +258,10 @@ Re-run the installer with the same options you used to install. It stops the ser
 
 ```sh
 # Latest release
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash
 
 # Specific release
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.5
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --version v0.1.5
 ```
 
 The restart ends all sessions, so users must sign in again. VyOS image upgrades are handled by the boot hook ([§5.5](#55-image-upgrade-boot-hook)). They keep the vyview release that was installed and do not download a newer one.
@@ -281,7 +281,7 @@ sudo bash /config/user-data/vyview/install.sh --uninstall
 If the copy does not exist, for example after `--no-persist`, run the installer from GitHub instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 Uninstall removes:
@@ -331,10 +331,10 @@ The dashboard has no button for this. It stays read-only by design: no HTTP endp
    This target writes `dist/vyview-linux-arm64`, `dist/vyview-linux-amd64` and `dist/SHA256SUMS`, stamped with the version from `git describe` (for example `v0.1.6+3-gabc1234`). Without npm, build one architecture with the matching line from the `release-binaries` target. The generated assets are already in the repository:
 
    ```sh
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X github.com/mihakralj/vyview/internal/release.Version=<version>" -o dist/vyview-linux-amd64 ./cmd/vyview
+   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X github.com/hw-offload/vyview/internal/release.Version=<version>" -o dist/vyview-linux-amd64 ./cmd/vyview
    ```
 
-   Use the release tag for `<version>`, or the tag plus SemVer build metadata such as `v0.1.6+local` for a modified tree. Do not pass raw `git describe` output: `v0.1.6-3-gabc1234` is a pre-release that ranks below `v0.1.6`, so the header would offer an update you already have. Without the `-X` setting the binary reports `dev` in the header and footer and never shows an update alert. To reproduce a published release, check out its tag and run `GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=<tag>`. The binaries match the release's `SHA256SUMS`; without `-buildvcs=false`, Go stamps the Git revision into the binary and the digest differs. Each release binary also has a build-provenance attestation: `gh attestation verify vyview-linux-arm64 --repo mihakralj/vyview`.
+   Use the release tag for `<version>`, or the tag plus SemVer build metadata such as `v0.1.6+local` for a modified tree. Do not pass raw `git describe` output: `v0.1.6-3-gabc1234` is a pre-release that ranks below `v0.1.6`, so the header would offer an update you already have. Without the `-X` setting the binary reports `dev` in the header and footer and never shows an update alert. To reproduce a published release, check out its tag and run `GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=<tag>`. The binaries match the release's `SHA256SUMS`; without `-buildvcs=false`, Go stamps the Git revision into the binary and the digest differs. Each release binary also has a build-provenance attestation: `gh attestation verify vyview-linux-arm64 --repo hw-offload/vyview`.
 
 2. Copy the binary for the router's architecture and the installer to the router:
 
@@ -414,13 +414,13 @@ Each run waits for an internet connection. When a run is due, vyview opens a TCP
 To turn the tests off, add `--no-speedtest`. It works with both the piped and the local installer:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --no-speedtest
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --no-speedtest
 ```
 
 The installer adds `-speedtest=false` to `vyview.service` and keeps the unit's `MemoryMax` at `64M` ([§5.3](#53-systemd-units)). To run fewer providers or run less often:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest-providers ookla,fastly --speedtest-interval 6h
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash -s -- --speedtest-providers ookla,fastly --speedtest-interval 6h
 ```
 
 While tests run, the installer raises the unit's `MemoryMax` to `256M`. The boot hook carries the same options across image upgrades. Before it changes anything, the installer checks whether the selected vyview has built-in bandwidth tests. Releases up to `v0.1.8` do not: they ran a separate `netspeed` binary, which the installer removes together with its `/config/user-data` copy. Such a release is installed without bandwidth tests and a warning, unless `--speedtest`, `--speedtest-providers` or `--speedtest-interval` asked for them, which stops the install. `--netspeed <path>` is still accepted as a deprecated alias of `--speedtest`.

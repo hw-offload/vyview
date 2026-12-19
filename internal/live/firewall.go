@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/probe"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/probe"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // firewallSections lists the firewall views; Zones and Flowtables appear only when configured.

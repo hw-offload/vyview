@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func TestTransferInstrumentationClearsUnavailableLatency(t *testing.T) {

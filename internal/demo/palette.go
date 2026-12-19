@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mihakralj/vyview/internal/opmode"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // OpModeProvider supplies immutable documentation, never a command runner.

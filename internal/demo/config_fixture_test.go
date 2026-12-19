@@ -1,6 +1,6 @@
 package demo
 
-import "github.com/mihakralj/vyview/internal/vyosconfig"
+import "github.com/hw-offload/vyview/internal/vyosconfig"
 
 // Keep the fixture independent of the workstation's configuration and CLI.
 var fixtureTree = vyosconfig.Parse(`container {

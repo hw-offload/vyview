@@ -17,9 +17,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest"
-	"github.com/mihakralj/vyview/internal/speedtest/cloudflare"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest"
+	"github.com/hw-offload/vyview/internal/speedtest/cloudflare"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func TestSpeedTesterInitialSweepCooldownAndRotation(t *testing.T) {

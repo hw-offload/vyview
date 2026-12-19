@@ -1,4 +1,4 @@
-module github.com/mihakralj/vyview
+module github.com/hw-offload/vyview
 
 go 1.26.12
 

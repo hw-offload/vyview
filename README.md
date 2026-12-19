@@ -4,14 +4,14 @@
 
 The web UI is designed to remain read-only. An opt-in MCP interface with audit-logged `set → commit-confirm → save` writes is part of the target design, but is **not implemented in the current binary**.
 
-Help choose the dashboard's icon style: [compare 260 semantic slots and share your picks](https://mihakralj.github.io/vyview/).
+Help choose the dashboard's icon style: [compare 260 semantic slots and share your picks](https://hw-offload.github.io/vyview/).
 
 ## Installing on VyOS (Mono Gateway ARM64 & x86_64)
 
 On a VyOS router with `service https` enabled (`configure; set service https; commit; save`), the installer downloads the release binary for `arm64` or `amd64`. It checks the binary against the release's `SHA256SUMS`, sets up the hardened `vyview-podman`, `vyview-probe` and `vyview` systemd units, and publishes the dashboard through VyOS's Nginx. It also registers a boot hook in `/config/scripts/vyos-postconfig-bootup.script` that reinstalls vyview after VyOS image upgrades. By default vyview runs hourly WAN bandwidth tests that move several GB each; append `-s -- --no-speedtest` to `sudo bash` to turn them off. To pin a release, append `-s -- --version v0.1.5` to `sudo bash`. Then open `https://<router-address>/` and sign in with your VyOS account.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mihakralj/vyview/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/hw-offload/vyview/main/scripts/install.sh | sudo bash
 ```
 
 **For prerequisites, installer options, verification, upgrade, uninstall, local builds, and troubleshooting, see the [Installation Guide](docs/install.md).**
@@ -68,7 +68,7 @@ In `live` mode, **WAN** opens on its key vitals: WAN and public IPv4/IPv6 addres
 
 The interface uses locally embedded [IBM Plex Sans 1.3.6](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-sans%401.3.6) and [IBM Plex Mono 2.5.0](https://github.com/IBM/plex/releases/tag/%40ibm%2Fplex-mono%402.5.0). Both are licensed under the [SIL Open Font License 1.1](internal/demo/assets/fonts/LICENSE.txt). No font requests are sent to external services.
 
-Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://mihakralj.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
+Compare proposed icon styles across all semantic slots in the [interactive community gallery](https://hw-offload.github.io/vyview/). The [Mockup Index](docs/ui/dashboard-features.md#mockups) is the visual screen reference. Production configuration handling, MCP, and hardware validation remain outside the current feature set.
 
 ### Data Providers
 

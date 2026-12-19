@@ -1,6 +1,6 @@
 package live
 
-import "github.com/mihakralj/vyview/internal/demo"
+import "github.com/hw-offload/vyview/internal/demo"
 
 // These sections are also used by the collapsed rail before a page is opened.
 // Page builders copy them before attaching readings to keep browsing collector-free.

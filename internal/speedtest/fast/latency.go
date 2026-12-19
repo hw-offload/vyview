@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 var errInsufficientLatency = errors.New("timeout_or_insufficient_samples")

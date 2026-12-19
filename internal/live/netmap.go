@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/routing"
-	"github.com/mihakralj/vyview/internal/services"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/routing"
+	"github.com/hw-offload/vyview/internal/services"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // netMapInput gathers the network map's inputs from caches the dashboard

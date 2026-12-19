@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 // Entry represents a single parsed systemd journal record.

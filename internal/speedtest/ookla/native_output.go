@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 const nativeTimestampLayout = "2006-01-02T15:04:05Z"

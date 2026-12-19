@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 	"github.com/m-lab/ndt7-client-go"
 	"github.com/m-lab/ndt7-client-go/spec"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 const (

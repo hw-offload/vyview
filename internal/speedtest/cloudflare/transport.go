@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/speedtest/netutil"
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 )
 
 const maxUploadResponseBytes uint64 = 64 << 10

@@ -3,7 +3,7 @@ package live
 import (
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/routing"
+	"github.com/hw-offload/vyview/internal/routing"
 )
 
 func TestNetMapOSPFMergesVersionsAndSkipsUnfinishedAdjacencies(t *testing.T) {

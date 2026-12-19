@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/settings"
-	"github.com/mihakralj/vyview/internal/storage"
-	"github.com/mihakralj/vyview/internal/wan"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/settings"
+	"github.com/hw-offload/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/wan"
 )
 
 func TestMain(m *testing.M) {

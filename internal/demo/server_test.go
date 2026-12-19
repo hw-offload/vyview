@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/release"
+	"github.com/hw-offload/vyview/internal/release"
 )
 
 type testProvider struct{ emptyProvider }
@@ -178,7 +178,7 @@ func TestAssetCachingHeaders(t *testing.T) {
 }
 
 func TestTopbarShowsBuildAndNewerRelease(t *testing.T) {
-	const tag = "https://github.com/mihakralj/vyview/releases/tag/"
+	const tag = "https://github.com/hw-offload/vyview/releases/tag/"
 	status := release.Status{Current: "v0.1.6", Latest: "v0.1.7", URL: tag + "v0.1.7", Available: true}
 	handler, err := newHandler(Fixtures{}, Options{Release: func() release.Status { return status }}, fixtureScenario)
 	if err != nil {

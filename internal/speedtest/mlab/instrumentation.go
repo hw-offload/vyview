@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 	"github.com/m-lab/ndt7-client-go/spec"
-	"github.com/mihakralj/vyview/internal/speedtest/output"
 )
 
 // NDT7 normally runs each direction for up to ten seconds. Sample elapsed time

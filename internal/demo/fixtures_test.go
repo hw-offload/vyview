@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/logs"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/logs"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 type Fixtures struct{}

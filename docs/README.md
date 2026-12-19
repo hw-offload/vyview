@@ -19,7 +19,7 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 
 ## Quick Reading Guides
 
-- **Choosing a Carbon icon?** Follow the [active icon contract](ui/design-system.md#4-iconography) and use the [comparison gallery](https://mihakralj.github.io/vyview/) to review semantic mappings. Gallery alternatives do not change the selected Carbon library.
+- **Choosing a Carbon icon?** Follow the [active icon contract](ui/design-system.md#4-iconography) and use the [comparison gallery](https://hw-offload.github.io/vyview/) to review semantic mappings. Gallery alternatives do not change the selected Carbon library.
 - **New to vyview?** Start with [Product Overview](architecture/overview.md) and [Information Architecture](ui/information-architecture.md).
 - **Installing on a router?** Follow the [Installation Guide](install.md).
 - **Building collectors, SSE, or storage?** Read [System Architecture](architecture/system-architecture.md), [Storage Format (`vyview.ring`)](architecture/storage-format.md), and [Performance & Testing](architecture/performance-and-testing.md).
@@ -58,7 +58,7 @@ The router UI uses the active icon build contract in the [Design System](ui/desi
 | [Information Architecture](ui/information-architecture.md) | Target navigation catalogue with CLI mappings and vyview-derived features, four cross-tree lenses, capability-gated operational roots, Configuration, Settings, CLI palette, and URL/state contract. |
 | [Design System](ui/design-system.md) | Carbon-aligned color tokens and SVG icons, local IBM Plex typography, protanopia accessibility, chart craft, flat square geometry, tables, units, and WCAG 2.2 AA motion. |
 | [Visual Asset & Icon Inventory](ui/visual-asset-inventory.md) | Provider-independent asset backlog, 25-symbol migration map, coverage of all 18 page specs, and [HTML library comparison](ui/visual-asset-inventory.md#9-interactive-html-library-comparison) generation and Pro setup. |
-| [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://mihakralj.github.io/vyview/). |
+| [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://hw-offload.github.io/vyview/). |
 | [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, chart selection and integrity rules, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M17`). |
 | [Page Specifications](ui/pages/README.md) | Operational page contracts, including [AI Diagnostics](ui/pages/19-ai-diagnostics.md), and common loading/empty/stale/error rules. |
 

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 // Windows are the journal windows the logs page counts over, shortest first.

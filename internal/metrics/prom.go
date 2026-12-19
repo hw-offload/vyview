@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/probe"
-	"github.com/mihakralj/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/probe"
+	"github.com/hw-offload/vyview/internal/ring"
 )
 
 const conntrackCacheTTL = 5 * time.Second

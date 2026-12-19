@@ -26,7 +26,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/oauth2"
 
-	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/hw-offload/vyview/internal/auth"
 )
 
 // Account sign-in. Neither ChatGPT's open-source flow nor a Google desktop

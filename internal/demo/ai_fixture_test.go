@@ -3,7 +3,7 @@ package demo
 import (
 	"context"
 
-	"github.com/mihakralj/vyview/internal/aidiag"
+	"github.com/hw-offload/vyview/internal/aidiag"
 )
 
 func (Fixtures) DiagnosticContext(context.Context) (aidiag.Snapshot, error) {

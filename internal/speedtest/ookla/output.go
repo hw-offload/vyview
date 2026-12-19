@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mihakralj/vyview/internal/speedtest/output"
+	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
 
 func sanitizeHuman(text string) string {

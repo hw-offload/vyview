@@ -472,6 +472,8 @@ jobs:
           commit_url = f"https://github.com/{repo}/commit/{sha}"
           security_url = f"https://github.com/{repo}/security/code-scanning"
           sonar_url = "https://sonarqube.us/dashboard?id=mihakralj_vyview"
+          semgrep_url = f"https://semgrep.dev/orgs/VyView/findings?repo={repo}&ref=refs/heads/{ref_name}"
+          dashboards_value = f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url}) · [Semgrep Cloud]({semgrep_url})"
 
           def read_failures(path_str: str) -> str:
               p = Path(path_str)
@@ -749,6 +751,7 @@ jobs:
                   fields.append({"name": "AI failure summary", "value": trunc(ai_summary), "inline": False})
               if passed_names:
                   fields.append({"name": "Passed", "value": trunc(", ".join(passed_names)), "inline": False})
+              fields.append({"name": "Dashboards", "value": dashboards_value, "inline": False})
           else:
               if has_open_risks:
                   title = f"⚠️ vyview Scan Passed — Open Findings on {ref_name}"
@@ -781,7 +784,7 @@ jobs:
                   {"name": "Quality verdict", "value": trunc(ai_verdict or default_verdict), "inline": False},
                   {
                       "name": "Dashboards",
-                      "value": f"[Code Scanning]({security_url}) · [SonarQube US]({sonar_url})",
+                      "value": dashboards_value,
                       "inline": False,
                   },
               ]
@@ -800,7 +803,7 @@ jobs:
 
           HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
-            -H "User-Agent: DiscordBot (https://github.com/mihakralj/vyview, 1.0)" \
+            -H "User-Agent: DiscordBot (https://github.com/hw-offload/vyview, 1.0)" \
             -H "Content-Type: application/json" \
             -d "${PAYLOAD}" \
             "https://discord.com/api/v10/channels/1583526915036282890/messages")

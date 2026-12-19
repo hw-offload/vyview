@@ -3,7 +3,7 @@ package demo
 import (
 	"strings"
 
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // ConfigNodes projects the redacted saved snapshot into native disclosure rows.

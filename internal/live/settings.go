@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/demo"
 )
 
 // installerCopy is where scripts/install.sh keeps itself for upgrades and maintenance.

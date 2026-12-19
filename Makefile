@@ -5,7 +5,7 @@
 # untagged build never ranks below its tag. Without git history it is "dev".
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed -E 's/-([0-9]+-g[0-9a-f]+)(-dirty)?$$/+\1\2/; s/^([^+]*)-dirty$$/\1+dirty/')
 VERSION := $(or $(VERSION),dev)
-LDFLAGS := -s -w -X github.com/mihakralj/vyview/internal/release.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/hw-offload/vyview/internal/release.Version=$(VERSION)
 
 check: css
 	npm run test:icons

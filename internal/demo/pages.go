@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
-	"github.com/mihakralj/vyview/internal/logs"
-	"github.com/mihakralj/vyview/internal/release"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/logs"
+	"github.com/hw-offload/vyview/internal/release"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 var ErrNotFound = errors.New("view not found")
