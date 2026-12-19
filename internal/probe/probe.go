@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,8 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/diag"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 const DefaultSocketPath = "/run/vyview/probe.sock"
@@ -31,6 +34,9 @@ type Server struct {
 	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
 	VerifyFn      func(ctx context.Context, user, pass string) error
 	PodmanState   string // vyview-podman snapshot; defaults to containers.DefaultStatePath
+	// PingFn and GatewaysFn default to raw ICMP and the kernel's default routes.
+	PingFn     func(ctx context.Context, target string, count int) (diag.ProbeResult, error)
+	GatewaysFn func() ([]netip.Addr, error)
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -43,27 +49,33 @@ func (s *Server) ListenAndServe(ctx context.Context, sockPath string) error {
 	}
 	_ = os.Remove(sockPath)
 
-	ln, err := net.Listen("unix", sockPath)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", sockPath)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(sockPath, 0o660); err != nil {
+	if err := os.Chmod(sockPath, 0o660); err != nil { //nolint:gosec // G302: group-accessible unix socket gated by SO_PEERCRED
 		_ = ln.Close()
 		return err
 	}
+	ln = wrapProbePeerCheck(ln, nil)
 
 	httpSrv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	go func() {
 		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
-		_ = os.Remove(sockPath)
 	}()
 	err = httpSrv.Serve(ln)
+	_ = os.Remove(sockPath)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -100,12 +112,12 @@ func (s *Server) Handler() http.Handler {
 				limit = n
 			}
 		}
-		f, err := os.Open(ctPath)
+		f, err := os.Open(ctPath) //nolint:gosec // G304: /proc/net/nf_conntrack path configured on probe
 		if err != nil {
 			http.Error(w, "conntrack unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		writeJSON(w, ParseConntrack(f, limit))
 	})
 	mux.HandleFunc("GET /v1/qdisc", func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +134,8 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "wg unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		writeJSON(w, ParseWGDump(string(raw), time.Now().UTC()))
+		defer clear(raw)
+		writeJSON(w, ParseWGDumpBytes(raw, time.Now().UTC()))
 	})
 	mux.HandleFunc("GET /v1/module", func(w http.ResponseWriter, r *http.Request) {
 		iface := r.URL.Query().Get("iface")
@@ -136,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CollectDataplane(r.Context()))
 	})
+	mux.HandleFunc("GET /v1/ping", s.handlePing(&pingLimiter{}))
 	statePath := s.PodmanState
 	if statePath == "" {
 		statePath = containers.DefaultStatePath
@@ -148,7 +162,16 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, snap)
 	})
+	authSlots := make(chan struct{}, 4)
 	mux.HandleFunc("POST /v1/auth", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case authSlots <- struct{}{}:
+			defer func() { <-authSlots }()
+		default:
+			http.Error(w, "too many concurrent auth requests", http.StatusTooManyRequests)
+			return
+		}
+		started := time.Now()
 		var req struct {
 			Username string `json:"username"`
 			Password string `json:"password"`
@@ -163,15 +186,29 @@ func (s *Server) Handler() http.Handler {
 			allowed = []string{"vyattacfg", "vyattaop", "sudo", "adm"}
 		}
 		verifyFn := s.VerifyFn
+		reject := func() {
+			// Normalize fast-path rejection timing to reduce username enumeration.
+			if verifyFn == nil {
+				if rem := 50*time.Millisecond - time.Since(started); rem > 0 {
+					t := time.NewTimer(rem)
+					select {
+					case <-t.C:
+					case <-r.Context().Done():
+						t.Stop()
+					}
+				}
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
 		if verifyFn == nil {
 			verifyFn = vyexec.VerifyUnixPassword
 			if !userInAllowedGroups(req.Username, allowed) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				reject()
 				return
 			}
 		}
 		if err := verifyFn(r.Context(), req.Username, req.Password); err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			reject()
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true, "user": req.Username})
@@ -203,7 +240,7 @@ func userInAllowedGroups(username string, allowed []string) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		parts := strings.Split(sc.Text(), ":")
@@ -226,23 +263,23 @@ func userInAllowedGroups(username string, allowed []string) bool {
 type Client struct {
 	sockPath string
 	http     *http.Client
+	ping     *http.Client // no fixed timeout; Ping bounds each request by its echo count
 }
 
 func NewClient(sockPath string) *Client {
 	if sockPath == "" {
 		sockPath = DefaultSocketPath
 	}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sockPath)
+		},
+	}
 	return &Client{
 		sockPath: sockPath,
-		http: &http.Client{
-			Timeout: 3 * time.Second,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					var d net.Dialer
-					return d.DialContext(ctx, "unix", sockPath)
-				},
-			},
-		},
+		http:     &http.Client{Timeout: 3 * time.Second, Transport: transport},
+		ping:     &http.Client{Transport: transport},
 	}
 }
 
@@ -253,10 +290,11 @@ func (c *Client) getJSON(ctx context.Context, path string, out any) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
@@ -307,7 +345,7 @@ func (c *Client) Containers(ctx context.Context) (containers.Snapshot, error) {
 
 // VerifyAuth delegates OS password + operator-group verification to vyview-probe.
 func (c *Client) VerifyAuth(ctx context.Context, username, password string) error {
-	body, err := json.Marshal(struct {
+	body, err := json.Marshal(struct { //nolint:gosec // G117: local unix-socket auth request to vyview-probe
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}{Username: username, Password: password})
@@ -321,11 +359,13 @@ func (c *Client) VerifyAuth(ctx context.Context, username, password string) erro
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return errors.New("invalid credentials")
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }

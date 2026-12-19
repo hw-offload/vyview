@@ -3,7 +3,22 @@
 ;(() => {
   const searchLink = document.querySelector('[data-search-link]')
   if (!searchLink) return
-  const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text })
+  const make = (tag, text) => {
+    const el = document.createElement(tag)
+    el.textContent = text
+    return el
+  }
+  const safePath = href => {
+    if (typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//') || href.startsWith('/\\')) return '/'
+    const url = new URL(href, location.origin)
+    if (url.origin !== location.origin || url.protocol !== location.protocol) return '/'
+    return url.pathname + url.search + url.hash
+  }
+  const makeLink = (text, href) => {
+    const el = make('a', text)
+    el.setAttribute('href', safePath(href))
+    return el
+  }
   const words = text => text.trim().split(/\s+/).filter(Boolean)
   const safeArg = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/
   const historyKey = 'vyview-palette-commands'
@@ -97,7 +112,7 @@
         if (full && children.has(full.key)) { base = full; prefix = '' }
       }
       if (!base) return false
-      const options = [...(children.get(base.key) || [])].filter(t => t.startsWith(prefix)).sort()
+      const options = [...(children.get(base.key) || [])].filter(t => t.startsWith(prefix)).sort((a, b) => a.localeCompare(b))
       if (!options.length) return false
       const set = t => {
         input.value = (run ? 'run ' : '') + [base.text, t].filter(Boolean).join(' ') + ' '
@@ -121,7 +136,7 @@
       const results = [...pages, ...(ts.length ? model.evidence || [] : [])].filter(r =>
         ts.every(t => `${r.Title} ${r.Context} ${r.Href}`.toLowerCase().includes(t)))
       reset(results.length ? `${results.length} ${ts.length ? 'matches' : 'dashboard pages'}` : 'No matching page or indexed record.')
-      for (const r of results.slice(0, 80)) item(Object.assign(make('a', r.Title), { href: r.Href }), r.Context)
+      for (const r of results.slice(0, 80)) item(makeLink(r.Title, r.Href), r.Context)
     }
     const configAction = (verb, tokens) => {
       const selected = new URL(searchLink.href).searchParams.get('node')
@@ -142,7 +157,7 @@
     const table = async (href, stages, ticket) => {
       const parsed = stages.map(stage => {
         if (stage.trim() === 'count') return { count: true }
-        const m = /^(match|no-match)\s+(.+)$/.exec(stage.trim())
+        const m = /^(match|no-match)[ \t]+(\S.*)$/.exec(stage.trim())
         // A bounded regular-expression dialect avoids catastrophic backtracking.
         // Allow anchors, literal text, dot and one .*, but no groups/repetitions.
         if (!m || m[2].length > 96 || /[()[\]{}+?\\]/.test(m[2]) || (m[2].match(/\*/g) || []).length > 1 || /(^|[^.])\*/.test(m[2])) {
@@ -150,7 +165,11 @@
         }
         const [before, after] = m[2].split('.*')
         if (m[2].slice(1).includes('^') || m[2].slice(0, -1).includes('$')) throw new Error('Use ^ or $ only at the ends of the pattern.')
+        // bounded dialect (<=96 chars, no groups/repetitions)
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
         const first = new RegExp(before)
+        // bounded dialect (<=96 chars, no groups/repetitions)
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
         const rest = after === undefined ? null : new RegExp(after)
         const matches = text => {
           const hit = first.exec(text)
@@ -199,7 +218,7 @@
       if (href) {
         remember(result.text)
         if (pipes.length) return table(href, pipes, ticket)
-        location.assign(href)
+        location.assign(safePath(href))
         return
       }
       if (!nodes[result.key]?.leaf && children.has(result.key)) {
@@ -211,9 +230,19 @@
         ? 'No backed dashboard view for this installed command. Copy it for the router CLI.'
         : 'No backed dashboard view for this installed path. Copy the path for CLI help.')
       const line = make('code', result.text)
-      const button = make('button', 'Copy command')
+      const button = make('button', '')
       button.type = 'button'
+      button.className = 'copy-icon-btn'
+      button.title = 'Copy command'
+      button.setAttribute('aria-label', 'Copy command')
       button.dataset.copy = result.text
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      icon.setAttribute('aria-hidden', 'true')
+      icon.setAttribute('focusable', 'false')
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+      use.setAttribute('href', '#icon-copy')
+      icon.append(use)
+      button.prepend(icon)
       item(line)
       item(button)
       remember(result.text)
@@ -231,7 +260,7 @@
         const r = resolve(tokens)
         if (r && Object.hasOwn(views, r.text) && !/\s$/.test(input.value)) {
           reset('Read-only view · press Enter to open')
-          item(Object.assign(make('a', r.text), { href: views[r.text] }), nodes[r.key]?.help)
+          item(makeLink(r.text, views[r.text]), nodes[r.key]?.help)
         } else if (!suggestions(false, false)) reset('Press Enter to resolve this command or ? for token help.')
       } else records(input.value)
     })
@@ -284,11 +313,11 @@
   searchLink.addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button) return
     event.preventDefault()
-    open()
+    void open()
   })
   document.addEventListener('keydown', event => {
     if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k') return
     event.preventDefault()
-    open()
+    void open()
   })
 })()

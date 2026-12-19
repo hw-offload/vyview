@@ -24,7 +24,7 @@ Questions 1 to 4 are "is something wrong" questions. Question 5 is interesting b
 
 HOW: method and frameworks
 
-Repo inspection. The repo github.com/mihakralj/vyview is public. The README and the v0.1.0 release notes were read. Deep files (docs/ui/pages/, docs/ui/dashboard-features.md, docs/architecture/performance-and-testing.md, internal/demo/) were not reachable with the tools available in this pass; a dedicated follow-up attempt also failed on permissions. Treat the vyview column of the matrix as "documented in README/release notes" rather than "verified in the Overview template."
+Repo inspection. The repo github.com/hw-offload/vyview is public. The README and the v0.1.0 release notes were read. Deep files (docs/ui/pages/, docs/ui/dashboard-features.md, docs/architecture/performance-and-testing.md, internal/demo/) were not reachable with the tools available in this pass; a dedicated follow-up attempt also failed on permissions. Treat the vyview column of the matrix as "documented in README/release notes" rather than "verified in the Overview template."
 
 Benchmark. Vendor documentation was used for pfSense, OPNsense, FortiGate, PAN-OS, ntopng, OpenWrt, Proxmox and Firewalla. UniFi and MikroTik descriptions lean partly on third-party tools and community posts and are flagged as such.
 

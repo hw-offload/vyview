@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -77,12 +79,18 @@ func (c Connection) resolve() (Connection, error) {
 	}
 	c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 	u, err := url.Parse(c.Endpoint)
+	scheme := ""
+	if u != nil {
+		scheme = strings.ToLower(u.Scheme)
+	}
 	if err != nil || len(c.Endpoint) > 2048 || u == nil || u.Hostname() == "" ||
-		(u.Scheme != "https" && u.Scheme != "http") || u.User != nil ||
+		(scheme != "https" && scheme != "http") || u.User != nil ||
 		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" ||
 		strings.Contains(u.Path, "..") || strings.ContainsAny(u.Path, "\\ \t\r\n") {
 		return c, errors.New("Use an HTTP(S) API base URL without credentials, query parameters, fragments or encoded paths.")
 	}
+	u.Scheme = scheme
+	c.Endpoint = strings.TrimRight(u.String(), "/")
 	return c, nil
 }
 
@@ -100,8 +108,21 @@ func (c Connection) completionURL() string {
 	return c.Endpoint + "/chat/completions"
 }
 
+func checkOutboundAddr(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return errors.New("AI endpoint address is blocked")
+	}
+	addr := ap.Addr().Unmap()
+	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() || addr.IsUnspecified() {
+		return errors.New("AI endpoint address is blocked")
+	}
+	return nil
+}
+
 var outboundTransport = &http.Transport{
-	DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: checkOutboundAddr}).DialContext,
 	TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 90 * time.Second,
 	IdleConnTimeout: 30 * time.Second, MaxIdleConns: 4, MaxIdleConnsPerHost: 2,
 }

@@ -1,0 +1,367 @@
+{
+  "icon-acceleration": {
+    "origin": "carbon",
+    "source": "chip",
+    "version": "11.93.0",
+    "sha256": "3a1754c6c418e32b743384c9868ab2a354c2d02e5a92beb0b9b3ef878d84568d",
+    "modified": false
+  },
+  "icon-arrow-down": {
+    "origin": "carbon",
+    "source": "arrow--down",
+    "version": "11.93.0",
+    "sha256": "616bae461e62d480b29672f86235861c8282666b28b8e12ef9fe5180db52acae",
+    "modified": false
+  },
+  "icon-arrow-up": {
+    "origin": "carbon",
+    "source": "arrow--up",
+    "version": "11.93.0",
+    "sha256": "f0b81e3818b57b475b826a67fc29f854ecacb0fc1c1b63edb9c956ea84448b1e",
+    "modified": false
+  },
+  "icon-bandwidth": {
+    "origin": "carbon",
+    "source": "chart--line",
+    "version": "11.93.0",
+    "sha256": "90e5764aa63094a46ea2c1662244a31e4b079eb46a416aff5879e443ff15f620",
+    "modified": false
+  },
+  "icon-bridge": {
+    "origin": "carbon",
+    "source": "connect",
+    "version": "11.93.0",
+    "sha256": "61bf83cbc19d351dc5fc44840bd03227898309cf348976b910a0055469d655df",
+    "modified": false
+  },
+  "icon-clients": {
+    "origin": "carbon",
+    "source": "devices",
+    "version": "11.93.0",
+    "sha256": "666863a0c0bb98fabca718638736b8aed691c3b33e8ad7ba3da6065439e42415",
+    "modified": false
+  },
+  "icon-clock": {
+    "origin": "carbon",
+    "source": "time",
+    "version": "11.93.0",
+    "sha256": "114cd4f2c3309859d79f15e508c6c61899abc42694e32a17abe58bb49ee37f0f",
+    "modified": false
+  },
+  "icon-command": {
+    "origin": "carbon",
+    "source": "terminal",
+    "version": "11.93.0",
+    "sha256": "2b3af484b3a9866c1b5c2f164b799b2ae33531354ca4ba23af1a7205e883ff80",
+    "modified": false
+  },
+  "icon-configuration": {
+    "origin": "carbon",
+    "source": "compare",
+    "version": "11.93.0",
+    "sha256": "1b599612d8fddd5ae73e51c7d4c71f0e42218ac3fe45c8a1b963b0dc72c2d8e6",
+    "modified": false
+  },
+  "icon-connections": {
+    "origin": "carbon",
+    "source": "arrows--horizontal",
+    "version": "11.93.0",
+    "sha256": "7885e2ab000e8105883e706960eed5289a18f0d526365028ae1d28baf579ef95",
+    "modified": false
+  },
+  "icon-container": {
+    "origin": "carbon",
+    "source": "container-registry",
+    "version": "11.93.0",
+    "sha256": "1905e252cb7647fc7bbfc3fa68188f9795ed00603bdbb3d5b8bddf1592d58641",
+    "modified": false
+  },
+  "icon-copy": {
+    "origin": "carbon",
+    "source": "copy",
+    "version": "11.93.0",
+    "sha256": "dcb7978fb48a7cb2dc62de5e6c82524391e5255a3918c8370cb71811d9f15713",
+    "modified": false,
+    "note": "Parts tagged motion-a (back sheet) and motion-b (front sheet) for the hover animation adapted from @carbon/icons-motion 2.3.0 CopyMotion; keyframes live in app.css."
+  },
+  "icon-counters": {
+    "origin": "carbon",
+    "source": "chart--bar",
+    "version": "11.93.0",
+    "sha256": "4cee8b6b6505aa4123ee9bc0cdb5196b4901b5d057c87fb2da3288146c382a05",
+    "modified": false
+  },
+  "icon-diagnostics": {
+    "origin": "carbon",
+    "source": "network--admin-control",
+    "version": "11.93.0",
+    "sha256": "8b0a7c9b1f63c93d3e2c35743a4a4462b0811edc6f13819a6448c801835b34a3",
+    "modified": false
+  },
+  "icon-ethernet": {
+    "origin": "carbon",
+    "source": "network--3",
+    "version": "11.93.0",
+    "sha256": "d9f1afb919bbc7910cb9264145d524eb8c6f99f376bb502211407e67c83628bd",
+    "modified": false
+  },
+  "icon-events": {
+    "origin": "carbon",
+    "source": "traffic--event",
+    "version": "11.93.0",
+    "sha256": "6a63cd440bfcf96d6a84ff006f4333696b4321ffeae5657ce0140346ee637683",
+    "modified": false
+  },
+  "icon-firewall": {
+    "origin": "carbon",
+    "source": "firewall--classic",
+    "version": "11.93.0",
+    "sha256": "3b12c12cf0474f5fbf69ca9917b10d5a532c17bdbeba3f2da470fd6a901fe6e3",
+    "modified": false
+  },
+  "icon-health": {
+    "origin": "carbon",
+    "source": "activity",
+    "version": "11.93.0",
+    "sha256": "33c6bc5b4dabfb136f1bee52f6aa05eb0e272e3ac3864937f14f791f0e70cd4f",
+    "modified": false
+  },
+  "icon-history": {
+    "origin": "carbon",
+    "source": "recently-viewed",
+    "version": "11.93.0",
+    "sha256": "ec0693e2d7d9f9ba740883155111e104545d34c471786d42aa6347c5865342e4",
+    "modified": false
+  },
+  "icon-interfaces": {
+    "origin": "carbon",
+    "source": "interface--definition",
+    "version": "11.93.0",
+    "sha256": "b2cf8959d94f730b43e56734187f43a06750838612cfc98ff551e7bf13231399",
+    "modified": false
+  },
+  "icon-internet": {
+    "origin": "carbon",
+    "source": "dns-services",
+    "version": "11.93.0",
+    "sha256": "3849180a2b7dae1dc4b8bb6341e42020f88a909a783949be3003f8e4e5c42895",
+    "modified": false
+  },
+  "icon-link": {
+    "origin": "carbon",
+    "source": "link",
+    "version": "11.93.0",
+    "sha256": "24b53716abfc6b2e55a4f5a12da0ba6cf13a8825414074243de50e2b2cc59960",
+    "modified": false
+  },
+  "icon-logout": {
+    "origin": "carbon",
+    "source": "logout",
+    "version": "11.93.0",
+    "sha256": "16290ba2a27897dce4ca8813a4d647958aaf84276e592e6a1272d7df0f690a95",
+    "modified": false
+  },
+  "icon-logs": {
+    "origin": "carbon",
+    "source": "catalog",
+    "version": "11.93.0",
+    "sha256": "df91726517b1c0cfbb66b55db126a569401122ea2b7324f76dd7143effd96ec6",
+    "modified": false
+  },
+  "icon-nat": {
+    "origin": "carbon",
+    "source": "network--overlay",
+    "version": "11.93.0",
+    "sha256": "c62ae5a12b38f467101c8fdb9acaa240bb5fca8f61fef638ec73f94cf9142f52",
+    "modified": false
+  },
+  "icon-overview": {
+    "origin": "carbon",
+    "source": "apps",
+    "version": "11.93.0",
+    "sha256": "4a35fafec36ffc78b6f1b5b114bfb183256dd42efbbc4ab53dc16937a613e200",
+    "modified": false
+  },
+  "icon-play": {
+    "origin": "carbon",
+    "source": "play--outline",
+    "version": "11.93.0",
+    "sha256": "7c666f6f3cc9b375c2311cff751492c3776de00c8144d90f172c186d0209e0cc",
+    "modified": false
+  },
+  "icon-plug": {
+    "origin": "carbon",
+    "source": "plug",
+    "version": "11.93.0",
+    "sha256": "c1a35bab275371d301ebd4e3753531c006572a9e2a6f7bb45e781f2ae0583fe9",
+    "modified": false
+  },
+  "icon-qos": {
+    "origin": "carbon",
+    "source": "settings--adjust",
+    "version": "11.93.0",
+    "sha256": "3085a2ceb20ea5b360f3bfec4690e1f19281355c8a5ca4f9787f64983e9a0c93",
+    "modified": false
+  },
+  "icon-records": {
+    "origin": "carbon",
+    "source": "data-table",
+    "version": "11.93.0",
+    "sha256": "8c2a2bff39756b21714d4716190ef46e1c798921dfc0dcde7cbcda309962db3e",
+    "modified": false
+  },
+  "icon-refresh": {
+    "origin": "carbon",
+    "source": "renew",
+    "version": "11.93.0",
+    "sha256": "e6d9a2bda252e4769175967c73fa107cadba4c9cc5be78cdede420d831c00112",
+    "modified": false
+  },
+  "icon-resources": {
+    "origin": "carbon",
+    "source": "meter",
+    "version": "11.93.0",
+    "sha256": "405256389fc08e95c4da7af6e3839c015429a65cf918448825d3732b7c419745",
+    "modified": false
+  },
+  "icon-routing": {
+    "origin": "carbon",
+    "source": "switch",
+    "version": "11.93.0",
+    "sha256": "332ce94e420054008cd968fa1cd6b63e37e5b2183f7a1d239cda23204610d8c3",
+    "modified": false
+  },
+  "icon-services": {
+    "origin": "carbon",
+    "source": "microservices--1",
+    "version": "11.93.0",
+    "sha256": "8938c1b23e353010cdc99d50d5ddba81aedb233a083a37b4713e624b102e3536",
+    "modified": false
+  },
+  "icon-settings": {
+    "origin": "carbon",
+    "source": "settings",
+    "version": "11.93.0",
+    "sha256": "655154c03abc12367b494ea5712c3137819579d727ef45382d986c9b08a22146",
+    "modified": false
+  },
+  "icon-shield": {
+    "origin": "carbon",
+    "source": "security",
+    "version": "11.93.0",
+    "sha256": "06a42a250eb9d974f81ad78eb2706ac023fa3b3fd7638e742da1c2b35b798614",
+    "modified": false
+  },
+  "icon-sidebar-collapse": {
+    "origin": "carbon",
+    "source": "side-panel--close",
+    "version": "11.93.0",
+    "sha256": "7b202cc01aad75357e6c2c01ee7458afd21549fa5d9c916a2ac7a67202734c74",
+    "modified": false
+  },
+  "icon-sidebar-expand": {
+    "origin": "carbon",
+    "source": "side-panel--open",
+    "version": "11.93.0",
+    "sha256": "70544ed855b8934c02aff333e9fb5bef0cda71ecfc72187e0ecf4c534cce6a1c",
+    "modified": false
+  },
+  "icon-status-critical": {
+    "origin": "carbon",
+    "source": "error--outline",
+    "version": "11.93.0",
+    "sha256": "a22f0f109701115901409432ea7ff906750387849be6e4a44c2aa48b048ec7e3",
+    "modified": false
+  },
+  "icon-status-info": {
+    "origin": "carbon",
+    "source": "information",
+    "version": "11.93.0",
+    "sha256": "c905617545c8c8c726178704d2202068b420598b716712e291eabf565fab1fa6",
+    "modified": false
+  },
+  "icon-status-ok": {
+    "origin": "carbon",
+    "source": "checkmark--outline",
+    "version": "11.93.0",
+    "sha256": "13304910f6cd5ce04137835d22d9c6da4a823e6a1c9a2fbee981b085f5554f59",
+    "modified": false
+  },
+  "icon-status-unknown": {
+    "origin": "carbon",
+    "source": "help",
+    "version": "11.93.0",
+    "sha256": "65503c48c9dcb8f9a5f212a18b524c960d1cfb42369a96ec80f1c1bf7b582e3f",
+    "modified": false
+  },
+  "icon-status-warning": {
+    "origin": "carbon",
+    "source": "warning--alt",
+    "version": "11.93.0",
+    "sha256": "9cbe864270e8559215f1f77604e5b0fa0cd317fdb44567852e5b52ac92e4165b",
+    "modified": false
+  },
+  "icon-storage": {
+    "origin": "carbon",
+    "source": "data-volume",
+    "version": "11.93.0",
+    "sha256": "8bf3ab182d9af5ab80c58eeb4b8cb53f1457a640a77c0fdf6bba635627c364e9",
+    "modified": false
+  },
+  "icon-system": {
+    "origin": "carbon",
+    "source": "bare-metal-server--01",
+    "version": "11.93.0",
+    "sha256": "89a9537db5836d1d3e747a23625e56566b680f50f508cfbe6d4b48df898ccf4c",
+    "modified": false
+  },
+  "icon-toggle-off": {
+    "origin": "carbon",
+    "source": "toggle-off",
+    "version": "11.93.0",
+    "sha256": "db8a87706ef53c2ef95f3b6632cfb2717c527789f661f3ae4c5e937855a3816b",
+    "modified": false
+  },
+  "icon-toggle-on": {
+    "origin": "carbon",
+    "source": "toggle--on--fill",
+    "version": "11.93.0",
+    "sha256": "d7bb17186612aa78a420af85b41fd13366e4bfc20b5bb86a1d3e4c5e0887ca1e",
+    "modified": false
+  },
+  "icon-topology": {
+    "origin": "carbon",
+    "source": "network--enterprise",
+    "version": "11.93.0",
+    "sha256": "3853bb4ce91ce2e09ddd27a0bc3084c73fddc186e63e3af8c498a3d5412b4e74",
+    "modified": false
+  },
+  "icon-tree": {
+    "origin": "carbon",
+    "source": "tree-view",
+    "version": "11.93.0",
+    "sha256": "b7bb8f156a90e6318848bde3c836298b7efa4e7e5fd9acc9a7b6b569f6528906",
+    "modified": false
+  },
+  "icon-update": {
+    "origin": "carbon",
+    "source": "upgrade",
+    "version": "11.93.0",
+    "sha256": "76c1c3d01f47fd0023b49e167a956fc240e89bee821642860b4eaa8868d06f38",
+    "modified": false
+  },
+  "icon-vlan": {
+    "origin": "carbon",
+    "source": "layers",
+    "version": "11.93.0",
+    "sha256": "e0948f81a2e5e09f436245fac7b7aff75f0aeacb6f3f6bc5b325dd82c82a91df",
+    "modified": false
+  },
+  "icon-vpn": {
+    "origin": "carbon",
+    "source": "locked",
+    "version": "11.93.0",
+    "sha256": "0602e74660f9921a258c373c18c541f6ea3d07e46d0d2cc0b107ffefb7661419",
+    "modified": false
+  }
+}

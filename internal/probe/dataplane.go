@@ -10,8 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
 
 type ASK2Fallbacks struct {
@@ -77,41 +78,65 @@ type DataplaneSnapshot struct {
 }
 
 // CollectDataplane runs strictly read-only hardware capability detection and telemetry queries.
-// Every probe degrades gracefully on non-LS1046A / x86_64 hosts.
+// Every probe degrades gracefully on non-LS1046A / x86_64 hosts. Independent
+// commands run concurrently so the total round-trip stays well under the client timeout.
 func CollectDataplane(ctx context.Context) DataplaneSnapshot {
 	var snap DataplaneSnapshot
+	ports := discoverDPAAPorts()
+	portStats := make([]*DPAAPortStats, len(ports))
 
-	if rawInfo, err := vyexec.RunYnlAsk(ctx, "get-info"); err == nil {
-		if info := ParseASK2InfoJSON(rawInfo); info != nil {
-			if rawMuram, err := vyexec.RunYnlAsk(ctx, "get-muram"); err == nil {
-				if tot, free, flowB, ok := ParseASK2MURAMJSON(rawMuram); ok {
-					info.MURAMTotal = tot
-					info.MURAMFree = free
-					info.MURAMFlowBytes = flowB
+	var wg sync.WaitGroup
+	wg.Add(3 + len(ports))
+
+	go func() {
+		defer wg.Done()
+		if rawInfo, err := vyexec.RunYnlAsk(ctx, "get-info"); err == nil {
+			if info := ParseASK2InfoJSON(rawInfo); info != nil {
+				if rawMuram, err := vyexec.RunYnlAsk(ctx, "get-muram"); err == nil {
+					if tot, free, flowB, ok := ParseASK2MURAMJSON(rawMuram); ok {
+						info.MURAMTotal = tot
+						info.MURAMFree = free
+						info.MURAMFlowBytes = flowB
+					}
+				}
+				snap.ASK2 = info
+			}
+		}
+	}()
+
+	for i, port := range ports {
+		go func(idx int, p string) {
+			defer wg.Done()
+			if raw, err := vyexec.RunEthtoolStats(ctx, p); err == nil {
+				if ps, ok := ParseEthtoolDPAAStats(p, string(raw)); ok {
+					portStats[idx] = &ps
 				}
 			}
-			snap.ASK2 = info
-		}
+		}(i, port)
 	}
 
-	for _, port := range discoverDPAAPorts() {
-		if raw, err := vyexec.RunEthtoolStats(ctx, port); err == nil {
-			if ps, ok := ParseEthtoolDPAAStats(port, string(raw)); ok {
-				snap.Ports = append(snap.Ports, ps)
+	go func() {
+		defer wg.Done()
+		if raw, err := os.ReadFile("/sys/kernel/debug/dpaa_wgfp/stats"); err == nil {
+			snap.WGFP = ParseWGFPStats(string(raw))
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		if raw, err := os.ReadFile("/proc/crypto"); err == nil {
+			if ci := ParseProcCryptoCAAM(string(raw)); ci != nil && ci.Available {
+				snap.CAAM = ci
 			}
 		}
-	}
+	}()
 
-	if raw, err := os.ReadFile("/sys/kernel/debug/dpaa_wgfp/stats"); err == nil {
-		snap.WGFP = ParseWGFPStats(string(raw))
-	}
-
-	if raw, err := os.ReadFile("/proc/crypto"); err == nil {
-		if ci := ParseProcCryptoCAAM(string(raw)); ci != nil && ci.Available {
-			snap.CAAM = ci
+	wg.Wait()
+	for _, ps := range portStats {
+		if ps != nil {
+			snap.Ports = append(snap.Ports, *ps)
 		}
 	}
-
 	return snap
 }
 

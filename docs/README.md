@@ -2,7 +2,7 @@
 
 Welcome to the engineering and product documentation for **vyview** — a single-router, LAN-only, real-time and historical dashboard for [VyOS](https://vyos.io).
 
-The web interface is designed to be strictly read-only. The repository currently contains fixture-backed demo and experimental live/probe modes; the complete product scope is not yet implemented or hardware-validated. The opt-in MCP interface and its `set → commit-confirm → save` write-safety model are target design only, not current binary capabilities.
+The web interface is designed to be strictly read-only. The binary serves live telemetry, with separate probe and Podman export helpers; the complete product scope is not yet implemented or hardware-validated. The opt-in MCP interface and its `set → commit-confirm → save` write-safety model are target design only, not current binary capabilities.
 
 ## Authority & Status
 
@@ -19,7 +19,7 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 
 ## Quick Reading Guides
 
-- **Choosing a Carbon icon?** Follow the [active icon contract](ui/design-system.md#4-iconography) and use the [comparison gallery](https://mihakralj.github.io/vyview/) to review semantic mappings. Gallery alternatives do not change the selected Carbon library.
+- **Choosing a Carbon icon?** Follow the [active icon contract](ui/design-system.md#4-iconography) and use the [comparison gallery](https://hw-offload.github.io/vyview/) to review semantic mappings. Gallery alternatives do not change the selected Carbon library.
 - **New to vyview?** Start with [Product Overview](architecture/overview.md) and [Information Architecture](ui/information-architecture.md).
 - **Installing on a router?** Follow the [Installation Guide](install.md).
 - **Building collectors, SSE, or storage?** Read [System Architecture](architecture/system-architecture.md), [Storage Format (`vyview.ring`)](architecture/storage-format.md), and [Performance & Testing](architecture/performance-and-testing.md).
@@ -34,7 +34,7 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 
 | Document | Scope |
 | --- | --- |
-| [Installation Guide](install.md) | Prerequisites, quick install, `scripts/install.sh` options, router changes (units, Nginx, boot hook, `vyview.ring`), sign-in, verification, upgrade, uninstall, local builds, troubleshooting, and optional hourly bandwidth tests. |
+| [Installation Guide](install.md) | Prerequisites, quick install, `scripts/install.sh` options, router changes (units, Nginx, boot hook, `vyview.ring`), sign-in, verification, upgrade, uninstall, local builds, troubleshooting, and the hourly bandwidth tests, which are on by default. |
 | [Release Notes](releases/) | Notes for each release, published by the release workflow from `releases/<tag>.md` together with checksums and verification steps; see [Deployment & Packaging §5](architecture/deployment-and-packaging.md#5-build-release--upgrade-hygiene). |
 
 ### Architecture & Engineering Specs (`docs/architecture/`)
@@ -44,8 +44,8 @@ Unless a document explicitly says **implemented** or **verified**, treat detaile
 | [Product Overview](architecture/overview.md) | Vision, non-goals, five UX principles, personas (P1–P6 incl. OT), plain-language question workflows, and success metrics. |
 | [Collector Source Map](architecture/collector-source-map.md) | VyOS op-mode wrapper → underlying system source → Go approach; policy to bypass Python/bash wrappers. |
 | [System Architecture](architecture/system-architecture.md) | Target runtime split and current installer services (`vyview.service`, `vyview-probe.service` and `vyview-podman.service`), Two-Plane Hardware Offload Model, collector catalogue, allowlist runner, presentation options, `CGO_ENABLED=0` trade-offs, and Local vs. Remote differences. |
-| [Storage Format (`vyview.ring`)](architecture/storage-format.md) | Single-file, 4 KiB page-aligned multi-ring datastore (`200 ms`–`2 y` cascade), flash-wear math, cross-tier statistical rollups, bounded RAM tier warming, and crash recovery. |
-| [Security & MCP Model](architecture/security-and-mcp.md) | Read-only web GUI requirements, privilege split, authentication, CSP, server-side secret redaction, privacy, embedded asset licensing, and target MCP `commit-confirm` safety. |
+| [Storage Format (`vyview.ring`)](architecture/storage-format.md) | Single-file, 4 KiB page-aligned multi-ring datastore (`200 ms`–`2 y` cascade), flash-wear math, cross-tier statistical rollups, bounded RAM tier warming, crash recovery, and the per-user `settings.json` preferences file. |
+| [Security & MCP Model](architecture/security-and-mcp.md) | Read-only web GUI requirements and the single preferences-write exception, privilege split, authentication, CSP, server-side secret redaction, privacy, embedded asset licensing, and target MCP `commit-confirm` safety. |
 | [Deployment & Packaging](architecture/deployment-and-packaging.md) | Packaging sequence (`.deb`, container, upstream `service dashboard`), VyOS CLI & RBAC (`operator-group`), installer-generated systemd units, USB `--data-path`, and boot ordering. |
 | [Performance & Testing](architecture/performance-and-testing.md) | LS1046A CPU, RSS, flash-write, payload, and OT/TSN latency budgets, per-collector cost estimates, and CI/soak/MCP write-safety gates. |
 
@@ -58,8 +58,8 @@ The router UI uses the active icon build contract in the [Design System](ui/desi
 | [Information Architecture](ui/information-architecture.md) | Target navigation catalogue with CLI mappings and vyview-derived features, four cross-tree lenses, capability-gated operational roots, Configuration, Settings, CLI palette, and URL/state contract. |
 | [Design System](ui/design-system.md) | Carbon-aligned color tokens and SVG icons, local IBM Plex typography, protanopia accessibility, chart craft, flat square geometry, tables, units, and WCAG 2.2 AA motion. |
 | [Visual Asset & Icon Inventory](ui/visual-asset-inventory.md) | Provider-independent asset backlog, 25-symbol migration map, coverage of all 18 page specs, and [HTML library comparison](ui/visual-asset-inventory.md#9-interactive-html-library-comparison) generation and Pro setup. |
-| [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://mihakralj.github.io/vyview/). |
-| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, chart selection and integrity rules, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M16`). |
+| [Community icon comparison source](icon-comparison.html) | Interactive, self-contained gallery of semantic icon candidates across seven redistributable libraries; [open the hosted comparison](https://hw-offload.github.io/vyview/). |
+| [Dashboard Features & Mockups](ui/dashboard-features.md) | Cross-page widgets, chart selection and integrity rules, `<vy-chart>` interpolation (up to `60 fps` when motion is allowed), time-range tier mapping, interactive behaviors, and visual mockup index (`M1`–`M17`). |
 | [Page Specifications](ui/pages/README.md) | Operational page contracts, including [AI Diagnostics](ui/pages/19-ai-diagnostics.md), and common loading/empty/stale/error rules. |
 
 ### Planning (`docs/`)
@@ -80,6 +80,9 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [Operate IA Research](reviews/operate-ia-research.md) | Historical digest of home-router scenario research; its evidence still informs Overview and the four lenses, while its eight-section rail is superseded. |
 | [VyOS-Native IA Research](reviews/vyos-native-ia-research.md) | Review of the VyOS-native sitemap proposal, representative op-mode source checks, adopted and adapted rules, evidence limits, and migration gates. |
 | [Chart Design Research](reviews/chart-design-research.md) | Findings and vyview decisions from the chart selection and visual-craft report, including quantitative-integrity rules, accessibility, responsive behavior, and evidence limits. |
+| [Issue Icon Picks Review](reviews/icon-picks-review.md) | Cross-review of the icon proposals in issues #2–#4, strongest semantic choices, and recommendations for vyview's Carbon-style icon set. |
+| [Firewall Dashboard Principles Analysis](reviews/firewall-dashboard-principles-analysis.md) | Mapping of a generic firewall-dashboard design brief (pfSense, FortiGate, PAN-OS, ASDM, SonicWall) onto the specs: coverage table, adapted and rejected items, and unverified statistics. |
+| [Firewall GUI Blueprint Analysis](reviews/firewall-gui-blueprint-analysis.md) | Six firewall GUI anti-patterns and a five-layer blueprint mapped onto the read-only Firewall & NAT and Configuration specs: adopted policy-reading guardrails, rejected editing workflows, deferred packet simulator, and evidence limits. |
 | [Feedback Log — @Haico](reviews/feedback-haico.md) | Incorporation log for `@Haico`'s 25-point OT/prosumer review of the brief and `v0.1.0-demo`. |
 | [Feedback Log — @Daegara](reviews/feedback-daegara.md) | Incorporation and cross-correlation log for `@Daegara`'s reviews of the tech stack, storage format, and `v0.1.0-demo`. |
 
@@ -94,4 +97,6 @@ Non-normative historical logs tracing how external benchmarks and hardware field
 | [NetPulse Demo Analysis](reference/netpulse-demo-analysis.md) | Third-party OpenWrt dashboard analysis: IA, page patterns, visual language, API surface, and takeaways for vyview; links to the public demo instead of storing third-party screenshots. |
 | [Monitoring Gap Brief](reference/monitoring-gap-brief.md) | External brief on what ntopng, btop, Netdata, OPNsense Insight and router peers collect; two-plane (hardware offload vs kernel) model and a prioritized P0–P2 gap list. Plan cells are unverified. |
 | [Overview Benchmark Brief](reference/overview-benchmark-brief.txt) | Verbatim external brief behind the Overview Benchmark Analysis (plain text). |
-| `docs/reference/mockups/` | Visual screen mockups `m01-overview.png` through `m16-topology.png` (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |
+| [Firewall Dashboard Principles Brief](reference/firewall-dashboard-principles-brief.md) | Verbatim external brief "Universal Firewall Dashboard Design Principles" behind the Firewall Dashboard Principles Analysis. Several of its statistics are unverified. |
+| [Firewall GUI Blueprint Brief](reference/firewall-gui-blueprint-brief.md) | Verbatim external brief on six firewall GUI anti-patterns and a five-layer reference blueprint, behind the Firewall GUI Blueprint Analysis. Uncited; most vendor claims are unverified. |
+| `docs/reference/mockups/` | Visual screen mockups and interactive previews (indexed in [Dashboard Features & Mockups](ui/dashboard-features.md#4-mockups)). |

@@ -20,7 +20,7 @@ import (
 
 const (
 	RedactedValue = "[REDACTED]"
-	ChangedSecret = "•••••• (changed)"
+	ChangedSecret = "•••••• (changed)" //nolint:gosec // G101: redaction display placeholder, not a credential
 )
 
 var (
@@ -101,10 +101,30 @@ func Parse(text string) *Node {
 	root := &Node{Name: "root"}
 	stack := []*Node{root}
 	inBlockComment := false
+	inPEMSecret := false
+	var pemLeaf *Node
+	var pemFullKey string
+	var pemBuf strings.Builder
 
 	scanner := bufio.NewScanner(strings.NewReader(text))
+	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		rawLine := scanner.Text()
+		line := strings.TrimSpace(rawLine)
+		if inPEMSecret {
+			pemBuf.WriteByte('\n')
+			pemBuf.WriteString(line)
+			if strings.Contains(line, "-----END ") || strings.HasSuffix(line, `"`) || strings.HasSuffix(line, `'`) {
+				if pemLeaf != nil {
+					pemLeaf.hmacTag = secretDigest(pemFullKey, pemBuf.String())
+				}
+				inPEMSecret = false
+				pemLeaf = nil
+				pemFullKey = ""
+				pemBuf.Reset()
+			}
+			continue
+		}
 		if inBlockComment {
 			if idx := strings.Index(line, "*/"); idx >= 0 {
 				line = strings.TrimSpace(line[idx+2:])
@@ -178,12 +198,22 @@ func Parse(text string) *Node {
 			val = RedactedValue
 			tag = secretDigest(fullKey, rawVal)
 		}
-		parent.Children = append(parent.Children, &Node{
+		leaf := &Node{
 			Name:     key,
 			Value:    val,
 			Redacted: redacted,
 			hmacTag:  tag,
-		})
+		}
+		parent.Children = append(parent.Children, leaf)
+		// If a PEM private key spans multiple lines, swallow interior base64 lines
+		// into the redacted leaf's HMAC so none of the key body leaks as plaintext.
+		if strings.Contains(rawVal, "-----BEGIN ") && strings.Contains(rawVal, "PRIVATE KEY") && !strings.Contains(rawVal, "-----END ") {
+			inPEMSecret = true
+			pemLeaf = leaf
+			pemFullKey = fullKey
+			pemBuf.Reset()
+			pemBuf.WriteString(rawVal)
+		}
 	}
 	return root
 }
@@ -194,11 +224,20 @@ func Flatten(root *Node) ([]SetLine, string) {
 		return nil, ""
 	}
 	var lines []SetLine
-	var walk func(n *Node, prefix []string)
-	walk = func(n *Node, prefix []string) {
+	var walk func(n *Node, prefix []string, ancRedacted bool, ancTag string)
+	walk = func(n *Node, prefix []string, ancRedacted bool, ancTag string) {
 		for _, ch := range n.Children {
+			effRedacted := ancRedacted || ch.Redacted
+			effTag := ch.hmacTag
+			if ancTag != "" {
+				if effTag == "" {
+					effTag = ancTag
+				} else {
+					effTag = ancTag + ":" + effTag
+				}
+			}
 			if len(ch.Children) > 0 {
-				walk(ch, append(prefix, ch.Name))
+				walk(ch, append(prefix, ch.Name), effRedacted, effTag)
 				continue
 			}
 			p := strings.Join(append(append([]string(nil), prefix...), ch.Name), " ")
@@ -214,12 +253,12 @@ func Flatten(root *Node) ([]SetLine, string) {
 				Path:     p,
 				Command:  cmd,
 				Value:    ch.Value,
-				Redacted: ch.Redacted,
-				hmacTag:  ch.hmacTag,
+				Redacted: effRedacted,
+				hmacTag:  effTag,
 			})
 		}
 	}
-	walk(root, nil)
+	walk(root, nil, false, "")
 	var b strings.Builder
 	var lastRoot string
 	for i, l := range lines {
@@ -350,10 +389,21 @@ func ParseCommits(text string) []CommitRecord {
 	return commits
 }
 
+const maxConfigFileBytes = 16 << 20
+
+func readBoundedFile(root fs.FS, name string, limit int64) ([]byte, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
 // LoadFromFS reads active /config/config.boot, /config/archive/commits, and compares
 // against archived revision `compareRev` (defaulting to 1 if present, else 0).
 func LoadFromFS(root fs.FS, compareRev int) (Snapshot, error) {
-	activeRaw, err := fs.ReadFile(root, "config/config.boot")
+	activeRaw, err := readBoundedFile(root, "config/config.boot", maxConfigFileBytes)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -361,7 +411,7 @@ func LoadFromFS(root fs.FS, compareRev int) (Snapshot, error) {
 	lines, setBlock := Flatten(tree)
 
 	var commits []CommitRecord
-	if cData, err := fs.ReadFile(root, "config/archive/commits"); err == nil {
+	if cData, err := readBoundedFile(root, "config/archive/commits", 4<<20); err == nil {
 		commits = ParseCommits(string(cData))
 	}
 
@@ -399,12 +449,12 @@ func readGzipFile(root fs.FS, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return "", err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	data, err := io.ReadAll(io.LimitReader(gz, 4<<20))
 	if err != nil {
 		return "", err
@@ -444,7 +494,7 @@ func isSecretKey(ancestors []string, key string) bool {
 	}
 	pathStr := strings.ToLower(strings.Join(ancestors, " "))
 	if lk == "key" {
-		for _, ctx := range []string{"api", "http-api", "graphql", "ssh", "pki", "ipsec", "wireguard", "openvpn", "authentication", "bgp", "ospf", "bfd", "vrrp", "snmp", "radius", "tacacs", "ddns", "dynamic", "dns", "wifi", "wireless", "wpa", "pppoe"} {
+		for _, ctx := range []string{"api", "http-api", "graphql", "ssh", "pki", "ipsec", "wireguard", "openvpn", "authentication", "bgp", "ospf", "bfd", "vrrp", "snmp", "radius", "tacacs", "tacplus", "ddns", "dynamic", "dns", "wifi", "wireless", "wpa", "pppoe"} {
 			if strings.Contains(pathStr, ctx) {
 				return true
 			}
@@ -654,4 +704,46 @@ func walkFirewallHooks(family, chainPath string, nodes []*Node, out *[]FirewallR
 			walkFirewallHooks(family, next, n.Children, out)
 		}
 	}
+}
+
+// FirewallGroup summarizes a VyOS `firewall group <kind> <name>` object.
+type FirewallGroup struct {
+	Kind        string // e.g. "address-group", "network-group", "dynamic-group address-group"
+	Name        string
+	Description string
+	Members     []string
+}
+
+// ExtractFirewallGroups returns the reusable address, network, port, interface and other
+// firewall groups in configuration order.
+func ExtractFirewallGroups(root *Node) []FirewallGroup {
+	var out []FirewallGroup
+	var walk func(prefix string, nodes []*Node)
+	walk = func(prefix string, nodes []*Node) {
+		for _, n := range nodes {
+			kind, name, tagged := strings.Cut(n.Name, " ")
+			if !tagged {
+				if n.Block {
+					walk(prefix+n.Name+" ", n.Children)
+				}
+				continue
+			}
+			g := FirewallGroup{Kind: prefix + kind, Name: name}
+			for _, m := range n.Children {
+				switch {
+				case m.Name == "description":
+					g.Description = m.Value
+				case m.Value != "" && m.Name == "include":
+					g.Members = append(g.Members, "include "+m.Value)
+				case m.Value != "":
+					g.Members = append(g.Members, m.Value)
+				}
+			}
+			out = append(out, g)
+		}
+	}
+	if groups := findChild(findChild(root, "firewall"), "group"); groups != nil {
+		walk("", groups.Children)
+	}
+	return out
 }

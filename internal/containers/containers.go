@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -24,6 +25,9 @@ import (
 
 // DefaultSocketPath is the rootful Podman API socket used by VyOS `set container`.
 const DefaultSocketPath = "/run/podman/podman.sock"
+
+// DefaultStorageConf is the Podman storage configuration VyOS generates.
+const DefaultStorageConf = "/etc/containers/storage.conf"
 
 // apiPrefix pins the Libpod API version; Podman 4 and 5 both serve it.
 const apiPrefix = "/v4.0.0/libpod"
@@ -392,11 +396,35 @@ func shortID(id string) string {
 
 // Source queries one Podman API socket with allowlisted GET requests only.
 type Source struct {
-	SocketPath string
-	Timeout    time.Duration // per request; defaults to 2 s
+	SocketPath  string
+	StorageConf string        // watched for changes; defaults to DefaultStorageConf
+	Timeout     time.Duration // per request; defaults to 2 s
 
 	once   sync.Once
 	client *http.Client
+
+	confMu   sync.Mutex
+	confSeen bool
+	confMod  time.Time
+}
+
+// storageConfChanged reports whether storage.conf was written, replaced or
+// removed since the previous call. The first call always reports true, because
+// the running Podman service may be older than the file.
+func (s *Source) storageConfChanged() bool {
+	path := s.StorageConf
+	if path == "" {
+		path = DefaultStorageConf
+	}
+	var mod time.Time
+	if fi, err := os.Stat(path); err == nil {
+		mod = fi.ModTime()
+	}
+	s.confMu.Lock()
+	defer s.confMu.Unlock()
+	changed := !s.confSeen || !mod.Equal(s.confMod)
+	s.confSeen, s.confMod = true, mod
+	return changed
 }
 
 func (s *Source) http() *http.Client {
@@ -434,19 +462,27 @@ func (s *Source) get(ctx context.Context, path string) ([]byte, int, error) {
 	}
 	resp, err := s.http().Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, resp.StatusCode, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return body, resp.StatusCode, nil
 }
 
 // Collect reads containers, networks, per-container network detail and, where
 // the host supports it, one stats sample. Only the container list is required.
+//
+// Podman reads storage.conf only at startup, and VyOS writes it after
+// podman.service has started. The service exits when no client is connected, so
+// after a change the connection is dropped: the next collection then reaches a
+// new process that uses the current storage instead of an empty default one.
 func (s *Source) Collect(ctx context.Context) (Snapshot, error) {
+	if s.storageConfChanged() {
+		defer s.http().CloseIdleConnections()
+	}
 	snap := Snapshot{CollectedAt: time.Now().UTC()}
 	body, code, err := s.get(ctx, "/containers/json?all=true")
 	if err != nil {
@@ -456,7 +492,7 @@ func (s *Source) Collect(ctx context.Context) (Snapshot, error) {
 		return snap, fmt.Errorf("%w: containers status %d", ErrUnavailable, code)
 	}
 	if snap.Containers, err = ParseList(body); err != nil {
-		return snap, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return snap, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 
 	if body, code, err = s.get(ctx, "/info"); err == nil && code == http.StatusOK {

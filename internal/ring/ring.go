@@ -2,15 +2,16 @@ package ring
 
 import (
 	"context"
+	"log"
 	"math"
 	"os"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/storage"
-	"github.com/mihakralj/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/system"
 )
 
 // InterfaceRates holds the most recently computed rates and sliding-window fault deltas.
@@ -23,7 +24,11 @@ type InterfaceRates struct {
 	TxErrWin  uint64
 	RxDropWin uint64
 	TxDropWin uint64
-	HasRate   bool
+	// Window is the time the *Win fault sums cover; zero with a single rated sample.
+	Window time.Duration
+	// Rolling averages over the rated samples of the last 10 s and 30 s.
+	RxBps10, TxBps10, RxBps30, TxBps30 float64
+	HasRate                            bool
 }
 
 // Snapshot is an immutable point-in-time read view of the latest live router state.
@@ -34,6 +39,7 @@ type Snapshot struct {
 	Interfaces    collect.InterfaceSnapshot
 	CPUTotal      float64
 	CPUCores      []float64
+	CoreSoftIRQ   []float64 // per-core softirq share of the last sample interval, percent
 	HasCPU        bool
 	HasThroughput bool
 	Rates         map[string]InterfaceRates
@@ -96,6 +102,7 @@ type Store struct {
 	hasCPU   bool
 	curCPU   float64
 	curCores []float64
+	curSoft  []float64
 
 	ifaces     map[string]*ifaceSeries
 	totalIface *ifaceSeries
@@ -252,7 +259,7 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 
 	// Compute CPU deltas (aggregate + per-core).
 	var aggPct float64
-	var corePcts []float64
+	var corePcts, coreSoft []float64
 	var gotCPU bool
 	if len(sys.CPUs) > 0 && len(s.lastCPUs) == len(sys.CPUs) {
 		for i := range sys.CPUs {
@@ -265,17 +272,24 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 				gotCPU = true
 			} else {
 				corePcts = append(corePcts, pct)
+				prev, cur := s.lastCPUs[i], sys.CPUs[i]
+				soft := 0.0
+				if cur.SoftIRQ >= prev.SoftIRQ {
+					soft = min(100, 100*float64(cur.SoftIRQ-prev.SoftIRQ)/float64(cur.Total()-prev.Total()))
+				}
+				coreSoft = append(coreSoft, soft)
 			}
 		}
 	}
 	s.lastCPUs = append(s.lastCPUs[:0], sys.CPUs...)
 	s.hasCPU = gotCPU
 	if !gotCPU {
-		s.curCores = nil
+		s.curCores, s.curSoft = nil, nil
 	}
 	if gotCPU {
 		s.curCPU = aggPct
 		s.curCores = append(s.curCores[:0], corePcts...)
+		s.curSoft = append(s.curSoft[:0], coreSoft...)
 	}
 
 	// Ensure per-core SoA columns match detected core count.
@@ -434,10 +448,21 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 			addAcc(s.minuteAcc, "iface:all:tx_bps", sumTxBps)
 		}
 	}
+	// Evict departed interfaces whose last sample fell outside the live RAM window.
+	if len(s.ifaces) > len(netSnap.Interfaces)+32 {
+		cutoff := ts.Add(-15 * time.Minute)
+		for name, ser := range s.ifaces {
+			if ser.lastTS.Before(cutoff) {
+				delete(s.ifaces, name)
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	if flushRF != nil && len(flushAggs) > 0 {
-		_ = flushRF.WriteT2Slot(flushSec, flushAggs)
+		if err := flushRF.WriteT2Slot(flushSec, flushAggs); err != nil {
+			log.Printf("vyview.ring: write T2 slot: %v", err)
+		}
 	}
 }
 
@@ -454,8 +479,9 @@ func (s *Store) Latest() (Snapshot, bool) {
 		System:     s.latestSys,
 		Interfaces: s.latestNet,
 		CPUTotal:   s.curCPU,
-		CPUCores:   append([]float64(nil), s.curCores...),
-		HasCPU:     s.hasCPU,
+		CPUCores:    append([]float64(nil), s.curCores...),
+		CoreSoftIRQ: append([]float64(nil), s.curSoft...),
+		HasCPU:      s.hasCPU,
 		Rates:      make(map[string]InterfaceRates, len(s.ifaces)),
 	}
 	for name, ser := range s.ifaces {
@@ -464,14 +490,33 @@ func (s *Store) Latest() (Snapshot, bool) {
 		}
 		lastIdx := (ser.head - 1 + s.capacity) % s.capacity
 		var rxErr, txErr, rxDrop, txDrop uint64
+		var rx10, tx10, rx30, tx30 float64
+		var n10, n30 int
 		for i := 0; i < ser.count; i++ {
 			slot := (ser.head - ser.count + i + s.capacity) % s.capacity
 			rxErr += ser.rxErr[slot]
 			txErr += ser.txErr[slot]
 			rxDrop += ser.rxDrop[slot]
 			txDrop += ser.txDrop[slot]
+			if age := s.latestTS.Sub(ser.timestamps[slot]); age < 30*time.Second {
+				rx30, tx30, n30 = rx30+ser.rxBps[slot], tx30+ser.txBps[slot], n30+1
+				if age < 10*time.Second {
+					rx10, tx10, n10 = rx10+ser.rxBps[slot], tx10+ser.txBps[slot], n10+1
+				}
+			}
+		}
+		var window time.Duration
+		if ser.count > 1 {
+			// Each rated sample covers the interval before it, so n samples span n intervals.
+			oldest := ser.timestamps[(ser.head-ser.count+s.capacity)%s.capacity]
+			window = s.latestTS.Sub(oldest) * time.Duration(ser.count) / time.Duration(ser.count-1)
 		}
 		snap.Rates[name] = InterfaceRates{
+			Window:    window,
+			RxBps10:   rx10 / float64(max(n10, 1)),
+			TxBps10:   tx10 / float64(max(n10, 1)),
+			RxBps30:   rx30 / float64(max(n30, 1)),
+			TxBps30:   tx30 / float64(max(n30, 1)),
 			RxBps:     ser.rxBps[lastIdx],
 			TxBps:     ser.txBps[lastIdx],
 			RxPps:     ser.rxPps[lastIdx],
@@ -571,7 +616,7 @@ func (s *Store) InterfaceSeriesRange(name, rangeID string, buckets int) []Series
 	s.mu.RUnlock()
 
 	if rf != nil && buckets >= 2 {
-		dur := rangeDuration(rangeID)
+		dur := RangeDuration(rangeID)
 		now := time.Now().UTC()
 		if name == "all" {
 			tsP, rxP, txP := readPersistedTotal(rf, physNames, now.Add(-dur), now, buckets)
@@ -617,7 +662,7 @@ func (s *Store) CPUSeriesRange(rangeID string, buckets int) (labels []string, to
 	s.mu.RUnlock()
 
 	if rf != nil && buckets >= 2 {
-		dur := rangeDuration(rangeID)
+		dur := RangeDuration(rangeID)
 		now := time.Now().UTC()
 		keys := []string{"sys:cpu:total_pct"}
 		for c := 0; c < nCores; c++ {
@@ -663,11 +708,26 @@ type ColumnarSeries struct {
 	Series     []ColumnarMeta `json:"series"`
 	Timestamps []float64      `json:"timestamps"`
 	Values     [][]float64    `json:"values"`
+	Thresholds []Threshold    `json:"thresholds,omitempty"`
 }
 
 type ColumnarMeta struct {
 	Label string `json:"label"`
 	Color string `json:"color"`
+	// Optional presentation for mixed-unit charts; empty means a line on the
+	// chart's own unit and scale.
+	Unit     string    `json:"unit,omitempty"`     // overrides the series' chart unit
+	Scale    string    `json:"scale,omitempty"`    // "ms" plots on the lower latency lane
+	Style    string    `json:"style,omitempty"`    // "markers": one dot per value, no line
+	Legend   string    `json:"legend,omitempty"`   // legend entry shared by several series
+	Headline bool      `json:"headline,omitempty"` // shown in the stat panel
+	Dash     []float64 `json:"dash,omitempty"`
+}
+
+// Threshold is a value the chart marks as a horizontal warning line.
+type Threshold struct {
+	Value float64 `json:"value"`
+	Label string  `json:"label"`
 }
 
 // TickPayload is the lightweight real-time JSON frame pushed via SSE `event: tick`.
@@ -728,7 +788,7 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 	if s.hasSnapshot && s.latestTS.After(now.Add(-5*time.Second)) {
 		now = s.latestTS.UTC()
 	}
-	dur := rangeDuration(rangeID)
+	dur := RangeDuration(rangeID)
 	windowSec := int(dur.Seconds())
 	since := now.Add(-dur)
 
@@ -786,6 +846,9 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 				txOut = append(txOut, ramTX[i])
 			}
 		}
+		if name != "all" && ser == nil && len(tsOut) == 0 {
+			return ColumnarSeries{}, false
+		}
 		tsOut, rxOut, txOut = capTwoSeries(tsOut, rxOut, txOut, 900)
 		return ColumnarSeries{
 			Metric:    metric,
@@ -794,8 +857,8 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Mode:      "btop",
 			WindowSec: windowSec,
 			Series: []ColumnarMeta{
-				{Label: "TX", Color: "--chart-6"},
-				{Label: "RX", Color: "--chart-15"},
+				{Label: "TX", Color: "--chart-tx"},
+				{Label: "RX", Color: "--chart-rx"},
 			},
 			Timestamps: tsOut,
 			Values:     [][]float64{txOut, rxOut},
@@ -878,9 +941,19 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 		if len(s.latestSys.PowerRails) > 0 {
 			label = s.latestSys.PowerRails[0].Name
 		}
+		var thresholds []Threshold
 		if metric == "sys:temp" {
 			src = s.tempMaxC
 			label, unit, color, diskKey = "Peak thermal", "°C", "--chart-5", "sys:temp:max_c"
+			if th := s.latestSys.Thermals; len(th) > 0 {
+				hottest := th[0]
+				for _, t := range th[1:] {
+					if t.TempC > hottest.TempC {
+						hottest = t
+					}
+				}
+				thresholds = []Threshold{{Value: hottest.WarnC(), Label: "warning"}}
+			}
 		}
 		if s.sysCount > 0 {
 			for i := 0; i < s.sysCount; i++ {
@@ -922,6 +995,7 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Series:     []ColumnarMeta{{Label: label, Color: color}},
 			Timestamps: tsOut,
 			Values:     [][]float64{vOut},
+			Thresholds: thresholds,
 		}, true
 	}
 
@@ -955,7 +1029,8 @@ func capTwoSeries(ts, a, b []float64, limit int) ([]float64, []float64, []float6
 	return outTS, outA, outB
 }
 
-func rangeDuration(rangeID string) time.Duration {
+// RangeDuration is the time span a chart range ID covers.
+func RangeDuration(rangeID string) time.Duration {
 	switch rangeID {
 	case "live":
 		return 5 * time.Minute

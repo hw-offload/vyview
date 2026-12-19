@@ -1,20 +1,22 @@
 # Overview
 
-> **Primary Questions:** *"Is the router healthy?"*, *"Is the WAN up?"*, and *"Which hosts or subsystem need attention?"* · **Route:** `/` (kiosk: `/?kiosk=1`)
+> **Primary Question:** *"Is anything broken, saturating, or about to break?"*, answered in under five seconds. · **Route:** `/` (kiosk: `/?kiosk=1`)
 
 ---
 
 ## Design Rules
 
-Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It provides a verdict and compact summaries, then links into the WAN and Hosts lenses and configured VyOS roots.
+Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It shows a verdict, what needs attention, router health, the physical ports, and up to six clusters of measured vitals. Every card opens the deep-dive view that explains it.
+
+**Management by exception.** Healthy cluster cards stay compact and visually quiet: neutral text, a muted border, regular-weight value and no status symbol. The four router health cards are the deliberate exception: they are larger and state `Healthy`. Only a breached threshold, incrementing errors, a failed unit or a down link pulls focus with the warning or critical hue, a tinted card, a status symbol and a bold value. A cluster heading counts its breaches (`1 needs attention`).
 
 The preview distinguishes `Unknown` from a passing check. It uses dated gateway, upstream and DNS evidence, measured capacity risks, and the current default-route interface; a lone failed internet target is not an outage. Reason timestamps are **observation times**, not a claim about when a condition began. Running-versus-saved parity, dual-stack multi-target coverage, WAN plan percentages and first-seen host history remain release goals.
 
 1. **Keep the CLI context visible.** Show a copyable, non-executing prompt/header with hostname, VyOS and kernel versions, uptime, HA role when available, config-save state, and last refresh.
-2. **Verdict is deterministic and explains itself.** Show `Healthy`, `Degraded`, or `Down`; any non-healthy state includes evidence, affected objects, and when it began.
+2. **Verdict is deterministic and explains itself.** Show `Healthy`, `Degraded`, `Down`, or `Unknown`. A non-healthy state includes evidence, affected objects, and observation time when known. `Unknown` names the missing, stale, or insufficient evidence and links to the view that can explain it; never show an unexplained unknown.
 3. **Separate failure from configuration drift.** Unsaved configuration is a visible state warning, not by itself a health-verdict failure. A reliable, imminent `commit-confirm` rollback may affect the verdict because it threatens the running state.
-4. **Gate every root and value.** Summaries appear only for configured or explicitly supported runtime roots and valid sources. Never display unavailable hardware, a fabricated zero, or a stale last-good value as current.
-5. **Use CLI vocabulary in the interfaces block.** Keep CLI order, column names, and status codes when verified for the installed image. GUI-only values follow a divider and state their source.
+4. **Gate every root and value.** Summaries appear only for configured or explicitly supported runtime roots and valid sources. Never display saved-configuration entry counts as if they were runtime status, unavailable hardware, a fabricated zero, or a stale last-good value as current.
+5. **Keep detailed evidence in the deep dives.** Do not repeat charts, tables, event feeds, or configuration roots below the vital clusters. A card has one home: what is shown as a health card or port is not repeated in a cluster. Only a breach appears twice, in its card and under Needs attention.
 6. **Prioritize symptoms and imminent capacity risks.** Reachability failure, DNS failure, HA split, and a required service failure can affect the verdict. Conntrack above `90 %`, increasing early drops, and a DHCP pool above `90 %` are imminent-capacity exceptions. Other cause metrics, including disk usage, explain evidence but do not independently imply router failure.
 7. **Scheduled checks never run on page load.** Their schedules are configured outside the UI and displayed read-only in [Settings › Checks](17-settings.md). A check that has not run is `Not run`, not passing.
 8. **Live first.** Default windows are `10m`, `1h`, and `24h`; `30d` belongs in the relevant detail view.
@@ -25,27 +27,22 @@ The preview distinguishes `Unknown` from a passing check. It uses dated gateway,
 
 ## Layout & Key Views
 
-The overview uses the same cross-tree lenses as the navigation. It does not duplicate every detail view as a standalone product section.
+The overview uses the same cross-tree lenses as the navigation. It does not duplicate every detail view as a standalone product section. Every card is a doorway: its heading link covers the whole card, keeps a visible keyboard focus ring, and opens the deep-dive view for that reading.
 
 ```mermaid
 flowchart TB
     H["Prompt header: hostname, versions, uptime, selected path, HA and config state"]
     V["Deterministic verdict: state, reasons, evidence links, since"]
-    subgraph A["Row A"]
-        W["WAN lens summary"]
-        HS["Hosts lens summary"]
-    end
-    subgraph B["Row B"]
-        I["interfaces: CLI-shaped live table"]
-        L["log: latest curated events"]
-    end
-    R["Compact status lines for configured and supported roots"]
-    H --> V --> A --> B --> R
+    K["Vital clusters: WAN & internet, Interfaces & LAN, Network services, Security & firewall, Tunnels & routing, System & hardware"]
+    A["Needs attention: one card per breached vital, only when there is one"]
+    R["Router health: CPU, Temperature, Fans, Power"]
+    P["Ports: physical Ethernet ports"]
+    H --> V --> A --> R --> P --> K
 ```
 
 ### 1. Prompt Header
 
-Show a copyable prompt line and system identity: hostname, VyOS version, kernel, uptime, HA role (only when configured and sourced), running-versus-saved config state, and last-refresh time. Display `strip-private` only if a verified, local presentation-only implementation exists; it must not alter stored data.
+Show a copyable prompt line and system identity: hostname, VyOS version, kernel, uptime, HA role (only when configured and sourced), running-versus-saved config state, and last-refresh time. If running-versus-saved parity cannot be measured, say that parity is unknown and why; do not imply that configuration is saved or compared. Display `strip-private` only if a verified, local presentation-only implementation exists; it must not alter stored data.
 
 ### 2. Verdict
 
@@ -57,52 +54,94 @@ Show a copyable prompt line and system identity: hostname, VyOS version, kernel,
 - **HA:** When configured and sourced, show role and peer state. A split-brain condition or unexpected transition is a symptom.
 - The verdict is not a security guarantee. [Health & Alerts](14-health-alerts.md) contains the detailed checks and read-only Security Check.
 
-### 3. Row A: WAN and Hosts
+### 3. Needs Attention
 
-#### WAN
+One card per vital in warning or critical state, critical first, linking to the same deep dive as the vital itself. The section is omitted when nothing is breached. `Unknown` and `Not run` are not listed; their own cards explain them.
 
-Answer *"Is it the router, the ISP, or upstream?"* using the `wan` lens:
+### 4. Router Health
 
-- IPv4 and IPv6 per-target reachability for the ISP first hop and at least two anycast targets per family, when those probes are configured and valid.
-- Loss, RTT, jitter, and loaded-latency delta when utilization is above `70 %`.
-- Live RX/TX, with plan percentage when configured and raw `bps`/`pps` available as exact values.
-- Compact outage state, public address/change age, and CGNAT indication where sourced.
-- Last scheduled speed test with timestamp and router-originated/LAN-runner context.
-- Lease, PPPoE, or tunnel exception only when near expiry, recently reconnected, or down.
-- Link to [WAN](20-internet.md) and its reachability chain in [Diagnostics](15-diagnostics.md).
+`CPU`, `Temperature`, `Fans` and `Power`, with the sources and breach rules from the [System & hardware](#system--hardware) table. A router without one of these sensors does not get that card. `Power` states no verdict, because no limit is known.
 
-Do not force a public IP, speed test, or lease card when the platform or configured source does not provide it. Secondary links show explicit `Standby` or `Down` only when that state is known.
+### 5. Ports
 
-#### Hosts
+One tile per physical Ethernet port, from the interface samples: link state, speed, description and the interfaces stacked on it. Container `veth` links are not ports. Errors within the in-RAM window (up to 1 h) or half duplex mark a port as a fault. Drops are only listed, because they are often frames the router has no use for, and not on a port without a link. A port without a carrier is muted, not a warning: an uncabled port is normal, and a failed WAN link is reported by `WAN link`. The section is omitted when the sample is stale.
 
-Answer *"Which devices are active, new, or using bandwidth?"* using the `hosts` lens:
+### 6. Vital Clusters
 
-- Active IPv4/IPv6 hosts and `new in 24 h` when the required lease/neighbour sources are available.
-- Top five live talkers with hostnames and percent of WAN capacity, plus `10m` / `1h` / `24h` windows.
-- Device links resolve to the shared host identity used by [Traffic & Clients](04-traffic-clients.md).
-- Report Wi-Fi only when a local Wi-Fi or access-point integration supplies it.
+Six clusters below the ports, in this order. Each card shows a Carbon icon, a label, one tabular headline value, and a one- or two-line detail. A card that is not healthy shows its status symbol; color is never the only cue. Clusters stack in one column, each a full-width row: the group title sits in a fixed left rail and its cards fill the rest of the row. Below `900 px` the title moves above its cards.
 
-### 4. Row B: Interfaces and Log
+A card appears only when its source produced a valid reading; there is no fixed tile set and no `Unavailable` placeholder card, and a cluster with no cards is omitted. `WAN link` and `Reachability` are the exceptions: they state `Unknown` or `Not run` instead of disappearing. Tunnels & routing appears only when WireGuard, BGP/BFD or a shaper is present. Every card is built from in-memory samples or cached loaders; opening the Overview never starts a network check.
 
-#### Interfaces
+#### WAN & internet
 
-Show a compact live `show interfaces`-aligned table in CLI order. Include interface name, link state, negotiated speed, and the installed image's verified status codes and columns. Child interfaces remain grouped under their parent. Surface non-up states and incrementing/nonzero errors clearly; show optics only where the module and source provide valid readings. Link to [Interfaces](02-interfaces-list.md) and [Interface Detail](03-interface-detail.md).
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `WAN link` | Default-route interface: link state and negotiated speed | Link down: critical. No IPv4: warning | [WAN](20-internet.md) |
+| `WAN identity` | Interface IPv4 against the public IPv4 the WAN page last looked up (`wan.Service` cache, never a new lookup), with lookup age; IPv6 GUA; how long vyview has seen the same interface address (a lower bound across restarts, shown as `unchanged ≥`) and when a change was observed | CGNAT (`100.64/10`), private address, or a public IP that differs from the interface: info. Interface or public address changed within `1 h`: info | WAN |
+| `DHCP lease` | Only for a DHCP WAN address. Newest block of dhclient's `/run/dhclient/dhclient_<if>.leases`: T1 countdown, rebind, expiry, lease length and age. Ignored when it names a different address; then the kernel's remaining lifetime is shown with the reason renewal time is unavailable | T1 passed by more than `1 min`: warning. T2 passed or expired: critical | That interface |
+| `Default route` | Netlink `0.0.0.0/0` and `::/0`: egress interface and next hop | Neither: critical. IPv6 only: warning | [Routing](05-routing.md) |
+| `Reachability` | Scheduled upstream probe, gateway as fallback: RTT, min–max range, loss when measured | Latency `200 ms` warn / `500 ms` critical; loss `10 %` / `20 %`; unreachable: critical | [Diagnostics](15-diagnostics.md) |
+| `WAN load` | 10 s and 30 s rolling RX/TX averages as share of negotiated link speed; raw rate when speed is unknown | `80 %` warn / `95 %` critical | WAN |
+| `Speed test` | Newest stored run; age and delta from the median of up to 24 earlier runs | `25 %` below median: info | WAN |
 
-The physical front-panel strip and detailed optics belong in the interface views, not in an assumed hardware inventory on Overview. Do not translate status codes until their meaning has been verified for the image.
+#### Interfaces & LAN
 
-#### Log
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `Errors & drops` | Sum of RX/TX error and drop deltas over the in-RAM window (up to 1 h) | Any error: warning. Drops only: info | [Interfaces](02-interfaces-list.md) |
+| `LAN hosts` | ARP/NDP neighbours, deduplicated by MAC, and how many are reachable now | — | [Traffic & Clients](04-traffic-clients.md) |
+| `Top talker` | First host of the Hosts lens | — | That host's details |
+| `Optics` | Module DOM on link-up ports: weakest RX power and module temperature | — (no alarm thresholds are sourced) | That interface |
 
-Show the five most relevant recent events, newest first, with full date/time/timezone, severity, affected config path or stable object ID, and a link to [Logs & Events](13-logs-events.md). Sources may include supported journal events, collector state changes, HA transitions, and configuration commits. Recent events and the `log` lens use one event identity and ordering rule.
+#### Network services
 
-### 5. Compact Configured-Root Summaries
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `DNS` | Scheduled DNS probe | Not answering: critical | Diagnostics |
+| `DHCP pools` | Kea leases against configured ranges; fullest pool | `85 %` warn / `95 %` critical | [Services](08-services.md) |
+| `NTP` | chrony tracking: stratum, offset, reference | Unsynced or offset above `100 ms`: warning | Services |
+| `Daemons` | Tracked systemd units | Any failed unit: critical, naming the unit | Services |
+| `Containers` | Podman: running/total | Non-zero exit or unhealthy: warning | [Containers](21-containers.md) |
 
-Below the two primary rows, show one concise line per configured or explicitly allowed runtime root that has valid data. For example, `protocols` may summarize configured BGP/OSPF peers; `service` may summarize DNS/DHCP/NTP; `firewall` or `nat` may summarize rules and mappings; `system` may summarize resources and conntrack. Each line uses its literal root token, explains non-healthy state, and links to the same tree path and page used elsewhere.
+#### Security & firewall
 
-Do not create a fixed set of service/system/security tiles. Omit unconfigured roots and roots without a supported source. A valid empty result is distinct from a missing source and follows the shared [page-state contract](README.md#common-page-states--error-rules).
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `Firewall` | Loaded nftables filter and NAT rules | Firewall configured but no filter rules loaded: warning | [Firewall](06-firewall-nat.md) |
+| `Firewall drops` | Packets on drop/reject rules; rate between Overview reads | `1,000/s`: warning (starting threshold) | [Firewall](06-firewall-nat.md) |
+| `Conntrack` | Entries as share of `nf_conntrack_max` | `80 %` warn / `90 %` critical | Conntrack (System) |
+| `Offload` | Flows on flowtable or hardware fast path; only when a flowtable exists | — | Conntrack |
+| `Firewall logs` | Kernel-firewall log lines, last 24 h | — | [Logs](13-logs-events.md) filtered to `kernel-firewall` |
+
+#### Tunnels & routing
+
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `WireGuard` | Peers with a handshake in the last 3 minutes | Any stale peer: warning | [WireGuard](07-vpn.md) |
+| `Routing peers` | FRR BGP/BFD neighbours established or up, installed routes; only when configured | Some down: warning. All down: critical | [Routing](05-routing.md) |
+| `QoS` | Root CAKE, HTB, HFSC or TBF shapers; drop rate between reads | Dropping: info | [QoS](09-qos.md) |
+
+#### System & hardware
+
+`CPU`, `Temperature`, `Fans` and `Power` are shown as [router health](#4-router-health), not in this cluster.
+
+| Card | Source | Breach rule | Deep dive |
+| --- | --- | --- | --- |
+| `CPU` | Total, hottest core, hottest per-core softirq share | Total `85 %`, a core `95 %`, or softirq `80 %` on one core: warning | [System](11-system.md) |
+| `Memory` | Used share, swap use when swap exists | `85 %` warn / `95 %` critical; swap above `50 %`: warning | System |
+| `Disk` | `statfs` on `/`, `/config`, `/var/log` (one entry per filesystem); eMMC wear | `85 %` warn / `95 %` critical; eMMC pre-EOL `Warning`: warning, `Urgent` or wear `90 %`: critical | System |
+| `Temperature` | Hottest hwmon sensor | Sensor warn point: warning; critical point: critical | System |
+| `Fans` | hwmon fan speeds, corrected by `fan-pid` where it publishes them; fans it reports as absent are left out | A fan at `0 RPM`: warning | System |
+| `Power` | First hwmon power rail | — | System |
+| `Uptime` | Only within 24 h of boot | Recent reboot: info | System |
+
+#### Not sourced
+
+These indicators are wanted but have no native, cheap source yet, so they are never shown: a fresh externally visible IP on page load (Overview shows only the WAN page's cached lookup), IP change history from before vyview started, PPPoE session uptime, jitter, DNS `SERVFAIL` rate, cache-hit ratio and DNSSEC validation, new or unknown MACs, SFP alarm thresholds, silent link speed downgrades, new flows per second, admin sessions and failed logins, OOM-killer events, RBL listing and open ports, thermal throttling, a pending image, running-versus-saved parity, plan speed, IPsec and OpenVPN peers, and OSPF neighbours.
 
 ### Mobile Order
 
-The palette is pinned first, followed by: verdict, wan, log, hosts, interfaces, then compact root summaries. Collapse long summaries without hiding their status or the path to detail. The bottom bar is `overview`, `wan`, `hosts`, `log`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
+The palette is pinned first, followed by the router header, verdict, what needs attention, router health, ports, and vital clusters (two-column cards). The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 
@@ -115,8 +154,9 @@ Sources are native: netlink, `/proc`, `/sys`, and approved local sockets, per th
 | Reachability (ISP hop, two anycast targets per family) | Own ICMP/UDP probes | Target `1 s` per target; Diagnostics currently specifies `10 s`, open decision |
 | Interface rates and link | `RTM_GETLINK` `IFLA_STATS64` / `/sys/class/net/*/statistics` | `1 s`; chart fast loop is separately budgeted |
 | Outage history | Persisted probe-state transitions | On change |
-| Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when WAN Vitals opens, cached `1 min` |
-| Speed test | Scheduled `netspeed` providers, medians only ([WAN](20-internet.md)) | Off by default; hourly when enabled |
+| Public IP | Netlink; external HTTPS echo (ipify, ident.me, SeeIP) per address family | Netlink event-driven; echo when the WAN page opens, cached `1 min` |
+| DHCP lease | dhclient lease file `/run/dhclient/dhclient_<if>.leases` | Read on each Overview render |
+| Speed test | Scheduled built-in providers, medians only ([WAN](20-internet.md)) | On by default: hourly once an internet connection is detected |
 | Hosts | `RTM_GETNEIGH` plus Kea control socket for leases/reservations | `5–10 s` |
 | New devices | First-seen MAC store | Event-driven |
 | Top talkers | Bounded ctnetlink accounting or per-host nftables counters | `1–2 s`, subject to profiling |

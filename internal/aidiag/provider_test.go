@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,5 +99,29 @@ func TestCompletionCancellation(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(time.Second):
 		t.Fatal("upstream request context was not cancelled")
+	}
+}
+
+func TestResolveNormalizesUppercaseScheme(t *testing.T) {
+	c, err := (Connection{Provider: "custom", Endpoint: "HTTPS://Example.Invalid/v1/"}).resolve()
+	if err != nil {
+		t.Fatalf("uppercase HTTPS scheme rejected: %v", err)
+	}
+	if !strings.HasPrefix(c.Endpoint, "https://") {
+		t.Fatalf("endpoint scheme not normalized: %q", c.Endpoint)
+	}
+}
+
+func TestOutboundDialBlocksLinkLocalMetadata(t *testing.T) {
+	for _, addr := range []string{"169.254.169.254:80", "[fe80::1]:443", "0.0.0.0:80"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		conn, err := outboundTransport.DialContext(ctx, "tcp", addr)
+		cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("DialContext(%q) = err %v, want blocked error", addr, err)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -29,6 +30,9 @@ type Snapshot struct {
 type Memory struct {
 	TotalBytes     uint64
 	AvailableBytes uint64
+	// HasSwap is false when no swap is configured (SwapTotal 0 or absent).
+	HasSwap                       bool
+	SwapTotalBytes, SwapFreeBytes uint64
 }
 
 type CPUStat struct {
@@ -76,6 +80,15 @@ type ThermalSensor struct {
 	TempC float64
 	MaxC  *float64
 	CritC *float64
+}
+
+// WarnC is the temperature at which the sensor reads as a warning: 10 °C
+// below its critical point, or 80 °C when the sensor reports none.
+func (t ThermalSensor) WarnC() float64 {
+	if t.CritC != nil {
+		return *t.CritC - 10
+	}
+	return 80
 }
 
 type FanSensor struct {
@@ -182,7 +195,12 @@ func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 		scanner := bufio.NewScanner(strings.NewReader(string(data)))
 		for scanner.Scan() {
 			fields := strings.Fields(scanner.Text())
-			if len(fields) != 3 || fields[2] != "kB" || (fields[0] != "MemTotal:" && fields[0] != "MemAvailable:") {
+			if len(fields) != 3 || fields[2] != "kB" {
+				continue
+			}
+			switch fields[0] {
+			case "MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:":
+			default:
 				continue
 			}
 			value, err := strconv.ParseUint(fields[1], 10, 64)
@@ -194,6 +212,12 @@ func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 		available, hasAvailable := values["MemAvailable:"]
 		if scanner.Err() == nil && hasTotal && hasAvailable && total > 0 && available <= total {
 			snapshot.Memory = &Memory{TotalBytes: total, AvailableBytes: available}
+			swapTotal, hasSwapTotal := values["SwapTotal:"]
+			swapFree, hasSwapFree := values["SwapFree:"]
+			if hasSwapTotal && hasSwapFree && swapTotal > 0 && swapFree <= swapTotal {
+				snapshot.Memory.HasSwap = true
+				snapshot.Memory.SwapTotalBytes, snapshot.Memory.SwapFreeBytes = swapTotal, swapFree
+			}
 		}
 	}
 	if data, err := fs.ReadFile(root, "proc/stat"); err == nil {
@@ -322,6 +346,7 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 			chipCounts[chip]++
 		}
 		chipSeenIdx := map[string]int{}
+		fanSpeeds, fansPublished := fanPIDSpeeds(root)
 
 		for _, entry := range entries {
 			dir := path.Join("sys/class/hwmon", entry.Name())
@@ -379,13 +404,23 @@ func readHwmonAndThermal(root fs.FS) ([]ThermalSensor, []FanSensor, []PowerSenso
 				if strings.HasPrefix(name, "fan") && strings.HasSuffix(name, "_input") {
 					prefix := strings.TrimSuffix(name, "_input")
 					rpm, ok := readInt64(root, path.Join(dir, name))
-					if !ok || rpm < 0 {
+					if !ok || rpm < 0 || rpm > math.MaxInt32 {
 						continue
+					}
+					if rawChip == "emc2305" && fansPublished {
+						speed, known := fanSpeeds[prefix]
+						if !known {
+							continue
+						}
+						rpm = int64(speed)
 					}
 					label := strings.TrimSpace(readFileString(root, path.Join(dir, prefix+"_label")))
 					fanName := displayChip + " · " + prefix
 					if label != "" {
 						fanName = displayChip + " · " + label
+					}
+					if rpm < 0 || rpm > math.MaxInt32 {
+						continue
 					}
 					fans = append(fans, FanSensor{Name: fanName, RPM: int(rpm)})
 				}

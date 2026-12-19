@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	vyexec "github.com/mihakralj/vyview/internal/exec"
-	"github.com/mihakralj/vyview/internal/services"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/services"
 )
 
 const collectTimeout = 12 * time.Second
@@ -61,8 +61,19 @@ func NewService(speed *SpeedTester) *Service {
 	}
 }
 
+// Cached returns the last collection and when it finished, without collecting,
+// probing or starting a speed test. Speed is left empty.
+func (s *Service) Cached() (Vitals, time.Time, bool) {
+	if s == nil {
+		return Vitals{}, time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cached, s.cachedAt, !s.cachedAt.IsZero()
+}
+
 // Vitals returns cached vitals inside TTL; speed-test status is always current.
-// Opening vitals before the first scheduled speed test starts that test now.
+// Opening vitals before the initial sweep starts it now.
 func (s *Service) Vitals(ctx context.Context) Vitals {
 	s.Speed.KickFirstRun()
 	s.mu.Lock()
@@ -90,14 +101,22 @@ func (s *Service) Vitals(ctx context.Context) Vitals {
 	s.mu.Unlock()
 
 	// A closed browser tab must not abort the shared collection.
+	// Always clear s.inflight and close ch in defer so a panic never wedges future callers.
+	var v Vitals
+	completed := false
+	defer func() {
+		s.mu.Lock()
+		if completed {
+			s.cached, s.cachedAt = v, time.Now()
+		}
+		s.inflight = nil
+		s.mu.Unlock()
+		close(ch)
+	}()
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), collectTimeout)
-	v := s.collect(cctx)
+	v = s.collect(cctx)
 	cancel()
-
-	s.mu.Lock()
-	s.cached, s.cachedAt, s.inflight = v, time.Now(), nil
-	s.mu.Unlock()
-	close(ch)
+	completed = true
 	v.Speed = s.Speed.Status()
 	return v
 }

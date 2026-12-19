@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/opmode"
 )
 
 func (*Provider) OpModeCatalog() opmode.Catalog {
@@ -14,7 +14,7 @@ func (*Provider) OpModeCatalog() opmode.Catalog {
 	if err != nil {
 		return opmode.Catalog{Message: "Installed CLI definitions unavailable. Dashboard pages remain accessible."}
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return opmode.Load(root.FS())
 }
 
@@ -30,7 +30,7 @@ func (p *Provider) PalettePages(_ context.Context, rangeID string, _ string) []d
 	r, hasRoutes := p.routingCache, p.hasRoutingCache && time.Since(p.routingCachedAt) < 5*time.Second
 	ct, hasCT := p.ctCache, p.hasCTCache && time.Since(p.ctCachedAt) < 5*time.Second
 	wg, hasWG := p.wgCache, p.hasWGCache && time.Since(p.wgCachedAt) < 5*time.Second
-	j, hasLog := p.journalCache[rangeID]
+	j, hasLog := p.journalCache[demo.DefaultLogWindow]
 	cfg := p.configCache
 	p.cacheMu.Unlock()
 	if hasRoutes {
@@ -46,7 +46,7 @@ func (p *Provider) PalettePages(_ context.Context, rangeID string, _ string) []d
 		pages = append(pages, wireguardView(wg, true))
 	}
 	if hasLog && time.Since(j.at) < 5*time.Second {
-		pages = append(pages, journalView(j.snap, true, cfg))
+		pages = append(pages, journalView(j.snap, true, j.snap, cfg))
 	}
 	return pages
 }

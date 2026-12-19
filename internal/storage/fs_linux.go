@@ -8,7 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
+
+func fallocateFile(f *os.File, size int64) error {
+	return unix.Fallocate(int(f.Fd()), 0, 0, size)
+}
 
 // hasSpaceHeadroom verifies that allocating needBytes still leaves at least 20%
 // free space on the target partition (protecting VyOS image upgrades).
@@ -17,7 +23,7 @@ func hasSpaceHeadroom(dir string, needBytes uint64) (ok bool, availBytes, totalB
 	if err := syscall.Statfs(dir, &st); err != nil || st.Blocks == 0 {
 		return true, 0, 0
 	}
-	bsize := uint64(st.Bsize)
+	bsize := uint64(max(st.Bsize, 0))
 	totalBytes = st.Blocks * bsize
 	availBytes = st.Bavail * bsize
 	if availBytes <= needBytes {
@@ -32,7 +38,7 @@ func readSelfWriteBytes() uint64 {
 	if err != nil {
 		return 0
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()

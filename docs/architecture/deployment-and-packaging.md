@@ -75,8 +75,8 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 ## 3. Router OS Prerequisites
 
 1. **Conntrack accounting:** `sysctl net.netfilter.nf_conntrack_acct=1` (needed for per-client byte/packet rollups).
-2. **Unprivileged ICMP probes:** `sysctl net.ipv4.ping_group_range` covering the `vyview` GID (enables latency probes without `CAP_NET_RAW`).
-3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN` and `CAP_DAC_READ_SEARCH` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
+2. **ICMP probes without a sysctl change:** The installer does not touch `net.ipv4.ping_group_range`. The web service first tries an unprivileged ICMP datagram socket. When the kernel refuses it, the service asks `vyview-probe` over `GET /v1/ping`, and the probe sends raw ICMP echoes with `CAP_NET_RAW`. The probe accepts only the kernel's current default gateways and the fixed upstream anchor `1.1.1.1` as targets, at most 5 echoes per request and one request per target every `2 s`. `IPAddressDeny=any` would also drop raw ICMP, so the probe unit instead loads `/etc/vyview/probe-egress.nft` before it starts: an nftables output rule matched on the unit's own cgroup (`socket cgroupv2 ... "system.slice/vyview-probe.service"`) lets the probe send only ICMP and ICMPv6 echo requests (at most 20 per second) and drops all other IP traffic from it, including TCP, UDP and hand-built raw packets. The rule is reloaded on every start because a restart creates a new cgroup, a failed load keeps the unit from starting, and the table is removed when the unit stops. The target allowlist in code narrows the destinations further.
+3. **Service identities & supplementary groups:** The current installer runs the web service as `vyos` (falling back to `root`) and the probe helper as `root`; it adds `adm`, `frrvty`, and `systemd-journal` only when those groups exist. The probe unit is bounded to `CAP_NET_ADMIN`, `CAP_DAC_READ_SEARCH` and `CAP_NET_RAW` and cannot reach `/run/podman`. `vyview-podman.service` runs as root with an empty capability set and is the only vyview unit that opens the Podman API socket. These defaults do not guarantee access to every target source: validate each socket and file permission on supported images, and report unavailable data rather than broadening privileges or invoking VyOS op-mode wrappers.
 4. **Persistent storage target:** Store `vyview.ring` directly on VyOS's underlying physical persistence mount at `/usr/lib/live/mount/persistence/vyview/vyview.ring` (auto-detecting `/lib/live/mount/persistence/vyview/` on older VyOS layouts) — outside both the per-image OverlayFS and `/config` — so history survives every `add system image` upgrade with zero extra partitioning and without bloating `/config` backups. External USB drives are supported via `--data-path /mnt/usb/vyview.ring`. If `/config/user-data/vyview` is chosen instead, restrict to the `compact` profile because VyOS copies `/config` on every upgrade and includes it in backups.
 5. **Boot ordering:** The current installer orders `vyview-podman.service` after `podman.socket`, `vyview-probe.service` after `podman.socket` and `vyview-podman.service`, and `vyview.service` after `network-online.target` and `vyview-probe.service`; it does not add `vyos-router.service` ordering or a startup delay. Validate startup on supported images before adding further dependencies.
 
@@ -84,7 +84,7 @@ Remote installs pair this operator group with a dedicated **SSH public-key-only*
 
 ## 4. Hardened systemd Units
 
-The installer-generated units are authoritative. This abbreviated example matches their service names, commands, and privilege split; the live account/group and data directory vary by host.
+The installer-generated units are authoritative. This abbreviated example matches their service names, commands, and privilege split; the live account/group and data directory vary by host. It shows the default install, whose bandwidth tests need `MemoryMax=256M`; with `--no-speedtest` the installer adds `-speedtest=false` and sets `MemoryMax=64M` ([Installation Guide §5.3](../install.md#53-systemd-units)).
 
 ```ini
 # /etc/systemd/system/vyview.service
@@ -99,6 +99,7 @@ Group=vyattacfg
 RuntimeDirectory=vyview-web
 RuntimeDirectoryMode=0755
 ExecStart=/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock -interval 500ms -auth vyos -data-path /usr/lib/live/mount/persistence/vyview/vyview.ring
+SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=3s
 AmbientCapabilities=
@@ -109,11 +110,12 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/usr/lib/live/mount/persistence/vyview
-MemoryMax=64M
+MemoryMax=256M
+OOMPolicy=continue
 
 # /etc/systemd/system/vyview-probe.service
 [Unit]
-Description=vyview privileged read-only CAP_NET_ADMIN probe helper
+Description=vyview privileged read-only probe helper
 After=podman.socket vyview-podman.service
 Wants=vyview-podman.service
 Before=vyview.service
@@ -123,12 +125,14 @@ User=root
 Group=vyattacfg
 RuntimeDirectory=vyview
 RuntimeDirectoryMode=0750
+ExecStartPre=+/usr/sbin/nft -f /etc/vyview/probe-egress.nft
 ExecStart=/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock
+ExecStopPost=+-/usr/sbin/nft delete table inet vyview_probe_egress
+SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=2s
-IPAddressDeny=any
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_NET_RAW
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -148,6 +152,7 @@ Group=root
 RuntimeDirectory=vyview-podman
 RuntimeDirectoryMode=0750
 ExecStart=/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json
+SyslogIdentifier=vyview
 Restart=on-failure
 RestartSec=2s
 IPAddressDeny=any
@@ -165,11 +170,17 @@ MemoryMax=32M
 
 ## 5. Build, Release & Upgrade Hygiene
 
-- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w'`, plus `-X github.com/mihakralj/vyview/internal/version.Version=<tag>` from `make release-binaries` when a tag points at the commit (otherwise `dev`). The live footer shows that version.
+- **Cross-compilation:** `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` (and `amd64`) `go build -trimpath -ldflags='-s -w -X github.com/hw-offload/vyview/internal/release.Version=<version>'`. `make release-binaries` stamps `VERSION`: the tag on a tagged commit, otherwise `git describe` as SemVer build metadata (`v0.1.6+3-gabc1234`, `+dirty`), or `dev` without Git history. `vyview -version` prints it, and the live footer and header show it.
 - **Reproducible supply chain:** Pin Go and Node versions in `mise.toml`, lock dependencies in `go.sum` and `package-lock.json`, publish SHA-256 checksums (`SHA256SUMS`) and CycloneDX SBOMs (`dist/`).
-- **Releases:** Write the notes in `docs/releases/<tag>.md` (its first `# ` heading becomes the release title), then push an annotated `vMAJOR.MINOR.PATCH[-PRERELEASE]` tag that points at a commit on `main`. [`.github/workflows/release.yml`](../../.github/workflows/release.yml) checks that generated assets match the tag, runs `go vet`, `go test`, `govulncheck` and the browser tests, builds both binaries with `GOFLAGS=-buildvcs=false make -o css release-binaries`, attests their provenance, runs each on a native `x86_64` or `aarch64` runner, and publishes them with `SHA256SUMS`, SBOMs, `LICENSE` and `NOTICE`. It appends verification steps and checksums to the notes, falls back to generated notes when the file is missing, marks tags with a `-suffix` as pre-releases, and refuses to replace an existing release. Re-run a failed release with **Run workflow** and the tag name.
-- **Schema upgrades:** Ring headers carry `format_version`. On a version bump, vyview initializes `vyview.vN.ring` and mounts the previous file read-only until expiry.
-- **Quick evaluation on a router (demo binary):** Copy `vyview-linux-arm64` to `/tmp/vyview` and launch a transient unit without modifying persistent router state:
-  ```sh
-  sudo systemd-run --unit=vyview-demo /tmp/vyview -addr 127.0.0.1:8080
+- **Releases:** Write the notes in `docs/releases/<tag>.md` (its first `# ` heading becomes the release title), then push an annotated `vMAJOR.MINOR.PATCH[-PRERELEASE]` tag that points at a commit on `main`. [`.github/workflows/release.yml`](../../.github/workflows/release.yml) checks that generated assets match the tag, runs `go vet`, `go test`, `govulncheck` and the browser tests, builds both binaries with `GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=<tag>`, attests their provenance, runs each on a native `x86_64` or `aarch64` runner (checking that `-version` and the page header report the tag), and publishes them with `SHA256SUMS`, SBOMs, `LICENSE`, `NOTICE` and the `version.json` update feed. It appends verification steps and checksums to the notes, falls back to generated notes when the file is missing, marks tags with a `-suffix` as pre-releases, refuses to replace an existing release, and, for full releases, waits until `releases/latest/download/version.json` reports the new tag. Re-run a failed release with **Run workflow** and the tag name.
+- **Release announcements:** The `notify` job of `release.yml` calls [`.github/workflows/discord.yml`](../../.github/workflows/discord.yml) after every run, whatever its outcome. A published release posts a release embed to Discord channel `1581915864914206840`: version, Stable or Pre-release, highlights (the `###` headings of the notes' "What's new" section), the `install.sh --version <tag>` command and links to the notes, install guide and repository. Failed, cancelled or unpublished runs post a compact embed with a link to the run to the CI channel `1519025519327318239`. The bot token comes from the `DISCORD_BOT_KEY` repository secret. Without it, the job warns and posts nothing.
+- **Update feed and check:** `version.json` follows the VyOS rolling-release `version.json` shape, plus per-architecture assets:
+  ```json
+  [{"version": "v0.1.7", "url": "https://github.com/hw-offload/vyview/releases/tag/v0.1.7",
+    "timestamp": "2026-12-14T09:00:00Z",
+    "assets": {"linux-amd64": {"url": "…/download/v0.1.7/vyview-linux-amd64", "sha256": "…"},
+               "linux-arm64": {"url": "…/download/v0.1.7/vyview-linux-arm64", "sha256": "…"}}}]
   ```
+  Pre-releases never become `latest`, so the feed tracks full releases only. The live web process fetches `-update-url` (default `https://github.com/hw-offload/vyview/releases/latest/download/version.json`) 15 s after start, then every 12 h; failures retry after 1 min, doubling to 1 h. The fetch needs HTTPS (plain HTTP only to loopback, for tests), allows five redirects under the same rule, reads at most 64 KiB, and sends `User-Agent: vyview/<version>` with no other router data. `[0].version` must be an exact `vMAJOR.MINOR.PATCH[-PRE][+BUILD]` tag and `[0].url` an HTTPS link. The header reports an update only when that tag is newer by SemVer than the running build; build metadata is ignored and `dev` builds never alert. A failed check keeps the last good result, logs once, and is named in the version chip's tooltip. `-update-url none` disables the check (installer: `--no-update-check`). vyview does not download or install anything; upgrades stay with the installer.
+- **Schema upgrades:** Ring headers carry `format_version`. On a version bump, vyview initializes `vyview.vN.ring` and mounts the previous file read-only until expiry.
+- **Service lifetime:** Neither installed services nor live preview services have a runtime deadline. Transient preview units do not survive a reboot; use the [installer](../install.md) for a boot-persistent deployment.

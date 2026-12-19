@@ -1,51 +1,65 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/clients"
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/diag"
-	"github.com/mihakralj/vyview/internal/logs"
-	"github.com/mihakralj/vyview/internal/probe"
-	"github.com/mihakralj/vyview/internal/ring"
-	"github.com/mihakralj/vyview/internal/routing"
-	"github.com/mihakralj/vyview/internal/services"
-	"github.com/mihakralj/vyview/internal/sse"
-	"github.com/mihakralj/vyview/internal/system"
-	"github.com/mihakralj/vyview/internal/version"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
-	"github.com/mihakralj/vyview/internal/wan"
+	"golang.org/x/sync/singleflight"
+
+	"github.com/hw-offload/vyview/internal/clients"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/diag"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/logs"
+	"github.com/hw-offload/vyview/internal/probe"
+	"github.com/hw-offload/vyview/internal/release"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/routing"
+	"github.com/hw-offload/vyview/internal/services"
+	"github.com/hw-offload/vyview/internal/sse"
+	"github.com/hw-offload/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/wan"
 )
 
 // Provider adapts live router telemetry from a ring.Store into the read-only
 // demo.Provider, demo.MetaProvider, demo.StreamProvider, and demo.SeriesProvider contracts.
 type Provider struct {
-	store          *ring.Store
-	hub            *sse.Hub
-	SampleInterval time.Duration
-	Probe          *probe.Client
-	Diag           *diag.Collector
-	ConfigRoot     fs.FS
-	JournalFn      func(ctx context.Context, lines int, rangeID string) (logs.Snapshot, error)
-	RoutingFn      func(ctx context.Context) (routing.Snapshot, error)
-	ServicesFn     func(ctx context.Context) services.Snapshot
-	WAN            *wan.Service
+	store           *ring.Store
+	hub             *sse.Hub
+	SampleInterval  time.Duration
+	Probe           *probe.Client
+	Diag            *diag.Collector
+	ConfigRoot      fs.FS
+	JournalFn       func(ctx context.Context, lines int, rangeID string, sources ...string) (logs.Snapshot, error)
+	JournalPageFn   func(context.Context, logs.PageQuery) (logs.Page, error)
+	JournalCountFn  func(ctx context.Context, image, window string) (logs.Counts, error)
+	JournalImagesFn func() []logs.Image
+	RoutingFn       func(ctx context.Context) (routing.Snapshot, error)
+	ServicesFn      func(ctx context.Context) services.Snapshot
+	WAN             *wan.Service
 
 	cacheMu          sync.Mutex
+	sfGroup          singleflight.Group
 	journalCache     map[string]cachedJournal
+	journalPages     map[string]cachedJournalPage
+	countCache       map[string]cachedCounts
+	countScan        chan struct{}   // holds one token while a journal count scan runs
+	countRunning     map[string]bool // image|window keys with a queued or running background scan
 	configCache      vyosconfig.Snapshot
 	configCachedAt   time.Time
 	hasConfigCache   bool
@@ -72,6 +86,8 @@ type Provider struct {
 	hasWGCache       bool
 	podCache         containers.Snapshot
 	podCachedAt      time.Time
+	counterPrev      map[string]counterSample
+	addrSeen         map[string]seenAddr
 	hasPodCache      bool
 	dpCache          probe.DataplaneSnapshot
 	dpCachedAt       time.Time
@@ -99,13 +115,17 @@ func NewProvider(store *ring.Store) *Provider {
 
 func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
 	return &Provider{
-		store:        store,
-		hub:          hub,
-		ConfigRoot:   os.DirFS("/"),
-		JournalFn:    logs.Collect,
-		RoutingFn:    routing.Collect,
-		ServicesFn:   services.Collect,
-		journalCache: make(map[string]cachedJournal),
+		store:           store,
+		hub:             hub,
+		ConfigRoot:      os.DirFS("/"),
+		JournalFn:       logs.CollectEvents,
+		JournalPageFn:   logs.CollectPage,
+		JournalCountFn:  logs.CountSources,
+		JournalImagesFn: logs.ArchivedImages,
+		RoutingFn:       routing.Collect,
+		ServicesFn:      services.Collect,
+		journalCache:    make(map[string]cachedJournal),
+		countScan:       make(chan struct{}, 1),
 	}
 }
 
@@ -127,12 +147,17 @@ func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, 
 	}
 	if metric == "diag:rtt" && p.Diag != nil {
 		ts, gw, up, dns := p.Diag.QueryRTT()
+		window := ring.RangeDuration(rangeID)
+		// The collector keeps a short in-memory history; the chart still spans the selected range.
+		since := float64(time.Now().Add(-window).Unix())
+		first, _ := slices.BinarySearch(ts, since)
+		ts, gw, up, dns = ts[first:], gw[first:], up[first:], dns[first:]
 		return ring.ColumnarSeries{
 			Metric:    "diag:rtt",
 			Range:     rangeID,
 			Unit:      "ms",
 			Mode:      "line",
-			WindowSec: 1800,
+			WindowSec: int(window.Seconds()),
 			Series: []ring.ColumnarMeta{
 				{Label: "Gateway", Color: "--chart-1"},
 				{Label: "Upstream", Color: "--chart-6"},
@@ -194,19 +219,21 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	_, qos := p.loadQdiscsCached(ctx)
 	wg, wireguard := p.loadWGCached(ctx)
 	hidden["/conntrack"] = !conntrack
-	hidden["/nat"] = !conntrack
 	hidden["/qos"] = !qos
 	hidden["/vpn/wireguard"] = !wireguard || len(wg.Interfaces) == 0
 	var config *vyosconfig.Node
 	if cfg, ok := p.loadConfigCached(); ok {
 		config = cfg.Root
 	}
+	hidden["/nat"] = !conntrack && len(vyosconfig.ExtractNATRules(config)) == 0
 	pod, podman := p.loadContainersCached(ctx)
 	var podSnap *containers.Snapshot
 	if podman {
 		podSnap = &pod
 	}
 	hidden[demo.ContainersPath] = !demo.HasContainers(podSnap, config)
+	zones, _ := vyosconfig.ExtractZones(config)
+	_, flowtables, _ := vyosconfig.ExtractFirewall(config)
 	ifaces := make(map[string]bool, len(snap.Interfaces.Interfaces))
 	for _, iface := range snap.Interfaces.Interfaces {
 		if !iface.KernelInternal {
@@ -216,6 +243,12 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 	return demo.ShellMeta{
 		Config:     config,
 		Interfaces: ifaces,
+		RootSections: map[string][]demo.Section{
+			"/config": configSections, "/logs": logSections, "/clients": hostSections,
+			"/internet": wanSections(probeSections, hasSnap && pickWAN(snap.Interfaces) != nil),
+			"/firewall": firewallSections(len(zones) > 0, len(flowtables) > 0, false),
+			"/routing":  routingSections, "/services": serviceSections,
+		},
 		RuntimeRoots: map[string]bool{
 			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
 			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
@@ -224,7 +257,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		},
 		Live:        true,
 		Hostname:    host,
-		Footer:      fmt.Sprintf("vyview %s · Read-only live telemetry on %s", version.Version, host),
+		Footer:      fmt.Sprintf("vyview %s · Read-only live telemetry on %s", release.Version, host),
 		HiddenPaths: hidden,
 	}
 }
@@ -247,29 +280,68 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 	}
 
 	snap, ok := p.store.Latest()
-	o := demo.Overview{
-		Scenario:    scenario,
-		RangeID:     rangeID,
-		RangeLabel:  rangeLabel,
-		Ranges:      ranges,
-		WANState:    "Unknown",
-		ConfigState: "Not compared",
-		RootDetails: make(map[string]string),
-		Verdict:     demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Waiting for a current router sample."},
-	}
-	cfg, hasConfig := p.loadConfigCached()
-	journal, hasJournal := p.loadJournalCached(ctx, "24h")
-	o.Events = curatedEvents(cfg, journal, 5)
-	o.EventsEmpty = "No dated events in the available sources."
-	if !hasConfig && !hasJournal {
-		o.EventsEmpty = "Journal and commit history unavailable."
-	}
-	o.Refreshed = demo.EvidenceTime(snap.Timestamp)
 	interval := p.SampleInterval
 	if interval <= 0 {
 		interval = time.Second
 	}
+	// Evaluate snapshot staleness immediately before cached config/journal I/O
+	// so a slow background command never falsely wipes a fresh live sample.
 	stale := ok && time.Since(snap.Timestamp) > 2*interval
+	o := demo.Overview{
+		Scenario:     scenario,
+		RangeID:      rangeID,
+		RangeLabel:   rangeLabel,
+		Ranges:       ranges,
+		WANState:     "Unknown",
+		ConfigState:  "Parity unknown",
+		ConfigDetail: "The read-only collector can read saved configuration, but does not compare it with the running configuration.",
+		RootDetails:  make(map[string]string),
+		Verdict:      demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Waiting for a current router sample."},
+	}
+	cfg, hasConfig := p.loadConfigCached()
+	journal, hasJournal := p.loadJournalCached(ctx, "24h")
+	o.Events = curatedEvents(cfg, journal, 5, time.Now().Add(-24*time.Hour))
+	switch {
+	case !hasConfig && !hasJournal:
+		o.EventsEmpty = "Journal and commit history unavailable."
+	case !hasConfig || !hasJournal:
+		o.EventsEmpty = "No recent events in the available source · journal or commit history unavailable."
+	default:
+		o.EventsEmpty = "No events in the last 24 h."
+		if len(o.Events) == 0 {
+			if latest := curatedEvents(cfg, journal, 1, time.Time{}); len(latest) > 0 {
+				o.EventsEmpty += " Most recent recorded event: " + latest[0].Time() + "."
+			}
+		}
+	}
+	counts, countErr, countPending := p.countsFor("", "24h")
+	p.cacheMu.Lock()
+	countRefreshing := p.countRunning["|24h"]
+	p.cacheMu.Unlock()
+	o.FirewallPending = countPending || countRefreshing
+	if !o.FirewallPending {
+		switch {
+		case countErr != nil || counts.Partial:
+			o.FirewallCountUnavailable = true
+		default:
+			hasKernel := false
+			o.FirewallCount = "0"
+			for _, source := range counts.Sources {
+				if source.Name == vyexec.KernelIdentifier {
+					hasKernel = true
+				}
+				if source.Name == logs.KernelFirewallSource {
+					o.FirewallCount = formatCount(uint64(max(source.Total(), 0)))
+				}
+			}
+			if counts.KernelSplit || !hasKernel {
+				o.FirewallCountAvailable = true
+			} else {
+				o.FirewallCountUnavailable = true
+			}
+		}
+	}
+	o.Refreshed = demo.EvidenceTime(snap.Timestamp)
 	if stale {
 		snap = ring.Snapshot{}
 	}
@@ -351,22 +423,6 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		o.Links = append(o.Links, link)
 	}
 
-	o.KPIs = buildOverviewKPIs(snap)
-	var resources []string
-	for _, k := range o.KPIs {
-		switch k.Name {
-		case "CPU", "Memory", "Temperature", "Power":
-			resources = append(resources, k.Name+" "+k.Value)
-		case "Conntrack":
-			resources = append(resources, k.Name+" "+k.Value+" "+k.Detail)
-		case "Interfaces":
-			o.RootDetails["interfaces"] = k.Value + " links up"
-		}
-	}
-	o.RootDetails["system"] = strings.Join(resources, " · ")
-	if o.RootDetails["system"] == "" && o.Uptime != "" {
-		o.RootDetails["system"] = "Uptime " + o.Uptime
-	}
 	var d diag.Snapshot
 	if p.Diag != nil {
 		d = p.Diag.Latest()
@@ -379,6 +435,8 @@ func (p *Provider) Overview(ctx context.Context, rangeID, scenario string) (demo
 		p.overviewConfigured(ctx, &o, cfg, snap)
 	}
 	p.overviewHosts(ctx, snap, &o)
+	o.Clusters = p.overviewClusters(ctx, &o, snap, ok && !stale, wan, d, cfg)
+	overviewTop(&o, snap, ok && !stale)
 	return o, nil
 }
 
@@ -398,9 +456,6 @@ func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg
 		if !root.Block || root.Redacted {
 			continue
 		}
-		if o.RootDetails[root.Name] == "" {
-			o.RootDetails[root.Name] = fmt.Sprintf("%d entries in saved configuration", len(root.Children))
-		}
 		switch root.Name {
 		case "service":
 			p.overviewServices(ctx, o, cfg, root)
@@ -417,9 +472,8 @@ func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg
 				o.RootDetails[root.Name] = o.HA
 			}
 		case "firewall":
-			rules, tables, _ := vyosconfig.ExtractFirewall(cfg.Root)
-			if len(rules) > 0 || len(tables) > 0 {
-				o.RootDetails[root.Name] = fmt.Sprintf("%d saved rules · %d flowtables", len(rules), len(tables))
+			if o.FirewallCountAvailable {
+				o.RootDetails[root.Name] = o.FirewallCount + " firewall packet logs · last 24 h"
 			}
 		case "protocols":
 			if overviewChild(root, "bgp") != nil || overviewChild(root, "bfd") != nil {
@@ -562,6 +616,8 @@ func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node)
 func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now time.Time) {
 	v := demo.Verdict{State: "Unknown", Status: "unknown", Detail: "Current WAN, gateway, upstream and DNS evidence is needed."}
 	o.CheckState = "Not run"
+	var missingChecks []string
+	var unknownDetail string
 	reason := func(text, object, path string, at time.Time) {
 		if len(v.Reasons) < 3 {
 			v.Reasons = append(v.Reasons, demo.VerdictReason{Text: text, Object: object, Path: path, Observed: demo.EvidenceTime(at)})
@@ -573,21 +629,22 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 		if gw.Target != o.WANGateway || o.WANGateway == "" {
 			gw.HasData = false
 		}
-		// If neither ICMP nor the TCP fallback produced a result, probeIP can
-		// carry a local execution error instead of parsed ICMP packet statistics.
-		for _, pr := range []*diag.ProbeResult{&gw, &up} {
-			if pr.Method == "ICMP" && !pr.Reachable && !strings.Contains(pr.Detail, "no echo replies received") {
-				pr.HasData = false
+		for _, check := range []struct {
+			name string
+			got  diag.ProbeResult
+		}{{"gateway", gw}, {"upstream", up}, {"DNS", dns}} {
+			if !check.got.HasData {
+				missingChecks = append(missingChecks, check.name)
 			}
 		}
 		checkLevel := func(pr diag.ProbeResult) int {
 			if !pr.HasData {
 				return -1
 			}
-			if !pr.Reachable || pr.LossPct >= 20 || pr.AvgMS >= 500 {
+			if !pr.Reachable || (pr.LossMeasured && pr.LossPct >= 20) || pr.AvgMS >= 500 {
 				return 2
 			}
-			if pr.LossPct >= 10 || pr.AvgMS >= 200 {
+			if (pr.LossMeasured && pr.LossPct >= 10) || pr.AvgMS >= 200 {
 				return 1
 			}
 			return 0
@@ -605,14 +662,14 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 				value = fmt.Sprintf("%.1f ms", r.AvgMS)
 			}
 			detail := strings.TrimSpace(r.Target + " · " + r.Method)
-			if r.Method == "ICMP" {
+			if r.LossMeasured {
 				detail += fmt.Sprintf(" · %.0f%% loss", r.LossPct)
 			}
 			o.WANChecks = append(o.WANChecks, demo.KPI{Name: c.name, Value: value, Detail: detail})
 		}
 		gl, ul := checkLevel(gw), checkLevel(up)
 		if gl >= 1 || ul >= 1 {
-			v.Detail = "Reachability is not confirmed by two distinct targets."
+			unknownDetail = "One reachability check crossed its threshold; a second independent check is needed to classify WAN health."
 		}
 		if gl >= 1 && ul >= 1 && gw.Target != up.Target {
 			v.State, v.Status = "Degraded", "warning"
@@ -620,6 +677,8 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 				v.State, v.Status = "Down", "critical"
 			}
 			reason("Gateway and upstream reachability checks crossed their thresholds.", gw.Target+" / "+up.Target, "/diagnostics", d.Timestamp)
+		} else if gl >= 1 && ul >= 1 {
+			unknownDetail = "Gateway and upstream checks target the same address; independent reachability evidence is missing."
 		}
 		if dns.HasData && !dns.Reachable {
 			if v.State != "Down" {
@@ -651,6 +710,26 @@ func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now 
 	if len(v.Reasons) > 0 {
 		v.Detail = "Current evidence requires attention."
 	}
+	if v.State == "Unknown" && len(v.Reasons) == 0 {
+		observed := d.Timestamp
+		switch {
+		case !d.HasRun:
+			v.Detail = "No scheduled WAN checks have run yet."
+		case d.Timestamp.IsZero() || now.Sub(d.Timestamp) > 30*time.Second:
+			v.Detail = "The latest scheduled WAN checks are stale; waiting for fresh results."
+		case len(missingChecks) > 0:
+			v.Detail = "Missing current " + strings.Join(missingChecks, ", ") + " evidence."
+		case unknownDetail != "":
+			v.Detail = unknownDetail
+		case o.WANName == "":
+			v.Detail = "No current default-route interface is available to verify WAN health."
+		case o.WANState == "" || o.WANState == "Unknown":
+			v.Detail = "WAN interface link state is not available from the current sample."
+		default:
+			v.Detail = "The available WAN checks do not yet establish a healthy or failed state."
+		}
+		reason(v.Detail, "WAN diagnostics", "/diagnostics", observed)
+	}
 	o.Verdict = v
 }
 
@@ -670,7 +749,9 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	case path == "/config":
 		return p.configPage(), nil
 	case path == "/logs":
-		return p.logsPage(ctx, rangeID), nil
+		timeline, available := p.loadJournalCached(ctx, "24h")
+		cfg, _ := p.loadConfigCached()
+		return journalView(timeline, available, timeline, cfg), nil
 	case path == "/routing":
 		return p.routingPage(ctx), nil
 	case path == "/clients":
@@ -691,11 +772,12 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		}
 		return p.conntrackPage(ctx), nil
 	case path == "/nat":
+		rules := p.natRules()
 		ct, ok := p.loadConntrackCached(ctx)
-		if !ok {
+		if !ok && len(rules) == 0 {
 			return demo.Page{}, demo.ErrNotFound
 		}
-		return natView(ct), nil
+		return natView(ct, ok, rules), nil
 	case path == "/qos":
 		if _, ok := p.loadQdiscsCached(ctx); !ok {
 			return demo.Page{}, demo.ErrNotFound
@@ -719,23 +801,25 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		page.Path, page.Title = path, "WAN"
 		page.Description = "Default-route uplink and scheduled gateway, DNS, and upstream checks."
 		page.Source = "Kernel default route and link counters; scheduled probes"
-		if hasSnap {
-			if wan := pickWAN(snap.Interfaces); wan != nil {
-				rx, tx := "Collecting…", "Collecting…"
-				if r := snap.Rates[wan.Name]; r.HasRate {
-					rx, tx = formatRate(r.RxBps), formatRate(r.TxBps)
-				}
-				page.Sections = append(page.Sections, demo.Section{ID: "link", Title: "WAN link", Columns: []string{"RX", "TX"}, Records: []demo.Record{
-					{ID: "uplink", Name: wan.Name, Status: wan.State, Detail: "Kernel default-route interface.", Related: "/interfaces/" + url.PathEscape(wan.Name), Values: []string{rx, tx}},
-				}})
+		wan := pickWAN(snap.Interfaces)
+		page.Sections = wanSections(page.Sections, hasSnap && wan != nil)
+		if hasSnap && wan != nil {
+			rx, tx := "Collecting…", "Collecting…"
+			if r := snap.Rates[wan.Name]; r.HasRate {
+				rx, tx = formatRate(r.RxBps), formatRate(r.TxBps)
+			}
+			page.Sections[len(page.Sections)-1].Records = []demo.Record{
+				{ID: "uplink", Name: wan.Name, Status: wan.State, Detail: "Kernel default-route interface.", Related: "/interfaces/" + url.PathEscape(wan.Name), Values: []string{rx, tx}},
 			}
 		}
-		page.Sections = append([]demo.Section{{ID: "vitals", Title: "Vitals"}}, page.Sections...)
-		page.Vitals = demo.WANVitalsPlaceholder()
-		if page.Series == nil {
-			page.Series = map[string]*demo.Series{}
+		bandwidth, note := p.bandwidthTab()
+		page.Sections[1] = bandwidth
+		page.TabNotes = map[string]string{"bandwidth": note}
+		if p.speedStatus().Enabled {
+			page.Series = map[string]*demo.Series{"bandwidth": {Title: "Speed tests", Unit: "bps",
+				Metric: "wan:speedtest", Mode: "speed", Ranges: []string{"24h", "7d", "30d", "90d"}}}
 		}
-		page.Series["vitals"] = &demo.Series{Title: "Bandwidth history · median of providers", Unit: "bps", Metric: "wan:speedtest", Mode: "btop"}
+		page.Vitals = demo.WANVitalsPlaceholder(p.vitalsFromMemory(snap.Interfaces, hasSnap)...)
 		return page, nil
 	case path == "/settings":
 		return demo.Page{
@@ -744,6 +828,7 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 			Description: "Appearance preferences for this browser view.",
 			Source:      "Local preferences",
 			Sections:    []demo.Section{{ID: "display", Title: "Display"}},
+			DataStore:   p.dataStore(),
 		}, nil
 	default:
 		return demo.Page{}, demo.ErrNotFound
@@ -768,43 +853,7 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 		return page
 	}
 
-	// Build children map for PhysicalPort strip.
-	childrenOf := map[string][]string{}
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal || iface.Parent == "" {
-			continue
-		}
-		// Walk to root physical port.
-		root := iface.Parent
-		for _, cand := range snap.Interfaces.Interfaces {
-			if cand.Name == root && cand.Parent != "" {
-				root = cand.Parent
-				break
-			}
-		}
-		childrenOf[root] = append(childrenOf[root], iface.Name)
-	}
-
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal {
-			continue
-		}
-		if iface.Depth == 0 && iface.Kind == "Ethernet" {
-			desc := iface.Description
-			if desc == "" && iface.AltName != "" {
-				desc = "altname " + iface.AltName
-			}
-			page.PhysicalPorts = append(page.PhysicalPorts, demo.PhysicalPort{
-				Name:        iface.Name,
-				Speed:       formatSpeedShort(iface.SpeedMbps),
-				Status:      iface.State,
-				SL:          iface.SL,
-				Description: desc,
-				Href:        "/interfaces/" + iface.Name,
-				Children:    childrenOf[iface.Name],
-			})
-		}
-	}
+	page.PhysicalPorts = portTiles(snap)
 
 	records := make([]demo.Record, 0, len(snap.Interfaces.Interfaces))
 	for i, iface := range snap.Interfaces.Interfaces {
@@ -959,23 +1008,12 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 			{Name: "Errors", Value: fmt.Sprintf("%d", totalErr), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxErrors, target.Counters.TxErrors), Status: errStatus},
 			{Name: "Drops", Value: fmt.Sprintf("%d", totalDrop), Detail: fmt.Sprintf("RX %d · TX %d (boot)", target.Counters.RxDropped, target.Counters.TxDropped), Status: dropStatus},
 		},
-		Counters: []demo.InterfaceCounter{
-			{Name: "rx_bytes", Value: formatBytes(target.Counters.RxBytes), Delta: "since boot", Rate: rxVal},
-			{Name: "tx_bytes", Value: formatBytes(target.Counters.TxBytes), Delta: "since boot", Rate: txVal},
-			{Name: "rx_packets", Value: formatCount(target.Counters.RxPackets), Delta: "since boot", Rate: rxPkts},
-			{Name: "tx_packets", Value: formatCount(target.Counters.TxPackets), Delta: "since boot", Rate: txPkts},
-			{Name: "rx_errors", Value: formatCount(target.Counters.RxErrors), Delta: fmt.Sprintf("+%d win", rates.RxErrWin), Rate: "—"},
-			{Name: "tx_errors", Value: formatCount(target.Counters.TxErrors), Delta: fmt.Sprintf("+%d win", rates.TxErrWin), Rate: "—"},
-			{Name: "rx_dropped", Value: formatCount(target.Counters.RxDropped), Delta: fmt.Sprintf("+%d win", rates.RxDropWin), Rate: "—"},
-			{Name: "tx_dropped", Value: formatCount(target.Counters.TxDropped), Delta: fmt.Sprintf("+%d win", rates.TxDropWin), Rate: "—"},
-		},
 	}
 	if !rates.HasRate || !target.HasStats {
 		detail.Metrics = detail.Metrics[2:]
 	}
 	if !target.HasStats {
 		detail.Metrics = detail.Metrics[:1]
-		detail.Counters = nil
 	}
 	if target.HasCarrierChanges {
 		detail.Metrics = append(detail.Metrics, demo.KPI{
@@ -1360,7 +1398,7 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 			Name:   "Datastore (vyview.ring)",
 			Status: st,
 			Detail: h.Path + " · " + det,
-			Values: []string{fmt.Sprintf("%s · %s", h.Profile, formatBytes(uint64(h.FileBytes))), det},
+			Values: []string{fmt.Sprintf("%s · %s", h.Profile, formatBytes(uint64(max(h.FileBytes, 0)))), det},
 		})
 	} else {
 		det := "RAM-only hot ring (no persistent vyview.ring attached)."
@@ -1546,146 +1584,50 @@ func activeAlerts(snap ring.Snapshot) []demo.Record {
 	return alerts
 }
 
-func buildOverviewKPIs(snap ring.Snapshot) []demo.KPI {
-	var kpis []demo.KPI
-
-	// CPU
-	if snap.HasCPU {
-		st := "ok"
-		if snap.CPUTotal >= 85 {
-			st = "warning"
-		}
-		det := fmt.Sprintf("%d cores", len(snap.CPUCores))
-		if snap.System.Load != nil {
-			det += fmt.Sprintf(" · load %.2f", snap.System.Load[0])
-		}
-		kpis = append(kpis, demo.KPI{Name: "CPU", Value: fmt.Sprintf("%.0f%%", snap.CPUTotal), Detail: det, Status: st})
-	}
-
-	// Memory
-	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
-		used := m.TotalBytes - m.AvailableBytes
-		pct := 100.0 * float64(used) / float64(m.TotalBytes)
-		st := "ok"
-		if pct >= 85 {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{
-			Name: "Memory", Value: formatGiB(used),
-			Detail: fmt.Sprintf("of %s · %.0f%%", formatGiB(m.TotalBytes), pct), Status: st,
-		})
-	}
-
-	// Temperature
-	if len(snap.System.Thermals) > 0 {
-		hottest := snap.System.Thermals[0]
-		for _, t := range snap.System.Thermals[1:] {
-			if t.TempC > hottest.TempC {
-				hottest = t
-			}
-		}
-		st := "ok"
-		det := hottest.Name
-		if hottest.CritC != nil {
-			det = fmt.Sprintf("%s · crit %.0f °C", hottest.Name, *hottest.CritC)
-			if hottest.TempC >= *hottest.CritC-10 {
-				st = "warning"
-			}
-		} else if hottest.TempC >= 80 {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{Name: "Temperature", Value: fmt.Sprintf("%.0f °C", hottest.TempC), Detail: det, Status: st})
-	}
-
-	// Conntrack
-	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
-		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
-		st := "ok"
-		if pct >= 80 {
-			st = "warning"
-		}
-		kpis = append(kpis, demo.KPI{
-			Name: "Conntrack", Value: formatCompact(ct.Count),
-			Detail: fmt.Sprintf("of %s · %.1f%%", formatCompact(ct.Max), pct), Status: st,
-		})
-	}
-
-	// Interfaces up/total
-	var up, total int
-	for _, iface := range snap.Interfaces.Interfaces {
-		if iface.KernelInternal || iface.Kind == "Loopback" {
-			continue
-		}
-		total++
-		if iface.LinkUp {
-			up++
-		}
-	}
-	if total > 0 {
-		kpis = append(kpis, demo.KPI{
-			Name: "Interfaces", Value: fmt.Sprintf("%d / %d", up, total),
-			Detail: "links up", Status: "ok",
-		})
-	}
-
-	// Power (if board exposes hwmon power rail such as INA234 USB-PD)
-	if len(snap.System.PowerRails) > 0 {
-		rail := snap.System.PowerRails[0]
-		kpis = append(kpis, demo.KPI{
-			Name: "Power", Value: fmt.Sprintf("%.1f W", rail.Watts),
-			Detail: rail.Name, Status: "ok",
-		})
-	}
-
-	// Neighbors / Clients count (from live RTM_GETNEIGH)
-	if len(snap.Interfaces.Neighbors) > 0 {
-		reach := 0
-		for _, n := range snap.Interfaces.Neighbors {
-			if n.State == "Reachable" || n.State == "Delay" {
-				reach++
-			}
-		}
-		kpis = append(kpis, demo.KPI{
-			Name:   "Neighbors",
-			Value:  fmt.Sprintf("%d", len(snap.Interfaces.Neighbors)),
-			Detail: fmt.Sprintf("%d active · ARP/NDP", reach),
-			Status: "ok",
-		})
-	}
-
-	// Uptime
-	if snap.System.UptimeSeconds != nil {
-		kpis = append(kpis, demo.KPI{
-			Name: "Uptime", Value: system.FormatUptime(*snap.System.UptimeSeconds),
-			Detail: snap.System.OSPrettyName, Status: "ok",
-		})
-	}
-	return kpis
-}
-
 func (p *Provider) loadConfigCached() (vyosconfig.Snapshot, bool) {
 	p.cacheMu.Lock()
-	defer p.cacheMu.Unlock()
 	if time.Since(p.configCachedAt) < 5*time.Second {
-		return p.configCache, p.hasConfigCache
+		snap, ok := p.configCache, p.hasConfigCache
+		p.cacheMu.Unlock()
+		return snap, ok
 	}
-	if p.ConfigRoot == nil {
+	root := p.ConfigRoot
+	p.cacheMu.Unlock()
+	if root == nil {
 		return vyosconfig.Snapshot{}, false
 	}
-	snap, err := vyosconfig.LoadFromFS(p.ConfigRoot, -1)
-	p.configCachedAt = time.Now()
-	if err != nil {
-		p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
-		return p.configCache, false
+	type res struct {
+		snap vyosconfig.Snapshot
+		ok   bool
 	}
-	p.configCache = snap
-	p.hasConfigCache = true
-	return snap, true
+	v, _, _ := p.sfGroup.Do("config", func() (any, error) {
+		snap, err := vyosconfig.LoadFromFS(root, -1)
+		now := time.Now()
+		p.cacheMu.Lock()
+		p.configCachedAt = now
+		if err != nil {
+			p.configCache, p.hasConfigCache = vyosconfig.Snapshot{}, false
+			p.cacheMu.Unlock()
+			return res{}, nil //nolint:nilerr // availability signalled via ok=false in cached result
+		}
+		p.configCache = snap
+		p.hasConfigCache = true
+		p.cacheMu.Unlock()
+		return res{snap: snap, ok: true}, nil
+	})
+	r := v.(res)
+	return r.snap, r.ok
 }
 
-func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.Snapshot, bool) {
+const journalTailTTL = 5 * time.Second
+
+func (p *Provider) loadJournalCached(ctx context.Context, rangeID string, sources ...string) (logs.Snapshot, bool) {
+	key := rangeID
+	if len(sources) > 0 {
+		key += "|" + strings.Join(sources, ",")
+	}
 	p.cacheMu.Lock()
-	if c, ok := p.journalCache[rangeID]; ok && time.Since(c.at) < 5*time.Second {
+	if c, ok := p.journalCache[key]; ok && time.Since(c.at) < journalTailTTL {
 		p.cacheMu.Unlock()
 		return c.snap, true
 	}
@@ -1695,7 +1637,7 @@ func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.
 	if fn == nil {
 		return logs.Snapshot{}, false
 	}
-	snap, err := fn(ctx, 150, rangeID)
+	snap, err := fn(ctx, 150, rangeID, sources...)
 	if err != nil {
 		return logs.Snapshot{}, false
 	}
@@ -1703,16 +1645,126 @@ func (p *Provider) loadJournalCached(ctx context.Context, rangeID string) (logs.
 	if p.journalCache == nil {
 		p.journalCache = make(map[string]cachedJournal)
 	}
-	p.journalCache[rangeID] = cachedJournal{snap: snap, at: time.Now()}
+	// Keys include visitor-chosen source sets, so drop expired ones instead of letting the map grow.
+	for k, c := range p.journalCache {
+		if time.Since(c.at) >= journalTailTTL {
+			delete(p.journalCache, k)
+		}
+	}
+	p.journalCache[key] = cachedJournal{snap: snap, at: time.Now()}
 	p.cacheMu.Unlock()
 	return snap, true
 }
 
-func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []demo.Event {
+type cachedCounts struct {
+	counts logs.Counts
+	err    error
+	at     time.Time
+}
+
+// countErrorTTL spaces retries after a failed journal count scan.
+const countErrorTTL = 10 * time.Second
+
+// countTTL grows with the window: a 7 d scan reads about a million entries.
+func countTTL(window string) time.Duration {
+	switch window {
+	case "1m":
+		return 5 * time.Second
+	case "10m":
+		return 10 * time.Second
+	case "1h":
+		return 15 * time.Second
+	case "24h":
+		return time.Minute
+	}
+	return 5 * time.Minute
+}
+
+// countsFor returns the image's cached per-source counts for window without
+// waiting for a journal scan; image "" is the running journal. A missing or
+// stale entry starts one background scan; stale counts are served until it
+// finishes, and pending reports no counts yet.
+func (p *Provider) countsFor(image, window string) (counts logs.Counts, err error, pending bool) {
+	key := image + "|" + window
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	c, ok := p.countCache[key]
+	ttl := countTTL(window)
+	if image != "" {
+		// An inactive image's journal no longer changes.
+		ttl = 24 * time.Hour
+	}
+	if c.err != nil {
+		ttl = countErrorTTL
+	}
+	if (!ok || time.Since(c.at) >= ttl) && !p.countRunning[key] {
+		if p.JournalCountFn == nil {
+			return logs.Counts{}, errors.New("journal counting is not configured"), false
+		}
+		if p.countRunning == nil {
+			p.countRunning = make(map[string]bool)
+		}
+		if p.countScan == nil {
+			p.countScan = make(chan struct{}, 1)
+		}
+		p.countRunning[key] = true
+		go p.scanCounts(image, window, p.JournalCountFn, p.countScan)
+	}
+	if !ok {
+		return logs.Counts{}, nil, true
+	}
+	return c.counts, c.err, false
+}
+
+// scanCounts runs one budgeted journal count scan, at most one at a time
+// across all images and windows, and caches its result for later page loads.
+func (p *Provider) scanCounts(image, window string, fn func(context.Context, string, string) (logs.Counts, error), scan chan struct{}) {
+	key := image + "|" + window
+	defer func() {
+		p.cacheMu.Lock()
+		delete(p.countRunning, key)
+		p.cacheMu.Unlock()
+	}()
+	scan <- struct{}{}
+	counts, err := func() (logs.Counts, error) {
+		defer func() { <-scan }()
+		return fn(context.Background(), image, window)
+	}()
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if p.countCache == nil {
+		p.countCache = make(map[string]cachedCounts)
+	}
+	ttl := countTTL(window)
+	if image != "" {
+		ttl = 24 * time.Hour
+	}
+	if prev, ok := p.countCache[key]; err != nil && ok && prev.err == nil {
+		// Keep the last good counts and retry after the short error TTL.
+		prev.at = time.Now().Add(countErrorTTL - ttl)
+		p.countCache[key] = prev
+	} else {
+		if image != "" && len(p.countCache) >= maxCountCache {
+			// Archived images are browsed, not monitored: evict their counts
+			// rather than let every image and window stay resident.
+			for k := range p.countCache {
+				if !strings.HasPrefix(k, "|") {
+					delete(p.countCache, k)
+				}
+			}
+		}
+		p.countCache[key] = cachedCounts{counts: counts, err: err, at: time.Now()}
+	}
+}
+
+// maxCountCache bounds cached counts: every running-journal window plus a few archived ones.
+const maxCountCache = 16
+
+func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int, since time.Time) []demo.Event {
 	var events []demo.Event
 	var other []demo.Event
 	for _, c := range cfg.Commits {
-		if c.Timestamp.IsZero() {
+		if c.Timestamp.IsZero() || c.Timestamp.Before(since) {
 			continue
 		}
 		desc := fmt.Sprintf("by %s via %s", c.User, c.Source)
@@ -1725,7 +1777,10 @@ func curatedEvents(cfg vyosconfig.Snapshot, journal logs.Snapshot, limit int) []
 		})
 	}
 	for _, e := range journal.Entries {
-		if e.Priority > 6 || e.Timestamp.IsZero() {
+		if e.Priority > 6 || e.Timestamp.IsZero() || e.Timestamp.Before(since) {
+			continue
+		}
+		if vyexec.KernelFirewallMessage([]byte(e.Message)) {
 			continue
 		}
 		// Journal array indices change every time a new message arrives.
@@ -1750,12 +1805,7 @@ func (p *Provider) configPage() demo.Page {
 		Title:       "Configuration",
 		Description: "Server-redacted saved configuration, set commands, two-revision diff, and commit history.",
 		Source:      "/config/config.boot & /config/archive",
-		Sections: []demo.Section{
-			{ID: "tree", Title: "Tree", Columns: []string{"Value"}},
-			{ID: "set", Title: "Set commands", Columns: []string{"Command"}},
-			{ID: "diff", Title: "Diff", Columns: []string{"Before", "After"}},
-			{ID: "history", Title: "History", Columns: []string{"Timestamp", "User", "Source", "Comment"}},
-		},
+		Sections:    slices.Clone(configSections),
 	}
 	cfg, ok := p.loadConfigCached()
 	if !ok {
@@ -1844,52 +1894,121 @@ func (p *Provider) configPage() demo.Page {
 	return page
 }
 
-func (p *Provider) logsPage(ctx context.Context, rangeID string) demo.Page {
-	jSnap, hasJournal := p.loadJournalCached(ctx, rangeID)
-	cfg, _ := p.loadConfigCached()
-	return journalView(jSnap, hasJournal, cfg)
+type cachedJournalPage struct {
+	page logs.Page
+	at   time.Time
 }
 
-func journalView(jSnap logs.Snapshot, hasJournal bool, cfg vyosconfig.Snapshot) demo.Page {
+func (p *Provider) loadJournalPage(ctx context.Context, q logs.PageQuery) (logs.Page, error) {
+	key := fmt.Sprintf("%s|%d|%s|%s|%s|%s", q.Window, q.Priority, q.Older, q.Newer, strings.Join(q.Sources, ","), q.Image)
+	p.cacheMu.Lock()
+	c, ok := p.journalPages[key]
+	p.cacheMu.Unlock()
+	if ok && time.Since(c.at) < journalTailTTL {
+		return c.page, nil
+	}
+	if p.JournalPageFn == nil {
+		return logs.Page{}, errors.New("journal paging is not configured")
+	}
+	page, err := p.JournalPageFn(ctx, q)
+	if err != nil {
+		return logs.Page{}, err
+	}
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if p.journalPages == nil || len(p.journalPages) >= 8 {
+		p.journalPages = make(map[string]cachedJournalPage)
+	}
+	p.journalPages[key] = cachedJournalPage{page: page, at: time.Now()}
+	return page, nil
+}
+
+// LogsPage renders the selected journal slice and the window's source counts.
+func (p *Provider) LogsPage(ctx context.Context, q logs.PageQuery, _ string) (demo.Page, error) {
+	if !slices.Contains(logs.Windows, q.Window) {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	var images []logs.Image
+	if p.JournalImagesFn != nil {
+		images = p.JournalImagesFn()
+	}
+	if q.Image != "" && !slices.ContainsFunc(images, func(i logs.Image) bool { return i.Name == q.Image }) {
+		return demo.Page{}, demo.ErrNotFound
+	}
+	jPage, journalErr := p.loadJournalPage(ctx, q)
+	page := journalView(logs.Snapshot{Entries: jPage.Entries}, journalErr == nil, logs.Snapshot{}, vyosconfig.Snapshot{})
+	summary := &demo.LogSummary{Query: q, Older: jPage.Older, Newer: jPage.Newer, Images: images}
+	counts, err, pending := p.countsFor(q.Image, q.Window)
+	summary.Pending = pending
+	switch {
+	case err != nil:
+		summary.Note = "Per-source counts are unavailable: the journal could not be scanned."
+	case counts.Partial:
+		summary.Note = "The journal scan reached its time budget; counts are lower bounds."
+	}
+	for _, src := range counts.Sources {
+		summary.Sources = append(summary.Sources, demo.LogSource{SourceCounts: src, Selectable: src.Name != logs.OtherSources})
+	}
+	page.LogSummary = summary
+	if journalErr == nil {
+		scope := "all sources"
+		if len(q.Sources) > 0 {
+			scope = strings.Join(q.Sources, ", ")
+		}
+		prefix := "Newest"
+		if q.Older != "" || q.Newer != "" {
+			prefix = "Showing"
+		}
+		summary.Scope = fmt.Sprintf("%s %s from %s in the last %s", prefix, demo.CountNoun(len(jPage.Entries), "entry", "entries"), scope, logWindowLabel(q.Window))
+		if q.Image != "" && !jPage.End.IsZero() {
+			summary.Scope += fmt.Sprintf(" of image %s, which ended %s", q.Image, jPage.End.UTC().Format("2006-01-02 15:04:05 UTC"))
+		}
+		summary.Scope += "."
+	} else {
+		summary.Scope = "Journal entries could not be loaded. Try refreshing the page."
+	}
+	return page, nil
+}
+
+func logWindowLabel(window string) string {
+	for _, w := range demo.LogWindows {
+		if w.ID == window {
+			return w.Label
+		}
+	}
+	return window
+}
+
+func journalView(jSnap logs.Snapshot, hasJournal bool, timeline logs.Snapshot, cfg vyosconfig.Snapshot) demo.Page {
 	page := demo.Page{
 		Path:        "/logs",
 		Title:       "Logs & Events",
-		Description: "Live systemd journald snapshot and curated commit/fault timeline.",
+		Description: "Live systemd journald entries by source and curated commit/fault timeline.",
 		Source:      "journalctl (allowlisted read-only) & /config/archive/commits",
-		Sections: []demo.Section{
-			{ID: "journal", Title: "Journal", Columns: []string{"Timestamp", "Unit", "Message"}},
-			{ID: "events", Title: "Timeline", Columns: []string{"Timestamp", "Category", "Detail"}},
-		},
+		Sections:    slices.Clone(logSections),
 	}
 
 	if hasJournal {
 		jRecords := make([]demo.Record, 0, len(jSnap.Entries))
 		for i, e := range jSnap.Entries {
+			id := fmt.Sprintf("j-%d", i)
+			if e.Cursor != "" {
+				id = "j-" + e.Cursor
+			}
 			jRecords = append(jRecords, demo.Record{
-				ID:      fmt.Sprintf("j-%d", i),
-				Name:    e.Unit,
-				Status:  e.Severity,
-				Detail:  e.Message,
-				Related: e.Related,
-				Values:  []string{e.TimeLabel, e.Unit, e.Message},
+				ID:       id,
+				Name:     e.Unit,
+				Status:   logs.Priorities[e.Priority].Label,
+				Category: e.Source,
+				Detail:   e.Message,
+				Related:  e.Related,
+				Values:   []string{e.TimeLabel, e.Unit, e.Message},
 			})
 		}
 		page.Sections[0].Records = jRecords
-		maxB := 1
-		for _, b := range jSnap.Buckets {
-			maxB = max(maxB, b)
-		}
-		page.Series = map[string]*demo.Series{
-			"journal": {
-				Title:  "Journal entries per bucket",
-				Unit:   "entries",
-				Max:    maxB,
-				Points: jSnap.Buckets,
-			},
-		}
 	}
 
-	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, jSnap, 40))
+	page.Sections[1].Records = demo.TimelineRecords(curatedEvents(cfg, timeline, 40, time.Time{}))
 	return page
 }
 
@@ -1948,14 +2067,19 @@ func routingView(rSnap routing.Snapshot, ok bool) demo.Page {
 		Title:       "Routing",
 		Description: "Live FRR RIB/FIB routes (with longest-prefix IP lookup) and BGP/BFD peer state.",
 		Source:      "FRR vtysh JSON (allowlisted read-only)",
-		Sections: []demo.Section{
-			{ID: "routes", Title: "RIB / FIB", Columns: []string{"Next hop", "Protocol", "Interface", "VRF"}},
-			{ID: "neighbors", Title: "Neighbors", Columns: []string{"Protocol", "ASN / Info", "Prefixes / Uptime"}},
-		},
+		Sections:    slices.Clone(routingSections),
 	}
 	if !ok {
 		page.Description = "FRR routing snapshot unavailable (requires frrvty group access to vtysh)."
 		return page
+	}
+	if len(rSnap.TooLarge) > 0 {
+		var fams []string
+		for _, f := range rSnap.TooLarge {
+			fams = append(fams, fmt.Sprintf("IPv%d", f))
+		}
+		page.TabNotes = map[string]string{"routes": strings.Join(fams, " and ") +
+			" table is too large to read whole: showing kernel, connected, static and OSPF routes. BGP routes are not listed; see the neighbor prefix counts."}
 	}
 	for i, rt := range rSnap.Routes {
 		st := "Installed"
@@ -2036,13 +2160,14 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 		}
 		return
 	}
-	o.HostSummary = fmt.Sprintf("%d active clients · conntrack endpoints", len(ct.Talkers))
+	talkers := filterOverviewTalkers(ct.Talkers, snap.Interfaces)
+	o.HostSummary = fmt.Sprintf("%d tracked endpoints · conntrack", len(talkers))
 	if ct.AcctEnabled {
 		o.HostSource = "Byte totals for currently tracked flows"
 	} else {
 		o.HostSource = "Flow counts only · byte accounting disabled"
 	}
-	if len(ct.Talkers) == 0 {
+	if len(talkers) == 0 {
 		return
 	}
 	names := p.loadClientNamesCached()
@@ -2050,7 +2175,7 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 	for _, n := range snap.Interfaces.Neighbors {
 		neighByIP[n.IP] = n
 	}
-	for _, tk := range ct.Talkers[:min(len(ct.Talkers), 5)] {
+	for _, tk := range talkers[:min(len(talkers), 5)] {
 		var mac string
 		if n, ok := neighByIP[tk.IP]; ok {
 			mac = n.MAC
@@ -2074,16 +2199,50 @@ func (p *Provider) overviewHosts(ctx context.Context, snap ring.Snapshot, o *dem
 	}
 }
 
+func filterOverviewTalkers(talkers []probe.ClientTalker, interfaces collect.InterfaceSnapshot) []probe.ClientTalker {
+	local := make(map[netip.Addr]struct{})
+	normalize := func(addr netip.Addr) netip.Addr { return addr.WithZone("").Unmap() }
+	addAddress := func(value string) {
+		if addr, err := netip.ParseAddr(value); err == nil {
+			local[normalize(addr)] = struct{}{}
+			return
+		}
+		if prefix, err := netip.ParsePrefix(value); err == nil {
+			local[normalize(prefix.Addr())] = struct{}{}
+		}
+	}
+	for _, iface := range interfaces.Interfaces {
+		for _, address := range iface.Addresses {
+			addAddress(address.CIDR)
+			addAddress(address.Peer)
+		}
+	}
+	if interfaces.DefaultRoute != nil {
+		addAddress(interfaces.DefaultRoute.Gateway)
+	}
+	if interfaces.DefaultRoute6 != nil {
+		addAddress(interfaces.DefaultRoute6.Gateway)
+	}
+	filtered := make([]probe.ClientTalker, 0, len(talkers))
+	for _, talker := range talkers {
+		addr, err := netip.ParseAddr(talker.IP)
+		if err == nil {
+			if _, isRouter := local[normalize(addr)]; isRouter {
+				continue
+			}
+		}
+		filtered = append(filtered, talker)
+	}
+	return filtered
+}
+
 func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
 	page := demo.Page{
 		Path:        "/clients",
 		Title:       "Traffic & Clients",
 		Description: "Live per-client conntrack traffic accounting, DHCP/hosts name resolution, and ARP/NDP neighbor cache.",
 		Source:      "nf_conntrack via vyview-probe & Netlink RTM_GETNEIGH",
-		Sections: []demo.Section{
-			{ID: "talkers", Title: "Top talkers", Columns: []string{"Address", "Interface", "Flows", "Received", "Sent", "Offload"}},
-			{ID: "neighbors", Title: "Neighbors & clients", Columns: []string{"Hostname", "Interface", "MAC", "Identity", "Family"}},
-		},
+		Sections:    slices.Clone(hostSections),
 	}
 
 	names := p.loadClientNamesCached()
@@ -2104,15 +2263,21 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 			acctDetail = "enable nf_conntrack_acct=1 for bytes"
 			acctStatus = "warning"
 		}
+		// The router's own addresses talk too (DNS, NTP, updates); they are not clients.
+		talkers := ct.Talkers
+		if hasSnap {
+			talkers = filterOverviewTalkers(talkers, snap.Interfaces)
+		}
 		page.Summaries = map[string][]demo.KPI{
 			"talkers": {
-				{Name: "Active clients", Value: fmt.Sprintf("%d", len(ct.Talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
-				{Name: "Tracked flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
+				{Name: "Active clients", Value: fmt.Sprintf("%d", len(talkers)), Detail: "unicast endpoints in conntrack", Status: "ok"},
+				{Name: "Tracked flows", Value: formatCount(uint64(max(ct.Total, 0))), Detail: fmt.Sprintf("%d offloaded", ct.Offloaded), Status: "ok"},
 				{Name: "Byte accounting", Value: acctLabel, Detail: acctDetail, Status: acctStatus},
 				{Name: "Known neighbors", Value: fmt.Sprintf("%d", len(neighByIP)), Detail: "ARP / NDP cache", Status: "ok"},
 			},
 		}
-		for _, tk := range ct.Talkers {
+		var mapClients []demo.NetMapClient
+		for _, tk := range talkers {
 			var ifaceName, mac string
 			if n, ok := neighByIP[tk.IP]; ok {
 				ifaceName = n.IfName
@@ -2157,7 +2322,15 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 				MAC:     mac,
 				Values:  []string{tk.IP, ifaceName, fmt.Sprintf("%d", tk.Flows), recvStr, sentStr, offStr},
 			})
+			_, onLink := neighByIP[tk.IP]
+			mapClients = append(mapClients, demo.NetMapClient{
+				Name: displayName, IP: tk.IP, Iface: ifaceName, OnLink: onLink,
+				Href:  "/clients?tab=talkers&sel=" + url.QueryEscape("host-"+tk.IP) + "#details",
+				Facts: []demo.NetMapFact{{Key: "Flows", Value: fmt.Sprintf("%d", tk.Flows)}, {Key: "Received", Value: recvStr}, {Key: "Sent", Value: sentStr}},
+			})
 		}
+		page.NetMap = demo.BuildNetMap(p.netMapInput(ctx, snap, hasSnap, mapClients))
+		page.NetMapTab = "talkers"
 	}
 
 	// Tab 2: Live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.
@@ -2271,14 +2444,9 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	page := demo.Page{
 		Path:        "/services",
 		Title:       "Services",
-		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, and IPsec/VRRP.",
+		Description: "Live NTP synchronization, router daemons, Kea DHCP pool utilization, Podman containers, IPsec/VRRP, and local DNS names.",
 		Source:      "chronyc, systemd, Kea leases, podman.sock & config.boot",
-		Sections: []demo.Section{
-			{ID: "status", Title: "Daemons & NTP", Columns: []string{"Reading", "Detail"}},
-			{ID: "dhcp", Title: "DHCP pools", Columns: []string{"Subnet", "Leases", "Utilization"}},
-			{ID: "containers", Title: "Containers", Columns: []string{"Image", "State", "Network", "Source"}},
-			{ID: "ha", Title: "IPsec & VRRP", Columns: []string{"Type", "Interface / Peer", "Detail"}},
-		},
+		Sections:    slices.Clone(serviceSections),
 	}
 	sSnap := p.loadServicesCached(ctx)
 	var recs []demo.Record
@@ -2367,7 +2535,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	}
 	conts := services.CollectContainers(ctx, fetchContainers, cfgRoot)
 	for i, ct := range conts {
-		st := "Healthy"
+		var st string
 		switch strings.ToLower(ct.State) {
 		case "running":
 			st = "Running"
@@ -2430,6 +2598,11 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 		})
 	}
 
+	// Tab 5: names this router defines itself.
+	dns, note := localDNS(cfgRoot)
+	page.Sections[4].Records = dns
+	page.TabNotes = map[string]string{"dns": note}
+
 	page.Summaries = map[string][]demo.KPI{
 		"status": {
 			{Name: "Active daemons", Value: fmt.Sprintf("%d", activeDaemons), Detail: fmt.Sprintf("%d tracked units", len(sSnap.Units)), Status: "ok"},
@@ -2441,73 +2614,53 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	return page
 }
 
+// localDNS lists the names defined under `system static-host-mapping` and says
+// who can resolve them: VyOS writes them to the hosts file, which the DNS
+// forwarder serves to clients unless ignore-hosts-file is set.
+func localDNS(cfg *vyosconfig.Node) ([]demo.Record, string) {
+	hosts := vyosconfig.ExtractHostMappings(cfg)
+	if len(hosts) == 0 {
+		return nil, ""
+	}
+	recs := make([]demo.Record, 0, len(hosts))
+	for _, h := range hosts {
+		addrs, aliases := cmp.Or(strings.Join(h.Addresses, ", "), "—"), cmp.Or(strings.Join(h.Aliases, ", "), "—")
+		recs = append(recs, demo.Record{
+			ID: "host-" + h.Name, Name: h.Name, Status: "Configured",
+			Detail: fmt.Sprintf("Static host mapping: %s → %s.", h.Name, addrs),
+			Values: []string{addrs, aliases},
+		})
+	}
+	forwarding := overviewChild(overviewChild(overviewChild(cfg, "service"), "dns"), "forwarding")
+	switch {
+	case forwarding == nil:
+		return recs, "DNS forwarding is not configured, so only the router itself resolves these names."
+	case overviewChild(forwarding, "ignore-hosts-file") != nil:
+		return recs, "DNS forwarding is set to ignore-hosts-file, so only the router itself resolves these names."
+	}
+	return recs, "The router's DNS forwarder also answers these names for its clients."
+}
+
 func (p *Provider) loadNftCached(ctx context.Context) (probe.NftSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.NftSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasNftCache && time.Since(p.nftCachedAt) < 5*time.Second {
-		s := p.nftCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Nft(ctx)
-	if err != nil {
-		return probe.NftSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.nftCache = s
-	p.nftCachedAt = time.Now()
-	p.hasNftCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:nft", 5*time.Second, &p.nftCache, &p.nftCachedAt, &p.hasNftCache, p.Probe.Nft, ctx)
 }
 
 func (p *Provider) loadConntrackCached(ctx context.Context) (probe.ConntrackSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.ConntrackSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasCTCache && time.Since(p.ctCachedAt) < 3*time.Second {
-		s := p.ctCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Conntrack(ctx, 200)
-	if err != nil {
-		return probe.ConntrackSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.ctCache = s
-	p.ctCachedAt = time.Now()
-	p.hasCTCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:conntrack", 3*time.Second, &p.ctCache, &p.ctCachedAt, &p.hasCTCache,
+		func(c context.Context) (probe.ConntrackSnapshot, error) { return p.Probe.Conntrack(c, 200) }, ctx)
 }
 
 func (p *Provider) loadQdiscsCached(ctx context.Context) ([]probe.Qdisc, bool) {
 	if p.Probe == nil {
 		return nil, false
 	}
-	p.cacheMu.Lock()
-	if p.hasQdiscCache && time.Since(p.qdiscCachedAt) < 5*time.Second {
-		s := p.qdiscCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Qdiscs(ctx)
-	if err != nil {
-		return nil, false
-	}
-	p.cacheMu.Lock()
-	p.qdiscCache = s
-	p.qdiscCachedAt = time.Now()
-	p.hasQdiscCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:qdiscs", 5*time.Second, &p.qdiscCache, &p.qdiscCachedAt, &p.hasQdiscCache, p.Probe.Qdiscs, ctx)
 }
 
 // loadContainersCached reads the probe's Podman snapshot at most every 10 s.
@@ -2515,23 +2668,7 @@ func (p *Provider) loadContainersCached(ctx context.Context) (containers.Snapsho
 	if p.Probe == nil {
 		return containers.Snapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasPodCache && time.Since(p.podCachedAt) < 10*time.Second {
-		s := p.podCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Containers(ctx)
-	if err != nil {
-		return containers.Snapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.podCache = s
-	p.podCachedAt = time.Now()
-	p.hasPodCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:containers", 10*time.Second, &p.podCache, &p.podCachedAt, &p.hasPodCache, p.Probe.Containers, ctx)
 }
 
 // containersPage shows live Podman state, or the saved `container` configuration
@@ -2572,23 +2709,7 @@ func (p *Provider) loadWGCached(ctx context.Context) (probe.WGSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.WGSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasWGCache && time.Since(p.wgCachedAt) < 5*time.Second {
-		s := p.wgCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.WireGuard(ctx)
-	if err != nil {
-		return probe.WGSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.wgCache = s
-	p.wgCachedAt = time.Now()
-	p.hasWGCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:wg", 5*time.Second, &p.wgCache, &p.wgCachedAt, &p.hasWGCache, p.Probe.WireGuard, ctx)
 }
 
 func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.ModuleInfo, bool) {
@@ -2610,245 +2731,6 @@ func (p *Provider) loadModuleCached(ctx context.Context, iface string) (probe.Mo
 	p.modCache[iface] = cachedModule{info: info, ok: ok, at: time.Now()}
 	p.cacheMu.Unlock()
 	return info, ok
-}
-
-func (p *Provider) firewallPage(ctx context.Context) demo.Page {
-	var cfgRoot *vyosconfig.Node
-	if cfg, ok := p.loadConfigCached(); ok {
-		cfgRoot = cfg.Root
-	}
-
-	nft, hasNft := p.loadNftCached(ctx)
-	useLiveNft := hasNft && (len(nft.Rules) > 0 || len(nft.Flowtables) > 0)
-
-	var page demo.Page
-	if useLiveNft {
-		page = demo.Page{
-			Path:        "/firewall",
-			Title:       "Firewall",
-			Description: "Live nftables rule counters, zone policy matrix, flowtables, and read-only security checks.",
-			Source:      "nftables JSON via vyview-probe & /config/config.boot",
-			Sections: []demo.Section{
-				{ID: "chains", Title: "Chains & rules", Columns: []string{"Table / Chain", "Match", "Verdict", "Packets", "Bytes"}},
-				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Family / Table", "Offload", "Devices"}},
-				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
-			},
-		}
-		for i, r := range nft.Rules {
-			label := r.Comment
-			if label == "" {
-				label = fmt.Sprintf("handle %d", r.Handle)
-			}
-			verdictTitle := strings.ToUpper(r.Verdict[:min(1, len(r.Verdict))]) + r.Verdict[min(1, len(r.Verdict)):]
-			chainLoc := fmt.Sprintf("%s/%s · %s", r.Family, r.Table, r.Chain)
-			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-				ID:      fmt.Sprintf("nft-%d", i),
-				Name:    label,
-				Status:  verdictTitle,
-				Detail:  fmt.Sprintf("%s · %s → %s (%s packets, %s).", chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)),
-				Related: "/conntrack",
-				Values:  []string{chainLoc, r.Match, r.Verdict, formatCount(r.Packets), formatBytes(r.Bytes)},
-			})
-		}
-		for i, ft := range nft.Flowtables {
-			mode := "software"
-			if ft.Offload {
-				mode = "hardware offload"
-			}
-			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
-				ID:      fmt.Sprintf("ft-%d", i),
-				Name:    ft.Name,
-				Status:  "Active",
-				Detail:  fmt.Sprintf("nftables flowtable %s (%s) across %s.", ft.Name, mode, strings.Join(ft.Devices, ", ")),
-				Related: "/dataplane",
-				Values:  []string{ft.Family + "/" + ft.Table, mode, strings.Join(ft.Devices, ", ")},
-			})
-		}
-	} else {
-		page = demo.Page{
-			Path:        "/firewall",
-			Title:       "Firewall",
-			Description: "Configured VyOS firewall chains, zone policy matrix, flowtables, and security checks.",
-			Source:      "/config/config.boot (firewall stanza)",
-			Sections: []demo.Section{
-				{ID: "chains", Title: "Chains & rules", Columns: []string{"Family", "Chain", "Match", "Action"}},
-				{ID: "flowtables", Title: "Flowtables", Columns: []string{"Offload", "Interfaces"}},
-				{ID: "security", Title: "Security check", Columns: []string{"Category", "Observed", "Remediation"}},
-			},
-		}
-		if cfgRoot != nil {
-			rules, tables, _ := vyosconfig.ExtractFirewall(cfgRoot)
-			for i, r := range rules {
-				det := r.Description
-				if det == "" {
-					det = fmt.Sprintf("%s %s rule %s (%s).", r.Family, r.Chain, r.RuleID, r.Match)
-				}
-				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
-					ID:      fmt.Sprintf("fw-%d", i),
-					Name:    "Rule " + r.RuleID,
-					Status:  strings.ToUpper(r.Action[:min(1, len(r.Action))]) + r.Action[min(1, len(r.Action)):],
-					Detail:  det,
-					Related: "/dataplane",
-					Values:  []string{r.Family, r.Chain, r.Match, r.Action},
-				})
-			}
-			for _, ft := range tables {
-				page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
-					ID:      "ft-" + ft.Name,
-					Name:    "Flowtable " + ft.Name,
-					Status:  "Active",
-					Detail:  fmt.Sprintf("Firewall flowtable %s with %s offload across %s.", ft.Name, ft.Offload, strings.Join(ft.Interfaces, ", ")),
-					Related: "/dataplane",
-					Values:  []string{ft.Offload, strings.Join(ft.Interfaces, ", ")},
-				})
-			}
-		}
-	}
-
-	// Populate interactive Zone Policy Matrix from VyOS `firewall zone` definitions
-	// (or base input/forward/output chains when zones aren't configured).
-	zones, baseChains := vyosconfig.ExtractZones(cfgRoot)
-	populateLiveZoneMatrix(&page, zones, baseChains)
-
-	// Populate Tab 3: Security check ("Is my firewall safe?").
-	secChecks := vyosconfig.AnalyzeSecurity(cfgRoot, useLiveNft)
-	var passCnt, warnCnt, infoCnt int
-	for _, sc := range secChecks {
-		switch sc.Status {
-		case "Pass":
-			passCnt++
-		case "Warning":
-			warnCnt++
-		default:
-			infoCnt++
-		}
-		rem := sc.Remediation
-		if rem == "" {
-			rem = "OK"
-		}
-		page.Sections[2].Records = append(page.Sections[2].Records, demo.Record{
-			ID:      sc.ID,
-			Name:    sc.Name,
-			Status:  sc.Status,
-			Detail:  sc.Detail,
-			Related: sc.Related,
-			Values:  []string{sc.Category, sc.Reading, rem},
-		})
-	}
-	warnSt := "ok"
-	if warnCnt > 0 {
-		warnSt = "warning"
-	}
-	zoneCountLabel := fmt.Sprintf("%d", len(zones))
-	zoneSub := "explicit VyOS zones"
-	if len(zones) == 0 && len(baseChains) > 0 {
-		zoneCountLabel = fmt.Sprintf("%d chains", len(baseChains))
-		zoneSub = "base filter hooks"
-	}
-	page.Summaries = map[string][]demo.KPI{
-		"security": {
-			{Name: "Passed", Value: fmt.Sprintf("%d", passCnt), Detail: "hardening checks passed", Status: "ok"},
-			{Name: "Warnings", Value: fmt.Sprintf("%d", warnCnt), Detail: "recommended fixes", Status: warnSt},
-			{Name: "Informational", Value: fmt.Sprintf("%d", infoCnt), Detail: "optional hardening", Status: "ok"},
-			{Name: "Policy scope", Value: zoneCountLabel, Detail: zoneSub, Status: "ok"},
-		},
-	}
-	return page
-}
-
-func populateLiveZoneMatrix(page *demo.Page, zones []vyosconfig.FirewallZone, baseChains []vyosconfig.BaseChainPolicy) {
-	if len(zones) > 0 {
-		for _, z := range zones {
-			page.ZoneNames = append(page.ZoneNames, z.Name)
-		}
-		for _, dst := range zones {
-			byFrom := make(map[string]vyosconfig.ZoneFromPolicy, len(dst.From))
-			for _, fp := range dst.From {
-				byFrom[fp.FromZone] = fp
-			}
-			for _, src := range zones {
-				if src.Name == dst.Name {
-					continue
-				}
-				pol := demo.ZonePolicy{From: src.Name, To: dst.Name, Action: dst.DefaultAction}
-				if fp, ok := byFrom[src.Name]; ok {
-					pol.Action = fp.Action
-					// Match any existing rule records belonging to the referenced named chain.
-					for _, rec := range page.Sections[0].Records {
-						chainCol := ""
-						if len(rec.Values) > 0 {
-							chainCol = rec.Values[0]
-							if len(rec.Values) > 1 && !strings.Contains(chainCol, "·") {
-								chainCol = rec.Values[1]
-							}
-						}
-						if (fp.IPv4Chain != "" && strings.Contains(chainCol, fp.IPv4Chain)) ||
-							(fp.IPv6Chain != "" && strings.Contains(chainCol, fp.IPv6Chain)) {
-							pol.RuleIDs = append(pol.RuleIDs, rec.ID)
-						}
-					}
-					if len(pol.RuleIDs) == 0 && fp.RuleCount > 0 {
-						// Synthesize IDs solely to preserve the "+N" exception badge count.
-						for i := 0; i <= fp.RuleCount; i++ {
-							pol.RuleIDs = append(pol.RuleIDs, fmt.Sprintf("z-%s-%s-%d", src.Name, dst.Name, i))
-						}
-					}
-				}
-				page.ZonePolicies = append(page.ZonePolicies, pol)
-			}
-		}
-		return
-	}
-
-	// Non-zone VyOS routers: derive a compact directional matrix from base input/forward/output filters.
-	if len(baseChains) == 0 {
-		return
-	}
-	page.ZoneNames = []string{"External", "Forwarded", "LOCAL"}
-	actionFor := func(bc vyosconfig.BaseChainPolicy) string {
-		act := bc.DefaultAction
-		if bc.RuleCount > 0 && ((bc.AcceptRules > 0 && (act == "drop" || act == "reject")) || (bc.DropRules > 0 && act == "accept")) {
-			return "mixed"
-		}
-		return act
-	}
-	matchHookIDs := func(hook string) []string {
-		var ids []string
-		upperHook := strings.ToUpper(hook)
-		for _, rec := range page.Sections[0].Records {
-			hay := strings.ToUpper(strings.Join(rec.Values, " "))
-			if strings.Contains(hay, upperHook) {
-				ids = append(ids, rec.ID)
-			}
-		}
-		return ids
-	}
-	seen := map[string]bool{}
-	for _, bc := range baseChains {
-		switch bc.Hook {
-		case "input":
-			if !seen["input"] {
-				seen["input"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "External", To: "LOCAL", Action: actionFor(bc), RuleIDs: matchHookIDs("input"),
-				})
-			}
-		case "forward":
-			if !seen["forward"] {
-				seen["forward"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "External", To: "Forwarded", Action: actionFor(bc), RuleIDs: matchHookIDs("forward"),
-				})
-			}
-		case "output":
-			if !seen["output"] {
-				seen["output"] = true
-				page.ZonePolicies = append(page.ZonePolicies, demo.ZonePolicy{
-					From: "LOCAL", To: "External", Action: actionFor(bc), RuleIDs: matchHookIDs("output"),
-				})
-			}
-		}
-	}
 }
 
 func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
@@ -2876,9 +2758,9 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	}
 	page.Summaries = map[string][]demo.KPI{
 		"flows": {
-			{Name: "Total flows", Value: formatCount(uint64(ct.Total)), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
+			{Name: "Total flows", Value: formatCount(uint64(max(ct.Total, 0))), Detail: fmt.Sprintf("showing top %d", len(ct.Flows)), Status: "ok"},
 			{Name: "Offloaded", Value: fmt.Sprintf("%.1f%%", offloadPct), Detail: fmt.Sprintf("%d HW · %d FT", ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload), Status: "ok"},
-			{Name: "Software", Value: formatCount(uint64(ct.Software)), Detail: "kernel conntrack", Status: "ok"},
+			{Name: "Software", Value: formatCount(uint64(max(ct.Software, 0))), Detail: "kernel conntrack", Status: "ok"},
 		},
 	}
 	for i, fl := range ct.Flows {
@@ -2896,27 +2778,67 @@ func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
 	return page
 }
 
-func natView(ct probe.ConntrackSnapshot) demo.Page {
-	page := demo.Page{
-		Path:        "/nat",
-		Title:       "nat",
-		Description: "SNAT and DNAT translations observed in live connection-tracking entries.",
-		Source:      "/proc/net/nf_conntrack via vyview-probe",
-		Summaries: map[string][]demo.KPI{
-			"translations": {
-				{Name: "NAT translations", Value: formatCount(uint64(ct.NATCount)), Detail: "observed in the full conntrack table", Status: "ok"},
-			},
-		},
-		Sections: []demo.Section{
-			{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}},
-		},
+func (p *Provider) natRules() []vyosconfig.NATRule {
+	cfg, ok := p.loadConfigCached()
+	if !ok {
+		return nil
 	}
+	return vyosconfig.ExtractNATRules(cfg.Root)
+}
+
+// natView shows the configured rules and, when conntrack is readable, the
+// translations it currently holds. The two are never derived from each other.
+func natView(ct probe.ConntrackSnapshot, hasConntrack bool, rules []vyosconfig.NATRule) demo.Page {
+	page := demo.Page{Path: "/nat", Title: "nat", Summaries: map[string][]demo.KPI{}}
+	var about, sources []string
+	if len(rules) > 0 {
+		about = append(about, "NAT rules from the saved configuration")
+		sources = append(sources, "/config/config.boot (nat, nat66, nat64)")
+		page.Sections = append(page.Sections, natRuleSection(rules))
+	}
+	if hasConntrack {
+		about = append(about, "SNAT and DNAT translations observed in live connection-tracking entries")
+		sources = append(sources, "/proc/net/nf_conntrack via vyview-probe")
+		page.Sections = append(page.Sections, natTranslationSection(ct))
+		page.Summaries["translations"] = []demo.KPI{
+			{Name: "NAT translations", Value: formatCount(uint64(max(ct.NATCount, 0))), Detail: "observed in the full conntrack table", Status: "ok"},
+		}
+	}
+	page.Description = strings.Join(about, "; ") + "."
+	page.Source = strings.Join(sources, " & ")
+	return page
+}
+
+func natRuleSection(rules []vyosconfig.NATRule) demo.Section {
+	sec := demo.Section{ID: "rules", Title: "Rules", Columns: []string{"Interface", "Protocol", "Source", "Destination", "Translation", "Description"}}
+	for _, r := range rules {
+		status := "Configured"
+		switch {
+		case r.Disabled:
+			status = "Disabled"
+		case r.Exclude:
+			status = "Excluded"
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID:     strings.ToLower(r.Root + "-" + r.Kind + "-" + r.ID),
+			Name:   "Rule " + r.ID,
+			Status: status,
+			Group:  r.Kind + " " + r.Family(),
+			Detail: fmt.Sprintf("%s %s rule %s on %s: %s → %s, translation: %s.", r.Kind, r.Family(), r.ID, r.Interface, r.Source, r.Destination, r.Translation),
+			Values: []string{r.Interface, r.Protocol, r.Source, r.Destination, r.Translation, cmp.Or(r.Description, "—")},
+		})
+	}
+	return sec
+}
+
+func natTranslationSection(ct probe.ConntrackSnapshot) demo.Section {
+	sec := demo.Section{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}}
 	for i, fl := range ct.Flows {
 		if fl.NAT == "" {
 			continue
 		}
 		kind, translated, _ := strings.Cut(fl.NAT, " → ")
-		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+		sec.Records = append(sec.Records, demo.Record{
 			ID:      fmt.Sprintf("nat-%d", i),
 			Name:    kind,
 			Status:  fl.State,
@@ -2925,7 +2847,7 @@ func natView(ct probe.ConntrackSnapshot) demo.Page {
 			Values:  []string{kind, fl.Protocol, fl.Src, fl.Dst, translated, fl.Path},
 		})
 	}
-	return page
+	return sec
 }
 
 func (p *Provider) qosPage(ctx context.Context) demo.Page {
@@ -3034,23 +2956,7 @@ func (p *Provider) loadDataplaneCached(ctx context.Context) (probe.DataplaneSnap
 	if p.Probe == nil {
 		return probe.DataplaneSnapshot{}, false
 	}
-	p.cacheMu.Lock()
-	if p.hasDPCache && time.Since(p.dpCachedAt) < 5*time.Second {
-		s := p.dpCache
-		p.cacheMu.Unlock()
-		return s, true
-	}
-	p.cacheMu.Unlock()
-	s, err := p.Probe.Dataplane(ctx)
-	if err != nil {
-		return probe.DataplaneSnapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.dpCache = s
-	p.dpCachedAt = time.Now()
-	p.hasDPCache = true
-	p.cacheMu.Unlock()
-	return s, true
+	return cachedFetch(p, "probe:dataplane", 5*time.Second, &p.dpCache, &p.dpCachedAt, &p.hasDPCache, p.Probe.Dataplane, ctx)
 }
 
 func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
@@ -3090,7 +2996,10 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 		})
 
 		if a.MURAMTotal > 0 {
-			used := a.MURAMTotal - a.MURAMFree
+			var used uint64
+			if a.MURAMTotal > a.MURAMFree {
+				used = a.MURAMTotal - a.MURAMFree
+			}
 			usedPct := 100.0 * float64(used) / float64(a.MURAMTotal)
 			st := "Active"
 			kpiSt := "ok"
@@ -3116,8 +3025,8 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 				ID:       "ask2-muram",
 				Label:    "FMan MURAM used",
 				Reading:  fmt.Sprintf("%s / %s (%.1f%%)", formatBytes(used), formatBytes(a.MURAMTotal), usedPct),
-				Value:    int(used),
-				Capacity: int(a.MURAMTotal),
+				Value:    clampUint64ToInt(used),
+				Capacity: clampUint64ToInt(a.MURAMTotal),
 			})
 		}
 
@@ -3264,11 +3173,11 @@ func (p *Provider) dataplanePage(ctx context.Context, snap ring.Snapshot, hasSna
 				LeftID:       "hardware",
 				LeftLabel:    "Offloaded",
 				LeftReading:  fmt.Sprintf("%.1f%%", offPct),
-				LeftDetail:   fmt.Sprintf("%s flows", formatCount(uint64(ct.Offloaded))),
+				LeftDetail:   fmt.Sprintf("%s flows", formatCount(uint64(max(ct.Offloaded, 0)))),
 				RightID:      "software",
 				RightLabel:   "Software",
 				RightReading: fmt.Sprintf("%.1f%%", swPct),
-				RightDetail:  fmt.Sprintf("%s flows", formatCount(uint64(ct.Software))),
+				RightDetail:  fmt.Sprintf("%s flows", formatCount(uint64(max(ct.Software, 0)))),
 				LeftPct:      offPct,
 			},
 		}
@@ -3338,11 +3247,7 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 		Title:       "Diagnostics",
 		Description: "Live WAN connectivity chain and scheduled gateway, DNS, and upstream reachability probes.",
 		Source:      "Scheduled 15 s ICMP/DNS/TCP probes (in-RAM history)",
-		Sections: []demo.Section{
-			{ID: "chain", Title: "Connectivity chain", Columns: []string{"Target / Check", "Reading", "Detail"}},
-			{ID: "targets", Title: "Probe targets", Columns: []string{"Target", "Method", "Avg RTT", "Min / Max", "Loss"}},
-			{ID: "history", Title: "Probe history", Columns: []string{"Time (UTC)", "Summary"}},
-		},
+		Sections:    slices.Clone(probeSections),
 	}
 
 	var ds diag.Snapshot
@@ -3423,8 +3328,14 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 				minMax = fmt.Sprintf("%.1f / %.1f ms", pr.MinMS, pr.MaxMS)
 			}
 			lossStr := "—"
-			if pr.HasData {
+			if pr.LossMeasured {
 				lossStr = fmt.Sprintf("%.0f%%", pr.LossPct)
+			}
+			probeDetail := "—"
+			if !pr.HasData || !pr.Reachable {
+				if pr.Detail != "" {
+					probeDetail = pr.Detail
+				}
 			}
 			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
 				ID:      fmt.Sprintf("target-%d", idx),
@@ -3432,7 +3343,7 @@ func (p *Provider) diagnosticsPage(rangeID string, snap ring.Snapshot, hasSnap b
 				Status:  st,
 				Detail:  det,
 				Related: "/diagnostics",
-				Values:  []string{tgt, pr.Method, avgStr, minMax, lossStr},
+				Values:  []string{tgt, pr.Method, avgStr, minMax, lossStr, probeDetail},
 			})
 		}
 		for idx, ev := range ds.History {
@@ -3491,14 +3402,14 @@ func diagKPIStatus(st string) string {
 }
 
 func formatLossKPI(pr diag.ProbeResult, hasRun bool) string {
-	if !hasRun || !pr.HasData {
+	if !hasRun || !pr.LossMeasured {
 		return "—"
 	}
 	return fmt.Sprintf("%.0f%%", pr.LossPct)
 }
 
 func diagLossKPIStatus(pr diag.ProbeResult, hasRun bool) string {
-	if !hasRun || !pr.HasData {
+	if !hasRun || !pr.LossMeasured {
 		return "unknown"
 	}
 	if pr.LossPct > 0 {
@@ -3539,8 +3450,8 @@ func buildErrorNote(c collect.Counters, r ring.InterfaceRates) (note string, err
 	rxDrop := r.RxDropWin
 	txDrop := r.TxDropWin
 
-	errs = int(rxErr + txErr)
-	drops = int(rxDrop + txDrop)
+	errs = clampUint64ToInt(rxErr + txErr)
+	drops = clampUint64ToInt(rxDrop + txDrop)
 	var parts []string
 	if rxErr > 0 {
 		parts = append(parts, fmt.Sprintf("%d rx err", rxErr))
@@ -3733,4 +3644,11 @@ func niceCeiling(peak int) int {
 		}
 	}
 	return ((peak + 9999) / 10000) * 10000
+}
+
+func clampUint64ToInt(v uint64) int {
+	if v > math.MaxInt {
+		return math.MaxInt
+	}
+	return int(v)
 }

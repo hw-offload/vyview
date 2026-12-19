@@ -40,17 +40,18 @@ const (
 	arphrdPIMReg   = 779
 	arphrdNone     = 65534
 
-	iflaAddress   = 1
-	iflaIfName    = 3
-	iflaMTU       = 4
-	iflaLink      = 5
-	iflaQdisc     = 6
-	iflaMaster    = 10
-	iflaOperState = 16
-	iflaLinkInfo  = 18
-	iflaStats64   = 23
-	iflaPropList  = 52
-	iflaAltIfName = 53
+	iflaAddress     = 1
+	iflaIfName      = 3
+	iflaMTU         = 4
+	iflaLink        = 5
+	iflaQdisc       = 6
+	iflaMaster      = 10
+	iflaOperState   = 16
+	iflaLinkInfo    = 18
+	iflaStats64     = 23
+	iflaLinkNetNSID = 37 // set when IFLA_LINK is an index in another network namespace
+	iflaPropList    = 52
+	iflaAltIfName   = 53
 
 	iflaInfoKind = 1
 	iflaInfoData = 2
@@ -164,7 +165,7 @@ func ParseLinks(buf []byte) []Interface {
 			continue
 		}
 		arpType := binary.LittleEndian.Uint16(msg.payload[2:4])
-		index := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8])))
+		index := int(int32(binary.LittleEndian.Uint32(msg.payload[4:8]))) //nolint:gosec // G115: Linux rtnetlink ifi_index is signed int32 on the wire
 		flags := binary.LittleEndian.Uint32(msg.payload[8:12])
 
 		iface := Interface{
@@ -173,8 +174,11 @@ func ParseLinks(buf []byte) []Interface {
 			Flags:  flags,
 			VRF:    "default",
 		}
+		foreignParent := false
 		for _, attr := range parseAttrs(msg.payload[16:]) {
 			switch attr.attrType {
+			case iflaLinkNetNSID:
+				foreignParent = true
 			case iflaIfName:
 				iface.Name = cString(attr.data)
 			case iflaAddress:
@@ -241,6 +245,9 @@ func ParseLinks(buf []byte) []Interface {
 		}
 		if iface.Name == "" {
 			continue
+		}
+		if foreignParent {
+			iface.ParentIndex = 0
 		}
 		iface.AdminUp = flags&iffUp != 0
 		iface.LinkUp = iface.AdminUp && (flags&iffLowerUp != 0 || iface.OperState == ifOperUp || flags&iffLoopback != 0)
@@ -653,6 +660,8 @@ func classifyInterface(iface Interface) (kind, group string, kernelInternal bool
 		return "IPsec", "Tunnels & VPN Overlays", false
 	case "vrf":
 		return "VRF", "Loopback & Control", true
+	case "veth":
+		return "Virtual", "Loopback & Control", true
 	case "dummy":
 		return "Dummy", "Loopback & Control", false
 	case "tun", "tap", "gre", "gretap", "ipip", "sit", "vxlan", "geneve":

@@ -68,7 +68,7 @@ test('interface hierarchy exposes physical strip, VLAN/PPPoE nesting, multi-IPv4
   expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 })
 
-test('eth3 10G SFP+ detail provides mirrored series, optical ranges and complete tabs while eth0 RJ45 omits optics', async ({ page }) => {
+test('interface details fit on one page and optics only appear when available', async ({ page }) => {
   await page.goto('/interfaces/eth3?range=1h')
   await expect(page.getByRole('heading', { name: 'eth3', exact: true })).toBeVisible()
   await expect(page.getByText(/driver fsl_dpaa_eth/)).toBeVisible()
@@ -78,16 +78,17 @@ test('eth3 10G SFP+ detail provides mirrored series, optical ranges and complete
   await expect(page.locator('.event-marker')).toHaveAttribute('d', 'M 400 20 V 200')
   await page.getByRole('navigation', { name: 'Chart range' }).getByRole('link', { name: '6h' }).click()
   await expect(page).toHaveURL(/range=6h/)
+  await expect(page).not.toHaveURL(/tab=/)
   await expect(page.getByRole('heading', { name: 'Optics · SFP+ DOM' })).toBeVisible()
   await expect(page.getByText('Warning limits: -9.9 to 0 dBm · alarm limits: -14 to 2 dBm')).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Driver counters' }).getByText('bp_count[0]')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Counters' }).getByText('bp_count[0]')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Addresses' }).getByText('10.99.1.185/24')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Queues' }).getByText('CAKE')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Config' }).getByRole('link', { name: 'MTU' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Section views' })).toHaveCount(0)
+  await expect(page.locator('.compact-views')).toHaveCount(0)
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
-  for (const tab of ['Counters', 'Optics', 'Addresses', 'Queues', 'Config']) {
-    await page.getByRole('navigation', { name: 'Section views' }).getByRole('link', { name: tab }).click()
-    await expect(page.getByRole('navigation', { name: 'Section views' }).getByRole('link', { name: tab })).toHaveAttribute('aria-current', 'page')
-    await expect(page.getByRole('region', { name: 'Record list' })).toBeVisible()
-  }
 
   // eth0 is 1G RJ45: shows IPv4 + GUA + ULA addresses and hides SFP+ optics
   await page.goto('/interfaces/eth0')
@@ -102,11 +103,14 @@ test('all fixture interfaces have detail routes and unavailable state omits samp
   const links = await page.getByRole('region', { name: 'Record list' }).locator('th[scope="row"] a.iface-link').evaluateAll((nodes) => nodes.map((node) => node.href))
   expect(links.length).toBe(11)
   for (const href of links) expect((await page.goto(href)).status(), href).toBe(200)
-  await page.goto('/interfaces/eth3?tab=optics')
-  await expect(page.getByRole('link', { name: 'Receive power' })).toBeVisible()
+  await page.goto('/interfaces/eth3?tab=optics&sel=rx-power#details')
+  await expect(page.getByRole('heading', { name: 'Receive power · details' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Counters' })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/interfaces/eth3')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expect(page.getByRole('region', { name: 'Addresses' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Queues' })).toBeVisible()
   await page.goto('/interfaces/eth3?scenario=unavailable')
   await expect(page.getByText('This fixture source is unavailable.')).toBeVisible()
   await expect(page.locator('.interface-kpis')).toHaveCount(0)

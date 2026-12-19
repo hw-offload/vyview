@@ -10,6 +10,7 @@
 - **Containers (Podman):** Read-only inventory of VyOS `set container` workloads with image, state and network; each row links to the [Containers](21-containers.md) page for the network map, health and resource use (strictly zero start/stop/exec controls).
 - **DHCP (Kea IPv4 & IPv6):** Pool utilization bars (warn `> 90%`) with exact used/free counts, active leases, and static reservations.
 - **DNS (PowerDNS Recursor):** Query rate, cache hit ratio, SERVFAIL/NXDOMAIN rates, and upstream forwarders (zero per-client DNS query logging).
+- **Local DNS (preview):** Names defined under `system static-host-mapping`, with their IPv4 and IPv6 addresses and aliases, from the saved configuration. A note says who can resolve them: VyOS writes them to the hosts file, which the DNS forwarder serves to clients unless `ignore-hosts-file` is set. Records under `authoritative-domain` are not listed.
 - **Time Sync (Chrony NTP & PTP):** Synchronized stratum, offset, jitter, sources (warn unsynchronized `> 10 min`), plus **PTP clock offset and sync state** when `ptp4l`/`phc2sys` is present.
 - **Additional Router Services (shown when configured):** Active SSH sessions (read-only; no session kill), LLDP neighbor table, mDNS repeater, IPv6 Router Advertisements, Dynamic DNS (warn mismatch `> 15 min`), UPnP/NAT-PMP mappings, and SNMP summary (communities/secrets redacted).
 

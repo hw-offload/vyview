@@ -379,20 +379,12 @@ func openExisting(opts Options, fileSize int64) (*RingFile, error) {
 	if !okA || (okB && sbB.generation > sbA.generation) {
 		chosen = sbB
 	}
-	if chosen.version != formatVersion || chosen.t2.slotCount == 0 || chosen.t2.slotBytes < slotHeaderBytes {
+	if chosen.version != formatVersion ||
+		!validRegion(chosen.t2, []uint32{slotBytesLean, slotBytesFull}, fileSize, true) ||
+		!validRegion(chosen.t3, []uint32{slotBytesRollup}, fileSize, false) ||
+		!validRegion(chosen.t4, []uint32{slotBytesRollup}, fileSize, false) {
 		_ = f.Close()
-		return nil, fmt.Errorf("%w: unsupported version %d or geometry", ErrCorruptFile, chosen.version)
-	}
-	expectedMin := int64(chosen.t2.offset + chosen.t2.length)
-	if chosen.t3.slotCount > 0 {
-		expectedMin = max(expectedMin, int64(chosen.t3.offset+chosen.t3.length))
-	}
-	if chosen.t4.slotCount > 0 {
-		expectedMin = max(expectedMin, int64(chosen.t4.offset+chosen.t4.length))
-	}
-	if fileSize < expectedMin {
-		_ = f.Close()
-		return nil, fmt.Errorf("%w: truncated file (%d < %d)", ErrCorruptFile, fileSize, expectedMin)
+		return nil, fmt.Errorf("%w: unsupported version %d or invalid geometry", ErrCorruptFile, chosen.version)
 	}
 
 	rf := &RingFile{
@@ -687,12 +679,12 @@ func (rf *RingFile) ReadRange(keys []string, since, until time.Time, maxBuckets 
 	case span > 90*24*time.Hour && rf.t4.cnt > 0:
 		rawByKey = rf.readRollupRegionLocked(rf.sb.t4, rf.t4, ids, sinceSec, untilSec)
 		if rf.t3.cnt > 0 {
-			mergeNewerPoints(rawByKey, rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec))
+			mergeNewerPoints(rawByKey, rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec), int64(rf.sb.t4.stepSec))
 		}
 	case span > 14*24*time.Hour && rf.t3.cnt > 0:
 		rawByKey = rf.readRollupRegionLocked(rf.sb.t3, rf.t3, ids, sinceSec, untilSec)
 		if rf.t2Count > 0 {
-			mergeNewerPoints(rawByKey, rf.readT2Locked(ids, sinceSec, untilSec))
+			mergeNewerPoints(rawByKey, rf.readT2Locked(ids, sinceSec, untilSec), int64(rf.sb.t3.stepSec))
 		}
 	default:
 		if rf.t2Count > 0 {
@@ -715,15 +707,17 @@ func (rf *RingFile) ReadRange(keys []string, since, until time.Time, maxBuckets 
 	return out
 }
 
-func mergeNewerPoints(dst, newer map[string][]SeriesPoint) {
+// mergeNewerPoints appends finer points that start after the last coarse bucket
+// ends; earlier ones are already inside that bucket's rollup.
+func mergeNewerPoints(dst, newer map[string][]SeriesPoint, coarseStepSec int64) {
 	for k, npts := range newer {
 		cur := dst[k]
 		var cutoff int64
 		if len(cur) > 0 {
-			cutoff = cur[len(cur)-1].Timestamp.Unix()
+			cutoff = cur[len(cur)-1].Timestamp.Unix() + coarseStepSec
 		}
 		for _, pt := range npts {
-			if pt.Timestamp.Unix() > cutoff {
+			if pt.Timestamp.Unix() >= cutoff {
 				cur = append(cur, pt)
 			}
 		}
@@ -737,22 +731,29 @@ func (rf *RingFile) readT2Locked(ids map[string]uint16, sinceSec, untilSec int64
 	rawByKey := make(map[string][]SeriesPoint, len(ids))
 	buf := make([]byte, rf.sb.t2.slotBytes)
 
-	for i := 0; i < rf.t2Count; i++ {
+	startPos := rf.findFirstSlotAtOrAfter(rf.sb.t2, oldestIdx, rf.t2Count, sinceSec, buf)
+	for i := startPos; i < rf.t2Count; i++ {
 		idx := (oldestIdx + i) % slotCount
 		off := int64(rf.sb.t2.offset) + int64(idx)*int64(rf.sb.t2.slotBytes)
 		if _, err := rf.file.ReadAt(buf, off); err != nil {
 			continue
 		}
 		ts, _, ok := validateSlot(buf)
-		if !ok || ts < sinceSec || ts > untilSec {
+		if !ok || ts < sinceSec {
 			continue
+		}
+		if ts > untilSec {
+			break
 		}
 		t := time.Unix(ts, 0).UTC()
 		for k, id := range ids {
-			if buf[24+id/8]&(1<<(id%8)) == 0 {
+			if int(id) >= maxSeriesCap || buf[24+id/8]&(1<<(id%8)) == 0 {
 				continue
 			}
 			sOff := rf.seriesOffsetInSlot(int(id))
+			if sOff+12 > len(buf) && rf.isFullAggSlot(int(id)) || sOff+8 > len(buf) {
+				continue
+			}
 			var avg, maxV float32
 			if rf.isFullAggSlot(int(id)) {
 				avg = math.Float32frombits(binary.LittleEndian.Uint32(buf[sOff+4 : sOff+8]))
@@ -784,15 +785,19 @@ func (rf *RingFile) readRollupRegionLocked(reg regionDesc, st tierState, ids map
 	rawByKey := make(map[string][]SeriesPoint, len(ids))
 	buf := make([]byte, reg.slotBytes)
 
-	for i := 0; i < st.cnt; i++ {
+	startPos := rf.findFirstSlotAtOrAfter(reg, oldestIdx, st.cnt, sinceSec, buf)
+	for i := startPos; i < st.cnt; i++ {
 		idx := (oldestIdx + i) % slotCount
 		off := int64(reg.offset) + int64(idx)*int64(reg.slotBytes)
 		if _, err := rf.file.ReadAt(buf, off); err != nil {
 			continue
 		}
 		ts, _, ok := validateSlot(buf)
-		if !ok || ts < sinceSec || ts > untilSec {
+		if !ok || ts < sinceSec {
 			continue
+		}
+		if ts > untilSec {
+			break
 		}
 		t := time.Unix(ts, 0).UTC()
 		for k, id := range ids {
@@ -800,6 +805,9 @@ func (rf *RingFile) readRollupRegionLocked(reg regionDesc, st tierState, ids map
 				continue
 			}
 			sOff := slotHeaderBytes + int(id)*8
+			if sOff+8 > len(buf) {
+				continue
+			}
 			avg := math.Float32frombits(binary.LittleEndian.Uint32(buf[sOff : sOff+4]))
 			maxV := math.Float32frombits(binary.LittleEndian.Uint32(buf[sOff+4 : sOff+8]))
 			if math.IsNaN(float64(avg)) {
@@ -814,6 +822,56 @@ func (rf *RingFile) readRollupRegionLocked(reg regionDesc, st tierState, ids map
 		}
 	}
 	return rawByKey
+}
+
+// findFirstSlotAtOrAfter binary-searches a monotonic ring slice [0, count) for
+// the earliest slot whose timestamp is >= sinceSec, falling back to a small
+// backtrack if a torn slot sits on the search boundary.
+func (rf *RingFile) findFirstSlotAtOrAfter(reg regionDesc, oldestIdx, count int, sinceSec int64, buf []byte) int {
+	slotCount := int(reg.slotCount)
+	if count <= 8 || slotCount == 0 {
+		return 0
+	}
+	lo, hi := 0, count
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		idx := (oldestIdx + mid) % slotCount
+		off := int64(reg.offset) + int64(idx)*int64(reg.slotBytes)
+		if _, err := rf.file.ReadAt(buf, off); err != nil {
+			return 0
+		}
+		ts, _, ok := validateSlot(buf)
+		if !ok {
+			return 0
+		}
+		if ts < sinceSec {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 {
+		lo--
+	}
+	return lo
+}
+
+func validRegion(reg regionDesc, allowedSlotBytes []uint32, fileSize int64, required bool) bool {
+	if reg.slotCount == 0 {
+		return !required
+	}
+	const maxSlots = 2_000_000
+	if reg.slotCount > maxSlots || !slices.Contains(allowedSlotBytes, reg.slotBytes) {
+		return false
+	}
+	need := uint64(reg.slotCount) * uint64(reg.slotBytes)
+	if reg.length < need || reg.offset < catalogOffsetB+catalogBytes {
+		return false
+	}
+	if reg.offset > uint64(fileSize) || reg.length > uint64(fileSize)-reg.offset {
+		return false
+	}
+	return true
 }
 
 // Health returns storage self-monitoring statistics.
@@ -995,6 +1053,10 @@ func (rf *RingFile) writeCatalogLocked() error {
 	if _, err := rf.file.WriteAt(buf, catalogOffsetA); err != nil {
 		return err
 	}
+	// Sync catalog A before overwriting catalog B so power loss cannot tear both copies.
+	if err := rf.file.Sync(); err != nil {
+		return err
+	}
 	_, err := rf.file.WriteAt(buf, catalogOffsetB)
 	return err
 }
@@ -1016,12 +1078,17 @@ func (rf *RingFile) loadCatalogLocked() error {
 	}
 	rf.seriesByID = nil
 	rf.seriesByKey = make(map[string]uint16)
+	seenID := make(map[uint16]bool)
 	for i := 0; i < maxCatalogCap; i++ {
 		rec := buf[i*catalogRecSize : (i+1)*catalogRecSize]
 		if rec[5] == 0 {
 			continue
 		}
 		id := binary.LittleEndian.Uint16(rec[0:2])
+		if int(id) >= maxCatalogCap || seenID[id] {
+			return fmt.Errorf("%w: invalid or duplicate catalog series id %d", ErrCorruptFile, id)
+		}
+		seenID[id] = true
 		key := trimNull(rec[32:128])
 		if key == "" {
 			continue
@@ -1079,6 +1146,21 @@ func (rf *RingFile) recoverRegionHeadLocked(reg regionDesc) tierState {
 		rf.tornSlots++
 	}
 	if !ok0 {
+		// If slot 0 tore during wrap-around, slot n-1 holds the newest committed
+		// slot (head wraps back to 0). Preserve the entire tier instead of wiping it.
+		if torn0 && n > 1 {
+			if seqLast, okLast, _ := readSeq(n - 1); okLast {
+				cnt := int(seqLast)
+				if seqLast >= uint64(n) {
+					cnt = n
+				}
+				return tierState{
+					head: 0,
+					seq:  seqLast,
+					cnt:  cnt,
+				}
+			}
+		}
 		return tierState{}
 	}
 
@@ -1146,7 +1228,8 @@ func downsamplePoints(pts []SeriesPoint, buckets int) []SeriesPoint {
 		if end <= start {
 			end = start + 1
 		}
-		var sum, maxV float64
+		var sum float64
+		maxV := pts[start].Max
 		for i := start; i < end; i++ {
 			sum += pts[i].Avg
 			if pts[i].Max > maxV {
@@ -1164,12 +1247,18 @@ func downsamplePoints(pts []SeriesPoint, buckets int) []SeriesPoint {
 }
 
 func preallocateFile(f *os.File, size int64) error {
+	if size <= 0 {
+		return nil
+	}
+	if err := fallocateFile(f, size); err == nil {
+		return nil
+	}
 	if err := f.Truncate(size); err != nil {
 		return err
 	}
 	// Write a zero byte at the end to ensure metadata size is committed.
 	_, err := f.WriteAt([]byte{0}, size-1)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err

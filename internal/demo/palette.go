@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mihakralj/vyview/internal/opmode"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 // OpModeProvider supplies immutable documentation, never a command runner.
@@ -68,7 +68,7 @@ func newSearchView(ctx context.Context, p Provider, shell Shell, meta ShellMeta,
 			visit(child, key)
 		}
 	}
-	visit(configFor(meta, shell.Scenario), "")
+	visit(meta.Config, "")
 	available := map[string]bool{"/": true, "/settings": true, "/ai-diagnostics": true}
 	for path, hidden := range meta.HiddenPaths {
 		available[path] = !hidden
@@ -153,10 +153,8 @@ func viewCommands(page Page, section Section, cli opmode.Catalog) []viewCommand 
 	case "/config/history":
 		direct("show system commit")
 	case "/logs/journal":
-		direct("show log")
-		if page.Series["journal"] != nil {
-			add("monitor log priority err", "monitor log priority err", page.Path, "tab", "journal", "priority", "err")
-		}
+		add("show log", "show log", page.Path)
+		add("monitor log priority err", "monitor log priority err", page.Path, "priority", "err")
 	case "/system/resources":
 		for _, r := range section.Records {
 			if r.ID == "memory" || r.ID == "cpu" {
@@ -201,8 +199,7 @@ func viewCommands(page Page, section Section, cli opmode.Catalog) []viewCommand 
 // views. Apply exact pool/family selectors before building records or lookups.
 func filterCLIPage(p Page, q url.Values) Page {
 	family, pool := q.Get("family"), q.Get("pool")
-	errorsOnly := p.Path == "/logs" && q.Get("priority") == "err"
-	if !errorsOnly && !(p.Path == "/routing" && (family == "ipv4" || family == "ipv6")) && !(p.Path == "/services" && pool != "") {
+	if !(p.Path == "/routing" && (family == "ipv4" || family == "ipv6")) && !(p.Path == "/services" && pool != "") {
 		return p
 	}
 	p.Sections = slices.Clone(p.Sections)
@@ -216,9 +213,6 @@ func filterCLIPage(p Page, q url.Values) Page {
 		if p.Path == "/services" && s.ID == "leases" {
 			p.Sections[i].Records = slices.DeleteFunc(slices.Clone(s.Records), func(r Record) bool { return r.Category != pool })
 		}
-		if errorsOnly && s.ID == "journal" {
-			p.Sections[i].Records = slices.DeleteFunc(slices.Clone(s.Records), func(r Record) bool { return r.Status != "Critical" && r.Status != "Error" })
-		}
 	}
 	return p
 }
@@ -229,8 +223,6 @@ func cliScope(path, tab string, q url.Values) (key, value string) {
 		return "pool", q.Get("pool")
 	case path == "/routing" && tab == "routes" && (q.Get("family") == "ipv4" || q.Get("family") == "ipv6"):
 		return "family", q.Get("family")
-	case path == "/logs" && tab == "journal" && q.Get("priority") == "err":
-		return "priority", "err"
 	}
 	return "", ""
 }
@@ -266,11 +258,7 @@ func cliEquivalent(v PageView, cli opmode.Catalog, q url.Values) cliView {
 				if _, exists := cli.Nodes[pattern+suffix]; !exists || !ok || len(s.Records) == 0 {
 					continue
 				}
-				if s.ID == v.TabID {
-					out.Commands = append(out.Commands, base+suffix)
-				} else {
-					out.Tabs = append(out.Tabs, NavItem{Title: base + suffix, Href: v.paletteLink(v.Path, "tab", s.ID)})
-				}
+				out.Commands = append(out.Commands, base+suffix)
 			}
 		}
 	}
@@ -279,10 +267,11 @@ func cliEquivalent(v PageView, cli opmode.Catalog, q url.Values) cliView {
 			if c.path != v.Path {
 				continue
 			}
-			if strings.HasPrefix(c.text, "monitor ") && (!v.Live || v.RangeID != "live" || q.Get("priority") != "err") {
+			priorityErr := q.Get("priority") == "err" || q.Get("priority") == "3"
+			if strings.HasPrefix(c.text, "monitor ") && (!v.Live || v.RangeID != "live" || !priorityErr) {
 				continue
 			}
-			if c.text == "show log" && q.Get("priority") == "err" {
+			if c.text == "show log" && priorityErr {
 				continue
 			}
 			if section.ID == "leases" {

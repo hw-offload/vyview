@@ -1,15 +1,25 @@
-.PHONY: check css browser security sbom demo icons release-binaries
+.PHONY: check lint scan css browser security sbom icons release-binaries
 
-# Release builds embed the tag that points at HEAD; any other build reports "dev".
-VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/mihakralj/vyview/internal/version.Version=$(VERSION)
+# Build version: the tag on a tagged commit, otherwise the last tag with the
+# commit distance as SemVer build metadata (v0.1.6+3-gabc1234), so a newer
+# untagged build never ranks below its tag. Without git history it is "dev".
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed -E 's/-([0-9]+-g[0-9a-f]+)(-dirty)?$$/+\1\2/; s/^([^+]*)-dirty$$/\1+dirty/')
+VERSION := $(or $(VERSION),dev)
+LDFLAGS := -s -w -X github.com/hw-offload/vyview/internal/release.Version=$(VERSION)
 
 check: css
+	npm run test:icons
 	go test ./...
+
+lint:
+	./scripts/scan.sh --fast
+
+scan:
+	./scripts/scan.sh --full
 
 css: icons
 	npm run check:css
-	npm run build:demo:css
+	npm run build:css
 	npm run build:charts
 
 icons:
@@ -17,9 +27,6 @@ icons:
 
 browser: css
 	npm run test:browser
-
-demo: css
-	go run ./cmd/vyview
 
 release-binaries: css
 	mkdir -p dist

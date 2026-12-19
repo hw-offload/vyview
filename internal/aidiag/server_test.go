@@ -112,7 +112,7 @@ func TestModelDiscoveryAndExactPreviewReview(t *testing.T) {
 	cpu := 12.0
 	handler, err := NewHandler(func(context.Context) (Snapshot, error) {
 		return Snapshot{Source: "demo", CapturedAt: time.Unix(100, 0), CPUPercent: &cpu}, nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestOriginRedirectAndSecretBoundaries(t *testing.T) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()
-	handler, err := NewHandler(func(context.Context) (Snapshot, error) { return Snapshot{Source: "demo"}, nil })
+	handler, err := NewHandler(func(context.Context) (Snapshot, error) { return Snapshot{Source: "demo"}, nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,8 @@ const systemPrompt = `You are a read-only VyOS diagnostic assistant. Give concis
 
 type request struct {
 	Connection
+	// Account uses the session's signed-in provider instead of a key.
+	Account      bool   `json:"account"`
 	Model        string `json:"model"`
 	Prompt       string `json:"prompt"`
 	ContextToken string `json:"context_token"`
@@ -33,7 +35,9 @@ type sealedContext struct {
 	Context json.RawMessage `json:"context"`
 }
 
-func NewHandler(snapshot func(context.Context) (Snapshot, error)) (http.Handler, error) {
+// NewHandler serves the AI diagnostics API. accounts may be nil, which
+// leaves account sign-in unavailable.
+func NewHandler(snapshot func(context.Context) (Snapshot, error), accounts *Accounts) (http.Handler, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
@@ -66,28 +70,92 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error)) (http.Handler,
 		token := base64.RawURLEncoding.EncodeToString(sealed) + "." + base64.RawURLEncoding.EncodeToString(sign(sealed))
 		writeJSON(w, map[string]any{"context": data, "token": token})
 	})
+	mux.HandleFunc("GET /api/ai/connection", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, accounts.status(r))
+	})
+	mux.HandleFunc("POST /api/ai/oauth/start", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Provider string `json:"provider"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		result, err := accounts.start(r, input.Provider)
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, result)
+	})
+	mux.HandleFunc("POST /api/ai/oauth/finish", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Attempt  string `json:"attempt"`
+			Callback string `json:"callback"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		status, err := accounts.finish(ctx, r, input.Attempt, input.Callback)
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, status)
+	})
+	mux.HandleFunc("POST /api/ai/oauth/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Attempt string `json:"attempt"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		accounts.cancel(r, input.Attempt)
+		writeJSON(w, accounts.status(r))
+	})
+	mux.HandleFunc("POST /api/ai/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		if !decodeJSON(w, r, &struct{}{}) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		status, revoked := accounts.disconnect(ctx, r)
+		writeJSON(w, map[string]any{"status": status, "revoked": revoked})
+	})
 	for _, route := range []string{"/api/ai/models", "/api/ai/review"} {
 		mux.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
-			if !sameOrigin(r) {
-				fail(w, http.StatusForbidden, "AI requests must originate from this dashboard.")
-				return
-			}
-			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if err != nil || mediaType != "application/json" {
-				fail(w, http.StatusUnsupportedMediaType, "AI requests require application/json.")
-				return
-			}
 			var input request
-			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-				fail(w, http.StatusBadRequest, "Invalid AI request or request exceeds 64 KiB.")
+			if !decodeJSON(w, r, &input) {
 				return
 			}
-			connection, err := input.Connection.resolve()
-			if err != nil {
-				fail(w, http.StatusBadRequest, err.Error())
-				return
+			var connection Connection
+			if input.Account {
+				if input.Provider != "" || input.Endpoint != "" || input.Key != "" {
+					fail(w, http.StatusBadRequest, "Account requests can't include an API key or endpoint.")
+					return
+				}
+			} else {
+				var err error
+				if connection, err = input.Connection.resolve(); err != nil {
+					fail(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
+			var sealed sealedContext
+			if route == "/api/ai/review" {
+				if !validModel(input.Model) || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 8000 {
+					fail(w, http.StatusBadRequest, "Select a model and enter a prompt of at most 8,000 bytes.")
+					return
+				}
+				encoded, signature, ok := strings.Cut(input.ContextToken, ".")
+				body, bodyErr := base64.RawURLEncoding.DecodeString(encoded)
+				mac, macErr := base64.RawURLEncoding.DecodeString(signature)
+				if !ok || bodyErr != nil || macErr != nil || !hmac.Equal(mac, sign(body)) ||
+					json.Unmarshal(body, &sealed) != nil || time.Now().Unix() >= sealed.Expires {
+					fail(w, http.StatusBadRequest, "Context has expired or changed. Refresh the context before sending.")
+					return
+				}
 			}
 			select {
 			case slots <- struct{}{}:
@@ -102,7 +170,33 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error)) (http.Handler,
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
+			var use accountUse
+			if input.Account {
+				var err error
+				if use, err = accounts.use(ctx, r); err != nil {
+					if errors.Is(err, errReconnect) {
+						fail(w, http.StatusConflict, "Your "+accounts.status(r).Reconnect+" sign-in expired or was revoked. Reconnect to continue; your prompt is kept.")
+						return
+					}
+					fail(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
 			if route == "/api/ai/models" {
+				if input.Account {
+					models, err := accounts.models(ctx, use)
+					if err != nil {
+						fail(w, http.StatusBadGateway, accountError(ctx, err, true))
+						return
+					}
+					ids, names := make([]string, 0, len(models)), make(map[string]string, len(models))
+					for _, m := range models {
+						ids = append(ids, m.ID)
+						names[m.ID] = m.Name
+					}
+					writeJSON(w, map[string]any{"provider": use.provider, "account": true, "models": ids, "names": names})
+					return
+				}
 				models, err := connection.models(ctx)
 				if err != nil {
 					fail(w, http.StatusBadGateway, providerError(ctx, err, true))
@@ -111,17 +205,17 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error)) (http.Handler,
 				writeJSON(w, map[string]any{"provider": connection.Provider, "endpoint": connection.Endpoint, "models": models})
 				return
 			}
-			if !validModel(input.Model) || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 8000 {
-				fail(w, http.StatusBadRequest, "Select a model and enter a prompt of at most 8,000 bytes.")
-				return
-			}
-			encoded, signature, ok := strings.Cut(input.ContextToken, ".")
-			body, bodyErr := base64.RawURLEncoding.DecodeString(encoded)
-			mac, macErr := base64.RawURLEncoding.DecodeString(signature)
-			var sealed sealedContext
-			if !ok || bodyErr != nil || macErr != nil || !hmac.Equal(mac, sign(body)) ||
-				json.Unmarshal(body, &sealed) != nil || time.Now().Unix() >= sealed.Expires {
-				fail(w, http.StatusBadRequest, "Context has expired or changed. Refresh the context before sending.")
+			if input.Account {
+				answer, err := accounts.review(ctx, use, input.Model, sealed.Context, input.Prompt)
+				if err != nil {
+					fail(w, http.StatusBadGateway, accountError(ctx, err, false))
+					return
+				}
+				if strings.TrimSpace(answer.text) == "" {
+					fail(w, http.StatusBadGateway, "The model returned no usable text. Choose a text model or narrow the prompt.")
+					return
+				}
+				writeJSON(w, map[string]any{"text": answer.text, "model": input.Model, "provider": use.provider, "truncated": answer.truncated})
 				return
 			}
 			provider, err := connection.provider()
@@ -159,6 +253,50 @@ func NewHandler(snapshot func(context.Context) (Snapshot, error)) (http.Handler,
 	}), nil
 }
 
+// decodeJSON applies the shared same-origin, media-type and size checks to an
+// AI POST and decodes exactly one JSON object.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dest any) bool {
+	if !sameOrigin(r) {
+		fail(w, http.StatusForbidden, "AI requests must originate from this dashboard.")
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		fail(w, http.StatusUnsupportedMediaType, "AI requests require application/json.")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dest); err != nil || decoder.Decode(new(any)) != io.EOF {
+		fail(w, http.StatusBadRequest, "Invalid AI request or request exceeds 64 KiB.")
+		return false
+	}
+	return true
+}
+
+func accountError(ctx context.Context, err error, models bool) string {
+	switch {
+	case ctx.Err() != nil:
+		return "AI request timed out or was cancelled. No automatic retry was made."
+	case errors.Is(err, errPlanLimit):
+		return "ChatGPT plan usage limit reached. Wait for it to reset, or use an OpenAI API key below."
+	case errors.Is(err, errPlanUnavailable):
+		return "ChatGPT plan usage isn't available for this account or workspace. Use an eligible plan or an OpenAI API key."
+	case errors.Is(err, anyllm.ErrAuthentication):
+		return "The provider rejected this sign-in. Disconnect and connect the account again."
+	case errors.Is(err, errAccountForbidden):
+		return "This account or project isn't permitted to use the model API. Check plan eligibility or project API access and billing."
+	case errors.Is(err, anyllm.ErrRateLimit):
+		return "Provider quota or rate limit reached. Check the account before retrying."
+	case errors.Is(err, anyllm.ErrModelNotFound), errors.Is(err, anyllm.ErrInvalidRequest):
+		return "The provider rejected the model or request. Select a listed text model or shorten the prompt."
+	case models:
+		return "Unable to load models for this account. Retry the model list; you don't need to sign in again."
+	default:
+		return "AI provider request failed. No automatic retry was made."
+	}
+}
+
 func sameOrigin(r *http.Request) bool {
 	origin, err := url.Parse(r.Header.Get("Origin"))
 	return err == nil && origin != nil && (origin.Scheme == "http" || origin.Scheme == "https") &&
@@ -188,7 +326,7 @@ func providerError(ctx context.Context, err error, models bool) string {
 
 func fail(w http.ResponseWriter, status int, message string) {
 	// Never log upstream errors: they can echo keys, prompts or response bodies.
-	log.Printf("AI diagnostics: status=%d message=%s", status, message)
+	log.Printf("AI diagnostics: status=%d message=%q", status, strings.NewReplacer("\r", "", "\n", "").Replace(message)) //nolint:gosec // G706: newlines stripped and quoted
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})

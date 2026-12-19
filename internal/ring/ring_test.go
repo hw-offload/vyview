@@ -1,14 +1,17 @@
 package ring
 
 import (
+	"encoding/json"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/storage"
-	"github.com/mihakralj/vyview/internal/system"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/smooth"
+	"github.com/hw-offload/vyview/internal/storage"
+	"github.com/hw-offload/vyview/internal/system"
 )
 
 func TestCurrentReadingsDisappearAndRequireFreshBaseline(t *testing.T) {
@@ -124,6 +127,40 @@ func TestStoreRatesDeltasWrapAndSpark(t *testing.T) {
 	}
 }
 
+func TestLatestCarriesRollingRatesFaultWindowAndCoreSoftIRQ(t *testing.T) {
+	store := NewStore(100)
+	t0 := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	var rx, softirq, total uint64
+	for i := 0; i <= 40; i++ {
+		// Ten seconds at 8 Mb/s follow thirty at 0.8 Mb/s, so the two windows differ.
+		if i > 30 {
+			rx += 1_000_000
+		} else if i > 0 {
+			rx += 100_000
+		}
+		softirq += 60
+		total += 100
+		sys := system.Snapshot{CPUs: []system.CPUStat{
+			{Name: "cpu", SoftIRQ: softirq / 2, Idle: total - softirq/2},
+			{Name: "cpu0", SoftIRQ: softirq, Idle: total - softirq},
+			{Name: "cpu1", Idle: total},
+		}}
+		net := collect.InterfaceSnapshot{Interfaces: []collect.Interface{{Name: "eth0", HasStats: true, Counters: collect.Counters{RxBytes: rx}}}}
+		store.Record(t0.Add(time.Duration(i)*time.Second), sys, net)
+	}
+	snap, _ := store.Latest()
+	r := snap.Rates["eth0"]
+	if math.Abs(r.RxBps10-8_000_000) > 1 || math.Abs(r.RxBps30-(10*8_000_000+20*800_000)/30.0) > 1 {
+		t.Fatalf("rolling RX = %.0f (10 s), %.0f (30 s)", r.RxBps10, r.RxBps30)
+	}
+	if r.Window != 40*time.Second {
+		t.Fatalf("fault window = %v, want the time covered by rated samples (40s)", r.Window)
+	}
+	if len(snap.CoreSoftIRQ) != 2 || math.Abs(snap.CoreSoftIRQ[0]-60) > 0.1 || snap.CoreSoftIRQ[1] != 0 {
+		t.Fatalf("per-core softirq = %v, want [60 0]", snap.CoreSoftIRQ)
+	}
+}
+
 func TestStorePersistsMinuteRollupsAcrossRestart(t *testing.T) {
 	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
 	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 16, SkipSpaceCheck: true})
@@ -219,72 +256,227 @@ func TestTotalInterfacesSumNoDoubleCount(t *testing.T) {
 	}
 }
 
-func TestSpeedtestSeriesKeepsGapsAndSurvivesRestart(t *testing.T) {
-	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
-	rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
-	if err != nil {
-		t.Fatal(err)
+func TestSpeedtestSeriesJoinsProviderTestsAndJMAAverages(t *testing.T) {
+	store := NewStore(10)
+	nan := math.NaN()
+	now := time.Now().UTC().Truncate(time.Minute)
+	at := func(h int) time.Time { return now.Add(time.Duration(h) * time.Hour) }
+	// Before the 24 h window: feeds the averages, but is not drawn as a dot.
+	store.RecordSpeedtest(SpeedPoint{At: at(-30), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 2e9, UpBps: 1e9, LatencyMs: 6, JitterMs: 1}}})
+	store.RecordSpeedtest(SpeedPoint{At: at(-20), Providers: []ProviderSpeed{{Name: "ookla", DownBps: 4e9, UpBps: 3e9, LatencyMs: 4, JitterMs: 0.5}}})
+	store.RecordSpeedtest(SpeedPoint{At: at(-2), Providers: []ProviderSpeed{{Name: "fast", DownBps: 5e9, UpBps: nan, LatencyMs: 8, JitterMs: nan}}})
+
+	col := store.SpeedtestSeries("live")
+	if col.Metric != "wan:speedtest" || col.Mode != "speed" || col.WindowSec != 86400 {
+		t.Fatalf("series = %+v", col)
 	}
+	if len(col.Timestamps) != 2 || col.Timestamps[0] != float64(at(-20).Unix()) || col.Timestamps[1] != float64(at(-2).Unix()) {
+		t.Fatalf("one row per test in the window: %v", col.Timestamps)
+	}
+	idx := map[string]int{}
+	for i, m := range col.Series {
+		idx[m.Label] = i
+	}
+	val := func(label string, row int) *float64 {
+		i, ok := idx[label]
+		if !ok {
+			t.Fatalf("no series %q in %+v", label, col.Series)
+		}
+		return col.Values[i][row]
+	}
+	// Each average is JMA(10) over every usable reading up to its test, oldest
+	// first, so the -30 h test still feeds it after leaving the 24 h window.
+	jma := func(values ...float64) [2]float64 {
+		j, err := smooth.NewJMA(10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out [2]float64
+		for i, v := range values {
+			got, err := j.Update(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i >= len(values)-2 {
+				out[i-(len(values)-2)] = got
+			}
+		}
+		return out
+	}
+	for label, want := range map[string][2]float64{
+		"Download average": jma(2e9, 4e9, 5e9),
+		"Upload average":   {jma(1e9, 3e9)[1], jma(1e9, 3e9)[1]}, // fast reported no upload
+		"Ping average":     jma(6, 4, 8),
+		"Jitter average":   {jma(1, 0.5)[1], jma(1, 0.5)[1]},
+	} {
+		for row := range 2 {
+			if v := val(label, row); v == nil || math.Abs(*v-want[row]) > 1e-6*math.Max(1, math.Abs(want[row])) {
+				t.Fatalf("%s row %d = %v, want %v", label, row, v, want[row])
+			}
+		}
+	}
+	if v := val("Download average", 1); math.Abs(*v-4.5e9) < 1 {
+		t.Fatal("download average is still the arithmetic mean of the trailing 24 h")
+	}
+	if v := val("ookla download", 0); v == nil || *v != 4e9 || val("ookla download", 1) != nil {
+		t.Fatalf("a provider's dot sits only on its own test row")
+	}
+	if v := val("fast ping", 1); v == nil || *v != 8 {
+		t.Fatalf("fast ping = %v", v)
+	}
+	if _, ok := idx["fast upload"]; ok {
+		t.Fatal("a provider series with no value in the window is omitted")
+	}
+	ookla, ping := col.Series[idx["ookla upload"]], col.Series[idx["Ping average"]]
+	if ookla.Style != "markers" || ookla.Legend != "ookla" || ookla.Unit != "bps" {
+		t.Fatalf("upload dot meta = %+v", ookla)
+	}
+	if ping.Scale != "ms" || ping.Unit != "ms" || !ping.Headline || ping.Style != "" {
+		t.Fatalf("ping average meta = %+v", ping)
+	}
+	// Every provider reading is drawn as the same filled circle.
+	if meta, _ := json.Marshal(col.Series); strings.Contains(string(meta), `"shape"`) || strings.Contains(string(meta), `"hollow"`) {
+		t.Fatalf("provider dots must not vary by shape or fill: %s", meta)
+	}
+}
+
+func TestSpeedtestSeriesWithoutTests(t *testing.T) {
+	store := NewStore(10)
+	col := store.SpeedtestSeries("7d")
+	if col.WindowSec != 7*86400 || len(col.Timestamps) != 0 || len(col.Values) != 4 || col.EmptyText == "" {
+		t.Fatalf("empty series = %+v", col)
+	}
+}
+
+func TestProviderSpeedHistoryKeepsNewestAvailablePoints(t *testing.T) {
+	store := NewStore(10)
+	base := time.Now().UTC().Add(-10 * time.Hour)
+	for i := 0; i < 5; i++ {
+		run := SpeedPoint{At: base.Add(time.Duration(i) * time.Hour), DownBps: math.NaN(), UpBps: math.NaN(), LatencyMs: math.NaN()}
+		run.Providers = []ProviderSpeed{{Name: "ookla", DownBps: float64(i+1) * 1e8, UpBps: 5e7}}
+		if i%2 == 0 {
+			run.Providers = append(run.Providers, ProviderSpeed{Name: "fast", DownBps: 9e8, UpBps: math.NaN()})
+		}
+		store.RecordSpeedtest(run)
+	}
+
+	hist := store.ProviderSpeedHistory([]string{"ookla", "fast", "mlab"}, 3)
+	ookla := hist["ookla"]
+	if len(ookla) != 3 || ookla[0].DownBps != 3e8 || ookla[2].DownBps != 5e8 || ookla[2].UpBps != 5e7 {
+		t.Fatalf("ookla must keep its newest 3 points, oldest first: %+v", ookla)
+	}
+	fast := hist["fast"]
+	if len(fast) != 3 || !math.IsNaN(fast[0].UpBps) || fast[0].DownBps != 9e8 {
+		t.Fatalf("fast has a download only, runs without it are skipped: %+v", fast)
+	}
+	if len(hist["mlab"]) != 0 {
+		t.Fatalf("provider without results = %+v", hist["mlab"])
+	}
+}
+
+func TestLoadSpeedHistoryRestoresEveryProviderMetric(t *testing.T) {
+	ringPath := filepath.Join(t.TempDir(), "vyview.ring")
+	open := func() *storage.RingFile {
+		rf, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rf
+	}
+	rf := open()
 	store := NewStore(60)
 	store.AttachStorage(rf, "")
-
 	now := time.Now().UTC().Truncate(time.Minute)
-	first := now.Add(-2 * time.Hour)
-	second := now.Add(-time.Hour)
-	store.RecordSpeedtest(SpeedPoint{At: first, DownBps: 9e8, UpBps: math.NaN(), LatencyMs: 4})
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
+	record := func(s *Store, at time.Time, down, up float64) {
+		s.RecordSpeedtest(SpeedPoint{At: at, DownBps: down, UpBps: up, LatencyMs: 4,
+			Providers: []ProviderSpeed{
+				{Name: "cloudflare", DownBps: down, UpBps: up, LatencyMs: 4.5, JitterMs: 0.25},
+				{Name: "fast", DownBps: down, UpBps: math.NaN(), LatencyMs: 8, JitterMs: math.NaN()},
+			}})
+		if err := s.FlushStorage(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	store.RecordSpeedtest(SpeedPoint{At: second, DownBps: 8e8, UpBps: 3e8, LatencyMs: 5})
-	if err := store.FlushStorage(); err != nil {
-		t.Fatal(err)
-	}
-
-	// The 5-minute live range still shows at least a day of hourly speed tests.
-	col := store.SpeedtestSeries("live")
-	if col.Metric != "wan:speedtest" || col.WindowSec != 86400 || len(col.Timestamps) != 2 || len(col.Values) != 2 {
-		t.Fatalf("RAM series = %+v", col)
-	}
-	if col.Values[0][0] != nil || col.Values[1][0] == nil || *col.Values[1][0] != 9e8 || *col.Values[0][1] != 3e8 {
-		t.Fatalf("upload gap must stay null, values = %v / %v", col.Values[0], col.Values[1])
-	}
-	if !col.Points {
-		t.Fatal("sparse hourly series must ask the chart to draw points")
-	}
+	record(store, now.Add(-2*time.Hour), 9e8, math.NaN())
+	record(store, now.Add(-time.Hour), 8e8, 3e8)
 	if err := rf.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	rf2, err := storage.Open(storage.Options{Path: ringPath, Profile: storage.ProfileLean, T2Slots: 64, SkipSpaceCheck: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rf2 := open()
 	defer rf2.Close()
 	store2 := NewStore(60)
 	store2.AttachStorage(rf2, "")
-	third := now
-	store2.RecordSpeedtest(SpeedPoint{At: third, DownBps: 7e8, UpBps: 2e8, LatencyMs: 6})
-	col = store2.SpeedtestSeries("24h")
-	if len(col.Timestamps) != 3 {
-		t.Fatalf("persisted + RAM points = %d, want 3: %+v", len(col.Timestamps), col.Timestamps)
+	if _, ok := store2.LatestSpeed(); ok {
+		t.Fatal("nothing is in RAM before the load")
 	}
-	if col.Timestamps[0] != float64(first.Unix()) || col.Timestamps[2] != float64(third.Unix()) {
-		t.Fatalf("timestamps = %v", col.Timestamps)
+	if n := store2.LoadSpeedHistory([]string{"cloudflare", "fast", "mlab"}); n != 2 {
+		t.Fatalf("loaded %d runs, want 2", n)
 	}
-	if col.Values[0][0] != nil || *col.Values[1][1] != 8e8 || *col.Values[1][2] != 7e8 {
-		t.Fatalf("merged values = %v / %v", col.Values[0], col.Values[1])
+	last, ok := store2.LatestSpeed()
+	// Restored runs carry the time of their ring bucket, at most five minutes early.
+	if at := now.Add(-time.Hour); !ok || last.At.After(at) || !last.At.After(at.Add(-5*time.Minute)) || last.DownBps != 8e8 || last.UpBps != 3e8 || last.LatencyMs != 4 || len(last.Providers) != 2 {
+		t.Fatalf("latest stored run = %+v", last)
+	}
+	record(store2, now, 7e8, 2e8)
+
+	hist := store2.ProviderSpeedHistory([]string{"cloudflare", "fast", "mlab"}, 10)
+	cf := hist["cloudflare"]
+	if len(cf) != 3 || cf[0].DownBps != 9e8 || !math.IsNaN(cf[0].UpBps) || cf[1].UpBps != 3e8 || cf[2].DownBps != 7e8 {
+		t.Fatalf("cloudflare history = %+v", cf)
+	}
+	if cf[0].LatencyMs != 4.5 || cf[0].JitterMs != 0.25 {
+		t.Fatalf("latency and jitter must survive a restart: %+v", cf[0])
+	}
+	if f := hist["fast"]; len(f) != 3 || f[0].LatencyMs != 8 || !math.IsNaN(f[0].UpBps) || !math.IsNaN(f[0].JitterMs) {
+		t.Fatalf("fast history = %+v", f)
+	}
+	if len(hist["mlab"]) != 0 {
+		t.Fatalf("a provider with nothing stored has no history: %+v", hist["mlab"])
 	}
 }
 
-func TestSpeedtestSeriesWithoutStorage(t *testing.T) {
-	store := NewStore(10)
-	if col := store.SpeedtestSeries("7d"); col.WindowSec != 7*86400 || len(col.Timestamps) != 0 || len(col.Values) != 2 {
-		t.Fatalf("empty series = %+v", col)
+func TestTemperatureSeriesCarriesHottestSensorWarningPoint(t *testing.T) {
+	store := NewStore(60)
+	crit := 95.0
+	t0 := time.Now().UTC().Add(-2 * time.Second)
+	sys := system.Snapshot{Thermals: []system.ThermalSensor{
+		{Name: "cool", TempC: 40},
+		{Name: "hot", TempC: 70, CritC: &crit},
+	}}
+	store.Record(t0, sys, collect.InterfaceSnapshot{})
+	store.Record(t0.Add(time.Second), sys, collect.InterfaceSnapshot{})
+
+	col, ok := store.QueryColumnar("sys:temp", "live")
+	if !ok || len(col.Thresholds) != 1 || col.Thresholds[0].Value != 85 {
+		t.Fatalf("thresholds = %#v, want hottest sensor's warning point 85 °C", col.Thresholds)
 	}
-	old := time.Now().UTC().Add(-48 * time.Hour)
-	store.RecordSpeedtest(SpeedPoint{At: old, DownBps: 1, UpBps: 1, LatencyMs: 1})
-	store.RecordSpeedtest(SpeedPoint{At: time.Now().UTC(), DownBps: 2, UpBps: 2, LatencyMs: 1})
-	if col := store.SpeedtestSeries("24h"); len(col.Timestamps) != 1 || *col.Values[1][0] != 2 {
-		t.Fatalf("24h window kept %d points", len(col.Timestamps))
+
+	sys.Thermals = []system.ThermalSensor{{Name: "no crit", TempC: 50}}
+	store.Record(t0.Add(2*time.Second), sys, collect.InterfaceSnapshot{})
+	if col, _ := store.QueryColumnar("sys:temp", "live"); len(col.Thresholds) != 1 || col.Thresholds[0].Value != 80 {
+		t.Fatalf("thresholds = %#v, want the 80 °C default without a critical point", col.Thresholds)
+	}
+	if col, _ := store.QueryColumnar("sys:power", "live"); len(col.Thresholds) != 0 {
+		t.Fatalf("power thresholds = %#v, want none", col.Thresholds)
+	}
+}
+
+func TestSpeedBaselineIsMedianOfEarlierRuns(t *testing.T) {
+	store := NewStore(10)
+	if _, _, n := store.SpeedBaseline(24); n != 0 {
+		t.Fatalf("baseline without runs has %d samples", n)
+	}
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, down := range []float64{100, 900, 300, 500} {
+		store.RecordSpeedtest(SpeedPoint{At: t0.Add(time.Duration(i) * time.Hour), DownBps: down, UpBps: down / 10})
+	}
+	// The newest run (500) is what gets compared, so it is not part of its own baseline.
+	down, up, n := store.SpeedBaseline(24)
+	if n != 3 || down != 300 || up != 30 {
+		t.Fatalf("baseline = %v / %v from %d runs, want 300 / 30 from 3", down, up, n)
+	}
+	if _, _, n := store.SpeedBaseline(2); n != 2 {
+		t.Fatalf("limit ignored: %d runs", n)
 	}
 }

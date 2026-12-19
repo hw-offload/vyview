@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -128,6 +129,76 @@ func TestExportWritesThenRemovesWhenPodmanStops(t *testing.T) {
 			t.Fatalf("Export sent %s to Podman", m)
 		}
 	}
+}
+
+// VyOS starts podman.service before it writes storage.conf, and Podman reads
+// that file only at startup. The service exits when no client is connected, so a
+// connection kept across a change would keep the outdated process alive.
+func TestCollectReconnectsWhenStorageConfChanges(t *testing.T) {
+	dir := t.TempDir()
+	podSock := filepath.Join(dir, "podman.sock")
+	ln, err := net.Listen("unix", podSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu           sync.Mutex
+		opened, open int
+	)
+	pod := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`[]`)) }),
+		ConnState: func(_ net.Conn, s http.ConnState) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch s {
+			case http.StateNew:
+				opened++
+				open++
+			case http.StateClosed:
+				open--
+			}
+		},
+	}
+	go func() { _ = pod.Serve(ln) }()
+	defer pod.Close()
+
+	conf := filepath.Join(dir, "storage.conf")
+	src := &Source{SocketPath: podSock, StorageConf: conf}
+	collect := func(step string, wantOpened, wantOpen int) {
+		t.Helper()
+		if _, err := src.Collect(context.Background()); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		waitFor(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return opened == wantOpened && open == wantOpen
+		}, fmt.Sprintf("%s: %d connections opened, %d still open", step, wantOpened, wantOpen))
+	}
+	writeConf := func(mod time.Time) {
+		t.Helper()
+		if err := os.WriteFile(conf, []byte("[storage]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(conf, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+
+	collect("first collection, no storage.conf", 1, 0)
+	collect("still no storage.conf", 2, 1)
+	writeConf(now)
+	collect("storage.conf written", 2, 0)
+	collect("unchanged", 3, 1)
+	collect("unchanged again", 3, 1)
+	writeConf(now.Add(-time.Hour)) // the clock may step back during boot
+	collect("storage.conf rewritten", 3, 0)
+	collect("unchanged after rewrite", 4, 1)
+	if err := os.Remove(conf); err != nil {
+		t.Fatal(err)
+	}
+	collect("storage.conf removed", 4, 0)
 }
 
 func waitFor(t *testing.T, ok func() bool, what string) {

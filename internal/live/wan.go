@@ -2,14 +2,18 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
-	"github.com/mihakralj/vyview/internal/collect"
-	"github.com/mihakralj/vyview/internal/demo"
-	"github.com/mihakralj/vyview/internal/wan"
+	"github.com/hw-offload/vyview/internal/collect"
+	"github.com/hw-offload/vyview/internal/demo"
+	"github.com/hw-offload/vyview/internal/ring"
+	"github.com/hw-offload/vyview/internal/wan"
 )
 
 // vitalsRefreshWhileMeasuring is how often, in seconds, an open WAN page
@@ -33,9 +37,9 @@ func (p *Provider) WANVitals(ctx context.Context, _ string) (demo.WANVitals, err
 		dnsKPI(v.DNS, p.WAN != nil),
 		clockKPI(v.NTP, p.WAN != nil),
 	}}
-	down, up := speedKPIs(v.Speed)
+	down, up := speedKPIs(v.Speed, p.storedSpeed())
 	out.Metrics = append(out.Metrics, down, up)
-	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil), speedTable(v.Speed)}
+	out.Tables = []demo.VitalsTable{dnsTable(v.DNS, p.WAN != nil), ntpTable(v.NTP, p.WAN != nil)}
 	if v.Speed.Running != "" {
 		out.Refresh = vitalsRefreshWhileMeasuring
 	}
@@ -310,30 +314,70 @@ func ntpTable(n wan.NTPStatus, enabled bool) demo.VitalsTable {
 	return t
 }
 
-func speedKPIs(s wan.SpeedStatus) (down, up demo.KPI) {
+// speedKPIs are the Vitals Download and Upload cards: the latest run's medians,
+// or the newest run kept in the ring until this process has measured one.
+func speedKPIs(s wan.SpeedStatus, stored *ring.SpeedPoint) (down, up demo.KPI) {
 	down = demo.KPI{Name: "Download", Value: "—", Status: "info"}
 	up = demo.KPI{Name: "Upload", Value: "—", Status: "info"}
+	now := time.Now()
 	switch {
 	case !s.Enabled:
-		down.Detail, up.Detail = "Speed tests are not configured", "Speed tests are not configured"
+		down.Detail, up.Detail = "Speed tests are turned off", "Speed tests are turned off"
 		down.Status, up.Status = "unknown", "unknown"
-	case !s.HasRun && s.Running != "":
-		down.Detail = "First run in progress · " + s.Running
-		up.Detail = down.Detail
-	case !s.HasRun:
-		down.Detail = "First run at " + s.Next.UTC().Format("15:04") + " UTC"
-		up.Detail = down.Detail
-	default:
+	case s.HasRun:
 		d, u, _ := s.Latest.Medians()
-		at := s.Latest.Done.UTC().Format("15:04") + " UTC"
+		at := runAt(s.Latest.Done, now)
 		down = speedKPI("Download", d, countUsable(s.Latest, true), at)
 		up = speedKPI("Upload", u, countUsable(s.Latest, false), at)
+	case stored != nil:
+		at := runAt(stored.At, now)
+		down = speedKPI("Download", stored.DownBps, countStored(stored, true), at)
+		up = speedKPI("Upload", stored.UpBps, countStored(stored, false), at)
+	case s.Running != "":
+		down.Detail = "First run in progress · " + s.Running
+		up.Detail = down.Detail
+	case s.Offline != "":
+		down.Detail, up.Detail = "Waiting for an internet connection", "Waiting for an internet connection"
+	default:
+		down.Detail = "First run at " + s.Next.UTC().Format("15:04") + " UTC"
+		up.Detail = down.Detail
 	}
 	return down, up
 }
 
+// runAt names a run's time, with the date when it was not today (UTC).
+// countdown is the time left until a scheduled test, as app.js ticks it.
+func countdown(d time.Duration) string {
+	if d <= 0 {
+		return "due now"
+	}
+	sec := int(d / time.Second)
+	if h := sec / 3600; h > 0 {
+		return fmt.Sprintf("in %d:%02d:%02d", h, sec/60%60, sec%60)
+	}
+	return fmt.Sprintf("in %d:%02d", sec/60, sec%60)
+}
+
+func runAt(t, now time.Time) string {
+	t, now = t.UTC(), now.UTC()
+	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
+		return t.Format("15:04") + " UTC"
+	}
+	return t.Format("2 Jan 15:04") + " UTC"
+}
+
+func countStored(p *ring.SpeedPoint, download bool) int {
+	n := 0
+	for _, ps := range p.Providers {
+		if (download && ps.DownBps > 0) || (!download && ps.UpBps > 0) {
+			n++
+		}
+	}
+	return n
+}
+
 func speedKPI(name string, bps float64, n int, at string) demo.KPI {
-	if math.IsNaN(bps) || bps <= 0 {
+	if !(bps > 0) {
 		return demo.KPI{Name: name, Value: "—", Detail: "No provider measured it · " + at, Status: "warning"}
 	}
 	noun := "providers"
@@ -353,49 +397,192 @@ func countUsable(run wan.SpeedRun, download bool) int {
 	return n
 }
 
-func speedTable(s wan.SpeedStatus) demo.VitalsTable {
-	t := demo.VitalsTable{ID: "speed", Title: "Bandwidth by provider",
-		Columns: []string{"Provider", "Download", "Upload", "Latency", "Data", "Result"}}
+// speedNote is the Bandwidth tab's status line: why there are no results yet,
+// or when the latest run, measured or stored, finished and what happens next.
+func speedNote(s wan.SpeedStatus, stored *ring.SpeedPoint) string {
+	var at time.Time
 	switch {
 	case !s.Enabled:
-		t.Empty = "Speed tests are off. Install netspeed and start vyview with -netspeed; see the install guide."
-		return t
-	case !s.HasRun:
-		t.Empty = "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
-		if s.Running != "" {
-			t.Empty = "First run in progress: measuring " + s.Running + "."
-		}
-		return t
+		return "Speed tests are turned off. Each full multi-provider sweep moves several GB over WAN, so scheduled tests stay off by default."
+	case s.HasRun:
+		at = s.Latest.Done
+	case stored != nil:
+		at = stored.At
+	case s.Running != "":
+		return "First run in progress: measuring " + s.Running + "."
+	case s.Offline != "":
+		return "No run yet: waiting for an internet connection (" + s.Offline + "). Next check " + s.Next.UTC().Format("15:04") + " UTC."
+	default:
+		return "No run yet. " + strings.TrimPrefix(speedNext(s), " · ")
 	}
-	t.Caption = "Run at " + s.Latest.Done.UTC().Format("15:04") + " UTC" + speedNext(s)
-	if s.Running != "" {
-		t.Caption += " · measuring " + s.Running + " now"
+	note := "Run at " + runAt(at, time.Now())
+	switch {
+	case s.Running != "":
+		note += speedNext(s) + " · measuring " + s.Running + " now"
+	case s.Offline != "":
+		note += " · waiting for an internet connection (" + s.Offline + ") · next check " + s.Next.UTC().Format("15:04") + " UTC"
+	default:
+		note += speedNext(s)
 	}
-	for _, r := range s.Latest.Results {
-		row := demo.VitalsRow{Cells: []string{r.Provider, rateOrDash(r.DownBps), rateOrDash(r.UpBps), "—", "—"}}
-		if r.LatencyMs > 0 {
-			row.Cells[3] = wan.FormatDuration(r.LatencyMs)
+	return note
+}
+
+// bandwidthPoints is how many runs each provider's history chart shows at most.
+const bandwidthPoints = 96
+
+// bandwidthSection lists every configured provider with its newest usable
+// result and charted history; download is drawn above the centerline, upload
+// below. A provider finished in the run in progress shows that result, and it
+// joins the chart, before the run ends. Until this process measures a provider,
+// or when its latest run failed, the row shows the last result kept in the ring.
+func bandwidthSection(s wan.SpeedStatus, history map[string][]ring.SpeedSample) demo.Section {
+	sec := bandwidthHeader
+	now := time.Now()
+	for _, name := range s.Providers {
+		rec := demo.Record{ID: name, Name: name, Status: "Pending", Detail: "No result yet",
+			Values: []string{"—", "—", "—", "—"}}
+		if s.Running == name {
+			rec.Status, rec.Detail = "Measuring", "Measuring now"
 		}
-		if b := r.DownBytes + r.UpBytes; b > 0 {
-			row.Cells[4] = formatBytes(uint64(b))
+		hist := history[name]
+		r, measured := s.Recent[name]
+		if measured {
+			rec.Status, rec.Detail = speedOutcome(r)
+		}
+		last := s.Last[name]
+		if n := len(hist); n > 0 && hist[n-1].At.After(last) {
+			last = hist[n-1].At
+		}
+		if !last.IsZero() {
+			rec.LastTest, rec.LastISO = runAt(last, now), last.UTC().Format(time.RFC3339)
+		}
+		if next, ok := s.Upcoming[name]; ok {
+			rec.NextIn, rec.NextISO = countdown(next.Sub(now)), next.UTC().Format(time.RFC3339)
 		}
 		switch {
-		case r.Status == "complete" && r.Usable():
-			row.State, row.Status = "Complete", "ok"
-		case r.Usable():
-			row.State, row.Status = "Partial", "info"
-			if r.StopReason != "" {
-				row.State += " · " + r.StopReason
-			}
-		default:
-			row.State, row.Status = "Failed", "warning"
-			if r.Detail != "" {
-				row.State += " · " + r.Detail
+		case measured && r.Usable():
+			rec.Values = []string{rateOrDash(r.DownBps), rateOrDash(r.UpBps), msOrDash(r.LatencyMs), msOrDash(r.JitterMs)}
+		case len(hist) > 0:
+			last := hist[len(hist)-1]
+			rec.Values = []string{rateOrDash(last.DownBps), rateOrDash(last.UpBps), msOrDash(last.LatencyMs), msOrDash(last.JitterMs)}
+			if measured {
+				rec.Detail = strings.TrimPrefix(rec.Detail+" · last result "+runAt(last.At, now), " · ")
+			} else {
+				rec.Detail = "Last result " + runAt(last.At, now)
 			}
 		}
-		t.Rows = append(t.Rows, row)
+		rec.RunState, rec.RunNote = runNowState(s, name)
+		if s.RunNow != nil {
+			rec.Switch = "on"
+			if s.Disabled[name] {
+				rec.Switch, rec.Status = "off", "Off"
+				rec.Detail = strings.TrimSuffix("Switched off · not scheduled · "+rec.Detail, " · ")
+			}
+		}
+		var peakDown, peakUp float64
+		for _, h := range hist {
+			down, up := finiteRate(h.DownBps), finiteRate(h.UpBps)
+			rec.Spark = append(rec.Spark, int(down))
+			rec.SparkTX = append(rec.SparkTX, int(up))
+			peakDown, peakUp = max(peakDown, down), max(peakUp, up)
+		}
+		if len(rec.Spark) > 0 {
+			rec.RXLabel, rec.TXLabel = "max "+rateOrDash(peakDown), "max "+rateOrDash(peakUp)
+		}
+		sec.Records = append(sec.Records, rec)
 	}
-	return t
+	return sec
+}
+
+// runNowState is the Run now button's state for provider name: "" without an
+// on-demand scheduler, "ready", "measuring", "busy" while another test runs,
+// or "blocked" with a short reason.
+func runNowState(s wan.SpeedStatus, name string) (state, note string) {
+	if s.RunNow == nil {
+		return "", ""
+	}
+	err := s.RunNow[name]
+	var wait *wan.WaitError
+	switch {
+	case s.Running == name:
+		return "measuring", ""
+	case err == nil:
+		return "ready", ""
+	case errors.Is(err, wan.ErrProviderDisabled):
+		return "blocked", "Switched off"
+	case errors.Is(err, wan.ErrSpeedTestBusy):
+		return "busy", ""
+	case errors.Is(err, wan.ErrSpeedTestOffline):
+		return "blocked", "Waiting for internet"
+	case errors.As(err, &wait):
+		return "blocked", "Available " + wait.Until.UTC().Format("15:04") + " UTC"
+	default:
+		return "blocked", "Unavailable"
+	}
+}
+
+// RunSpeedTest starts provider's bandwidth test now, outside the rotation.
+func (p *Provider) RunSpeedTest(provider string) error {
+	var tester *wan.SpeedTester
+	if p.WAN != nil {
+		tester = p.WAN.Speed
+	}
+	err := tester.RunNow(provider)
+	var wait *wan.WaitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, wan.ErrUnknownProvider):
+		return &demo.ActionError{Status: http.StatusNotFound, Message: "That provider is not configured."}
+	case errors.Is(err, wan.ErrProviderDisabled):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "That provider is switched off. Switch it on to run it."}
+	case errors.Is(err, wan.ErrSpeedTestsOff):
+		return &demo.ActionError{Status: http.StatusServiceUnavailable, Message: "Speed tests are turned off."}
+	case errors.Is(err, wan.ErrSpeedTestBusy):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "Another speed test is running. Try again when it ends."}
+	case errors.Is(err, wan.ErrSpeedTestOffline):
+		return &demo.ActionError{Status: http.StatusConflict, Message: "Waiting for an internet connection."}
+	case errors.As(err, &wait):
+		return &demo.ActionError{Status: http.StatusTooManyRequests, Message: "Not yet: " + wait.Error() + "."}
+	}
+	return err
+}
+
+// speedOutcome names a provider's latest result and the detail line under it.
+func speedOutcome(r wan.SpeedResult) (status, detail string) {
+	var parts []string
+	switch {
+	case r.Status == "complete" && r.Usable():
+		status = "Complete"
+	case r.Usable():
+		status = "Partial"
+		if r.StopReason != "" {
+			parts = append(parts, "stopped: "+r.StopReason)
+		}
+	default:
+		status = "Failed"
+		if r.Detail != "" {
+			parts = append(parts, r.Detail)
+		}
+	}
+	if b := r.DownBytes + r.UpBytes; b > 0 {
+		parts = append(parts, formatBytes(uint64(b))+" transferred")
+	}
+	return status, strings.Join(parts, " · ")
+}
+
+func finiteRate(bps float64) float64 {
+	if math.IsNaN(bps) || math.IsInf(bps, 0) || bps < 0 {
+		return 0
+	}
+	return math.Round(bps)
+}
+
+func msOrDash(ms float64) string {
+	if !(ms > 0) {
+		return "—"
+	}
+	return wan.FormatDuration(ms)
 }
 
 func speedNext(s wan.SpeedStatus) string {
@@ -406,8 +593,67 @@ func speedNext(s wan.SpeedStatus) string {
 }
 
 func rateOrDash(bps float64) string {
-	if bps <= 0 {
+	if !(bps > 0) {
 		return "—"
 	}
 	return formatRate(bps)
+}
+
+// bandwidthTab reads tester state and RAM history only; it never touches the
+// network or the ring file, so SSE re-renders stay cheap.
+func (p *Provider) bandwidthTab() (demo.Section, string) {
+	st := p.speedStatus()
+	return bandwidthSection(st, p.store.ProviderSpeedHistory(st.Providers, bandwidthPoints)), speedNote(st, p.storedSpeed()) + switchNote(st)
+}
+
+// switchNote warns that provider switches are not saved, as with -data-path none.
+func switchNote(s wan.SpeedStatus) string {
+	if s.RunNow == nil || s.SwitchesSaved {
+		return ""
+	}
+	return " · provider switches last until vyview restarts"
+}
+
+// SetSpeedTestProvider switches provider in or out of the scheduled tests.
+func (p *Provider) SetSpeedTestProvider(provider string, on bool) error {
+	var tester *wan.SpeedTester
+	if p.WAN != nil {
+		tester = p.WAN.Speed
+	}
+	err := tester.SetEnabled(provider, on)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, wan.ErrUnknownProvider):
+		return &demo.ActionError{Status: http.StatusNotFound, Message: "That provider is not configured."}
+	case errors.Is(err, wan.ErrSpeedTestsOff):
+		return &demo.ActionError{Status: http.StatusServiceUnavailable, Message: "Speed tests are turned off."}
+	}
+	return &demo.ActionError{Status: http.StatusInternalServerError, Message: "Unable to save the provider switch."}
+}
+
+func (p *Provider) speedStatus() wan.SpeedStatus {
+	if p.WAN == nil {
+		return wan.SpeedStatus{}
+	}
+	return p.WAN.Speed.Status()
+}
+
+// storedSpeed is the newest run in RAM, measured or restored from the ring.
+func (p *Provider) storedSpeed() *ring.SpeedPoint {
+	if pt, ok := p.store.LatestSpeed(); ok {
+		return &pt
+	}
+	return nil
+}
+
+// vitalsFromMemory are the Vitals cards that need no network check; they render
+// with the page while the fragment collects the rest.
+func (p *Provider) vitalsFromMemory(snap collect.InterfaceSnapshot, hasSnap bool) []demo.KPI {
+	down, up := speedKPIs(p.speedStatus(), p.storedSpeed())
+	if !hasSnap {
+		return []demo.KPI{down, up}
+	}
+	wan4, wan6 := wanAddrKPIs(snap)
+	return []demo.KPI{wan4, wan6, down, up}
 }

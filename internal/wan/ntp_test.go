@@ -57,3 +57,14 @@ func TestDescribeClockOffsetUsesChronySign(t *testing.T) {
 		t.Fatalf("frequency = %q", got)
 	}
 }
+
+func TestParseChronySourcesRejectsNaNAndInf(t *testing.T) {
+	raw := "^,*,216.239.35.12,1,10,377,221,NaN,0.0,Inf\n"
+	got := ParseChronySources([]byte(raw))
+	if len(got) != 1 {
+		t.Fatalf("sources = %d, want 1", len(got))
+	}
+	if math.IsNaN(got[0].OffsetMs) || math.IsInf(got[0].ErrorMs, 0) {
+		t.Fatalf("accepted non-finite values: offset=%v error=%v", got[0].OffsetMs, got[0].ErrorMs)
+	}
+}

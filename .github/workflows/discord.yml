@@ -1,0 +1,309 @@
+name: Discord notification (reusable)
+
+# Reusable-only workflow, called from release.yml's `notify` job. Posts one
+# embed per run. The channel is chosen by outcome:
+#   published release -> 1581915864914206840 (rich release embed)
+#   anything else     -> 1583526915036282890 (compact CI embed: failed,
+#                        cancelled or unpublished runs)
+# Without the DISCORD_BOT_KEY secret it warns and posts nothing.
+
+on:
+  workflow_call:
+    inputs:
+      status:
+        description: 'Run result: "success" or anything else (treated as failure)'
+        type: string
+        required: true
+      released:
+        description: 'The publish job ran and succeeded'
+        type: boolean
+        required: false
+        default: false
+      tag:
+        description: 'Release tag, for example v0.1.9'
+        type: string
+        required: true
+      highlights_b64:
+        description: 'Base64-encoded Markdown highlights of the release notes'
+        type: string
+        required: false
+        default: ''
+    secrets:
+      DISCORD_BOT_KEY:
+        description: 'Discord bot token (Authorization: Bot <token>)'
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+  models: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Notify Discord
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}
+          JOB_STATUS: ${{ inputs.status }}
+          RELEASED: ${{ inputs.released }}
+          TAG: ${{ inputs.tag }}
+          HIGHLIGHTS_B64: ${{ inputs.highlights_b64 }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DISCORD_BOT_KEY}" ]; then
+            echo "::warning::DISCORD_BOT_KEY is not set; no Discord notification."
+            exit 0
+          fi
+
+          if [ "${JOB_STATUS}" = "success" ] && [ "${RELEASED}" = "true" ]; then
+            IS_RELEASE=1
+            CHANNEL_ID="1581915864914206840"
+          else
+            IS_RELEASE=0
+            CHANNEL_ID="1583526915036282890"
+          fi
+
+          if [[ "${TAG}" == *-* ]]; then RELEASE_TYPE="Pre-release"; else RELEASE_TYPE="Stable"; fi
+          BUILD_HUMAN=$(date -u +"%B %-d, %Y %-I:%M %p UTC")
+          REPO_URL="https://github.com/${REPO}"
+          NOTES_LINK="[Read changelog](${REPO_URL}/releases/tag/${TAG})"
+          INSTALL_LINK="[View instructions](${REPO_URL}/blob/${TAG}/docs/install.md)"
+          REPO_LINK="[Repository](${REPO_URL})"
+          INSTALL_CMD="\`\`\`"$'\n'"curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sudo bash -s -- --version ${TAG}"$'\n'"\`\`\`"
+
+          if [ "${IS_RELEASE}" = "1" ]; then
+            HIGHLIGHTS=$(printf '%s' "${HIGHLIGHTS_B64}" | base64 -d 2>/dev/null || true)
+            # Discord embed field values are limited to 1024 characters;
+            # truncate by Unicode characters, not bytes.
+            HIGHLIGHTS=$(printf '%s' "${HIGHLIGHTS}" | python3 -c '
+          import sys
+          text = sys.stdin.read().strip()
+          sys.stdout.write(text[:1023] + "…" if len(text) > 1024 else text)
+          ')
+            [ -n "${HIGHLIGHTS}" ] || HIGHLIGHTS="_See the full release notes for highlights._"
+            if [ "${RELEASE_TYPE}" = "Pre-release" ]; then
+              TITLE="📦 New vyview Pre-release"
+            else
+              TITLE="📦 New vyview Release"
+            fi
+            PAYLOAD=$(jq -n \
+              --arg title   "${TITLE}" \
+              --arg version "${TAG}" \
+              --arg release "${RELEASE_TYPE}" \
+              --arg summary "${HIGHLIGHTS}" \
+              --arg install_cmd "${INSTALL_CMD}" \
+              --arg notes   "${NOTES_LINK}" \
+              --arg install "${INSTALL_LINK}" \
+              --arg repo    "${REPO_LINK}" \
+              --arg footer  "${BUILD_HUMAN}" \
+              '{
+                embeds: [{
+                  title: $title,
+                  color: 5763719,
+                  fields: [
+                    { name: "Version:", value: $version, inline: true },
+                    { name: "Branch:",  value: "main",   inline: true },
+                    { name: "Release:", value: $release, inline: true },
+                    { name: "Highlights:", value: $summary, inline: false },
+                    { name: "Install or upgrade on VyOS:", value: $install_cmd, inline: false },
+                    { name: "📝 Release notes:", value: $notes,   inline: true },
+                    { name: "🛠️ Install guide:", value: $install, inline: true },
+                    { name: "🐙 Source code:",  value: $repo,    inline: true }
+                  ],
+                  footer: { text: $footer }
+                }]
+              }')
+          else
+            if [ "${JOB_STATUS}" = "success" ]; then
+              TITLE="✅ vyview Release Run Succeeded (not published)"
+              COLOR=5793266
+              STATUS_TEXT="Succeeded (not published)"
+            else
+              TITLE="❌ vyview Release Failed"
+              COLOR=15548997
+              STATUS_TEXT="Failed"
+            fi
+            PAYLOAD=$(TITLE="${TITLE}" COLOR="${COLOR}" STATUS_TEXT="${STATUS_TEXT}" \
+              RELEASE_TYPE="${RELEASE_TYPE}" BUILD_HUMAN="${BUILD_HUMAN}" \
+              python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.request
+
+          token = os.environ.get("GITHUB_TOKEN", "")
+          repo = os.environ["REPO"]
+          run_id = os.environ["RUN_ID"]
+          run_number = os.environ["RUN_NUMBER"]
+          run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
+          job_status = os.environ["JOB_STATUS"]
+
+          def trunc(text: str, limit: int = 1024) -> str:
+              return text[: limit - 1] + "…" if len(text) > limit else text
+
+          class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None and new_req.host != req.host:
+                      new_req.remove_header("Authorization")
+                      new_req.unredirected_hdrs.pop("Authorization", None)
+                  return new_req
+
+          opener = urllib.request.build_opener(NoAuthRedirectHandler())
+
+          def gh_get(url: str, accept: str = "application/vnd.github+json") -> bytes:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": accept,
+                      "User-Agent": "vyview-ci-notify",
+                  },
+              )
+              with opener.open(req, timeout=20) as resp:
+                  return resp.read()
+
+          def extract_error_excerpt(raw_log: str, limit: int = 3000) -> str:
+              lines = [re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\s?", "", ln) for ln in raw_log.splitlines()]
+              hit_re = re.compile(r"(##\[error\]|::error::|\bFAIL\b|\bFAILED\b|\berror\b|panic:|exit code [1-9])", re.I)
+              picked = []
+              seen = set()
+              for idx, ln in enumerate(lines):
+                  if hit_re.search(ln):
+                      for j in range(max(0, idx - 1), min(len(lines), idx + 3)):
+                          if j not in seen and lines[j].strip():
+                              seen.add(j)
+                              picked.append(lines[j])
+              if not picked:
+                  picked = [ln for ln in lines[-40:] if ln.strip()]
+              return "\n".join(picked[-80:])[-limit:]
+
+          def ai_summarize(context_text: str) -> str:
+              if not token or not context_text.strip():
+                  return ""
+              body = json.dumps({
+                  "model": "openai/gpt-4o-mini",
+                  "temperature": 0.2,
+                  "max_tokens": 260,
+                  "messages": [
+                      {
+                          "role": "system",
+                          "content": (
+                              "You summarize CI release build failures for a Discord alert. "
+                              "Reply with 2 to 5 concise bullet points explaining the concrete root causes "
+                              "(file, command, or error message). Plain Discord markdown only, no preamble, max 850 characters."
+                          ),
+                      },
+                      {"role": "user", "content": context_text[:12000]},
+                  ],
+              }).encode("utf-8")
+              req = urllib.request.Request(
+                  "https://models.github.ai/inference/chat/completions",
+                  data=body,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                      "Accept": "application/vnd.github+json",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  return (data.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+              except Exception:
+                  return ""
+
+          failed_lines = []
+          ai_summary = ""
+          if job_status != "success" and token:
+              try:
+                  jobs = json.loads(
+                      gh_get(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").decode("utf-8")
+                  ).get("jobs", [])
+              except Exception:
+                  jobs = []
+              log_sections = []
+              for job in jobs:
+                  name = job.get("name", "")
+                  if "Discord" in name:
+                      continue
+                  conclusion = job.get("conclusion")
+                  if conclusion in ("failure", "timed_out", "cancelled"):
+                      url = job.get("html_url") or run_url
+                      failed_steps = [
+                          s.get("name", "")
+                          for s in job.get("steps", [])
+                          if s.get("conclusion") in ("failure", "timed_out")
+                      ]
+                      reason = ", ".join(s for s in failed_steps if s) or conclusion
+                      failed_lines.append(f"• [{name}]({url}): {reason}")
+                      job_id = job.get("id")
+                      if job_id and len(log_sections) < 4:
+                          try:
+                              raw_log = gh_get(
+                                  f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs",
+                                  accept="*/*",
+                              ).decode("utf-8", errors="replace")
+                              excerpt = extract_error_excerpt(raw_log)
+                              if excerpt:
+                                  log_sections.append(f"=== Job: {name} (step: {reason}) ===\n{excerpt}")
+                          except Exception:
+                              pass
+              if log_sections:
+                  ai_summary = ai_summarize("\n\n".join(log_sections))
+
+          fields = [
+              {"name": "Version", "value": os.environ["TAG"], "inline": True},
+              {"name": "Branch", "value": "main", "inline": True},
+              {"name": "Release", "value": os.environ["RELEASE_TYPE"], "inline": True},
+              {"name": "Status", "value": os.environ["STATUS_TEXT"], "inline": False},
+          ]
+          if failed_lines:
+              fields.append({
+                  "name": "Failed jobs",
+                  "value": trunc("\n".join(failed_lines)),
+                  "inline": False,
+              })
+          if ai_summary:
+              fields.append({
+                  "name": "AI failure summary",
+                  "value": trunc(ai_summary),
+                  "inline": False,
+              })
+          fields.append({
+              "name": "Run",
+              "value": f"[#{run_number}]({run_url})",
+              "inline": False,
+          })
+
+          payload = {
+              "embeds": [{
+                  "title": os.environ["TITLE"],
+                  "color": int(os.environ["COLOR"]),
+                  "fields": fields,
+                  "footer": {"text": os.environ["BUILD_HUMAN"]},
+              }]
+          }
+          print(json.dumps(payload))
+          PY
+            )
+          fi
+
+          HTTP_CODE=$(curl --proto '=https' --tlsv1.2 -sS -o /tmp/discord-resp.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bot ${DISCORD_BOT_KEY}" \
+            -H "User-Agent: DiscordBot (https://github.com/hw-offload/vyview, 1.0)" \
+            -H "Content-Type: application/json" \
+            -d "${PAYLOAD}" \
+            "https://discord.com/api/v10/channels/${CHANNEL_ID}/messages")
+          if [[ "${HTTP_CODE}" -lt 200 || "${HTTP_CODE}" -ge 300 ]]; then
+            echo "Discord API returned HTTP ${HTTP_CODE}:" >&2
+            cat /tmp/discord-resp.txt >&2
+            echo >&2
+            exit 1
+          fi

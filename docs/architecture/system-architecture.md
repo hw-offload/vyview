@@ -2,7 +2,7 @@
 
 > Specifies vyview's runtime topology, Two-Plane Hardware Offload Model, data-gathering pipeline, allowlisted command runner, Datastar/SSE presentation stack, `CGO_ENABLED=0` trade-offs, and Local vs. Remote deployment differences.
 
-> **Status:** Target architecture, not a claim that every component below is present in the current binary. The prototype currently has `demo`, `live`, and `probe` modes, uses `html/template` with a custom SSE transport, and does not include Datastar or MCP. See the [roadmap](../roadmap.md) for implementation status and open design decisions.
+> **Status:** Target architecture, not a claim that every component below is present in the current binary. The prototype has `live`, `probe`, and `podman-export` modes, uses `html/template` with a custom SSE transport, and does not include Datastar or MCP. See the [roadmap](../roadmap.md) for implementation status and open design decisions.
 
 ---
 
@@ -13,6 +13,7 @@ vyview is architected first for **on-router execution** on embedded ARM64 (`NXP 
 ### Target Files on the Router
 1. **`/usr/bin/vyview`** — Target package path for a static Go binary (`CGO_ENABLED=0`) containing the collectors, storage engine, SSE hub, HTTP handler, optional MCP interface, and embedded frontend assets. The current installer instead installs the prototype binary at `/usr/local/bin/vyview`; TLS is terminated by VyOS's Nginx reverse proxy.
 2. **`/usr/lib/live/mount/persistence/vyview/vyview.ring`** *(auto-detects `/lib/live/mount/persistence/vyview/` on older VyOS; configurable via `--data-path`)* — Single pre-allocated, 4 KiB page-aligned multi-ring binary datastore sitting directly on the underlying physical persistence disk outside OverlayFS and `/config` (see [Storage Format](storage-format.md)).
+3. **`settings.json`** *(planned, same directory as `vyview.ring`)* — Small per-user display-preferences file, kept separate from the ring so history resets and ring format changes leave it intact (see [Storage Format §8](storage-format.md#8-preferences-file-settingsjson)).
 
 ### Least-Privilege Process Split
 The same single binary runs as three hardened systemd units:
@@ -20,7 +21,7 @@ The same single binary runs as three hardened systemd units:
 | Unit | Command | Privileges | Responsibilities |
 | --- | --- | --- | --- |
 | `vyview.service` | Installer: `/usr/local/bin/vyview -mode live -unix /run/vyview-web/web.sock` | Empty capability set; `NoNewPrivileges=yes`, `ProtectSystem=strict` | Current prototype: live collectors, `vyview.ring`, template UI with custom SSE, reverse-proxy HTTP serving, and `/metrics`. Advanced offload reconciliation and Datastar/MCP remain target scope. |
-| `vyview-probe.service` | Installer: `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | Runs as root with bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH`; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` | Current probe helper exposes the implemented RPCs in `internal/probe`; broader hardware and dataplane collectors listed below are target scope and require platform validation. Cannot reach `/run/podman` (`InaccessiblePaths`). |
+| `vyview-probe.service` | Installer: `/usr/local/bin/vyview -mode probe -probe-sock /run/vyview/probe.sock` | Runs as root with bounding set `CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_NET_RAW`; `RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6`; an nftables egress guard on the unit's cgroup admits only ICMP/ICMPv6 echo requests; `/v1/ping` targets only the default gateways and `1.1.1.1` | Current probe helper exposes the implemented RPCs in `internal/probe`; broader hardware and dataplane collectors listed below are target scope and require platform validation. Cannot reach `/run/podman` (`InaccessiblePaths`). |
 | `vyview-podman.service` | Installer: `/usr/local/bin/vyview -mode podman-export -podman-state /run/vyview-podman/state.json` | Runs as root with an empty capability set; `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX` | The only unit that opens `/run/podman/podman.sock`, which grants full control of Podman. It accepts no requests: every `10 s` it sends the fixed `GET` list and atomically writes the snapshot the probe serves. |
 
 ---
@@ -71,7 +72,7 @@ Plane B (Kernel / CPU)
 | IPsec SAs & crypto offload | `vishvananda/netlink` (`XfrmStateList`) + `/proc/net/xfrm_stat` + CAAM | `NETLINK_XFRM` + `/proc/net/xfrm_stat` + `/proc/crypto` & CAAM job counters | `vyview-probe` | `10 s` |
 | NIC link modes, FMan MAC stats, SFP+ DOM | `mdlayher/ethtool` (+ ioctl fallback) | `ETHTOOL_GSTATS` (incl. DPAA/FMan MAC & RX FIFO overflows), `GLINKMODES`, SFF-8472/8636 EEPROM | `vyview-probe` (EEPROM) | `1–5 s` MAC/FIFO, `300 s` DOM (slow I2C) |
 | systemd units & VRRP HA state | `godbus/dbus/v5` | System D-Bus read-only `ListUnits`; passive keepalived D-Bus/notify sources where available, VIP presence via netlink; otherwise state is unavailable | `vyview.service` | `30 s` (units); event-driven state when supported |
-| Built-in latency & DNS probes | Go `net` + `x/net/icmp` | Unprivileged ICMP datagram sockets (`ping_group_range`) & UDP/DNS, hard rate-limited (`≤ 1 probe/target/10 s`, max `8` targets) | `vyview-web` | `10 s` RTT, `60 s` DNS |
+| Built-in latency & DNS probes | Go `net` + `x/net/icmp` | Unprivileged ICMP datagram sockets when `ping_group_range` admits vyview, otherwise raw ICMP through `vyview-probe` (`GET /v1/ping`); UDP/DNS; hard rate-limited (`≤ 1 probe/target/10 s`, max `8` targets) | `vyview-web` | `10 s` RTT, `60 s` DNS |
 | Acceleration (ASK2, VPP, AF_XDP, CAAM/QAT) | `mdlayher/genetlink` (`ynl --family ask`) + VPP stats + `XDP_STATISTICS` | **Prefer ASK2 Generic Netlink (`ynl --family ask` / `show offload flow`) over unstable `fe_flow` debugfs** (debugfs kept only as guarded legacy fallback); QMan/BMan, `wgfp_rx`, CAAM/QAT, AF_XDP ZC, L2/TSN protocol detection | `vyview-probe` | `5 s` (hidden when absent) |
 | OT time & ring telemetry (PTP / MRP) | `bridge mrp` netlink + `pmc` / `phc2sys` | Event-driven MRP ring transitions (`< 2 s` UI target, `100%` capture); PTP clock offset & sync state | `vyview-web` | Event-driven (MRP), `1 s` (PTP) |
 | Direct `/proc`, `/sys`, and `sock_diag` | Go stdlib (pooled `[]byte` buffers) + `NETLINK_SOCK_DIAG` | `/proc/{stat,loadavg,meminfo,softirqs,interrupts,diskstats,cmdline,modules,pressure/*}`, `/proc/net/{softnet_stat,xfrm_stat}`, `/proc/<pid>/stat\|status` (no `ps`), `NETLINK_SOCK_DIAG` (no `ss`), `/run/utmp` / `sshd` journal (no `w`), `/sys/class/hwmon/*` (TMP431), **`/sys/block/mmcblk*/device/{life_time,pre_eol_info}`** (no `mmc-utils`) | `vyview-web` | `200 ms` CPU/softirq, `1 s`–`1 h` thermals/mem/eMMC |
@@ -84,7 +85,7 @@ Every local socket's reachability, last success timestamp, and error count are s
 | --- | --- | --- | --- |
 | **Kea DHCPv4 / DHCPv6** | `/run/kea/dhcp4-ctrl.sock`, `dhcp6-ctrl.sock` (JSON) | `lease4-get-all`, `lease6-get-all`, `stat-lease4-get`, `statistic-get-all` | `30 s` |
 | **strongSwan IPsec** | `/run/charon.vici` (pure-Go VICI client) | `list-sas` only (no initiate/terminate) | `10 s` |
-| **Podman containers** (`set container`) | `vyview-podman` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) → `/run/vyview-podman/state.json` → `vyview-probe` | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, `/containers/{hex-id}/json`, and `/containers/{hex-id}/logs?stdout=true&stderr=true&tail=100&timestamps=true`. Only selected runtime fields are written (mount destinations without host paths, isolation settings, the last 100 log lines); no start/stop/exec. The probe reports a missing snapshot or one older than `30 s` as unavailable. | Snapshot every `10 s`; web cache `10 s` |
+| **Podman containers** (`set container`) | `vyview-podman` → `/run/podman/podman.sock` (HTTP-over-UNIX, `GET` only) → `/run/vyview-podman/state.json` → `vyview-probe` | Under `/v4.0.0/libpod`: `/containers/json?all=true`, `/info`, `/networks/json`, `/containers/stats?stream=false&all=true`, `/containers/{hex-id}/json`, and `/containers/{hex-id}/logs?stdout=true&stderr=true&tail=100&timestamps=true`. Only selected runtime fields are written (mount destinations without host paths, isolation settings, the last 100 log lines); no start/stop/exec. The connection is reused between snapshots and dropped after the first one and whenever `/etc/containers/storage.conf` changes: Podman reads that file only at startup, and VyOS writes it after `podman.service` has started. The probe reports a missing snapshot or one older than `30 s` as unavailable. | Snapshot every `10 s`; web cache `10 s` |
 | **Suricata** *(optional)* | `eve.json` stats tail or UNIX socket | `dump-counters` (verdict summaries only) | `10 s` |
 
 ### 3.3 Allowlisted Read-Only Executables (No Shell)
@@ -180,7 +181,7 @@ Run `go test ./internal/smooth` and `go test ./internal/smooth -run '^$' -bench 
 | --- | --- |
 | `/usr/local/bin/vyview` (`vyview.service` + `vyview-probe.service`; installer path) | Go compiler, `govulncheck`, fuzzers |
 | `/usr/lib/live/mount/persistence/vyview/vyview.ring` (`--data-path`) | Node.js, npm, UnoCSS CLI, ECharts modular bundler |
-| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Carbon SVG subsetter & asset-license checks |
+| `/run/vyview/` (`tmpfs`: `probe.sock`) and `/run/vyview-web/` (`web.sock`) | Icon sprite builder (SVG validation, provenance) & asset-license checks |
 | Existing VyOS/Linux interfaces (netlink, `/proc`, `/sys`, FRR, Kea, VICI, Podman, `journalctl`) | Playwright + `axe-core`, `.deb` packager, CycloneDX SBOM |
 
 *Explicitly never on the router:* Node.js, SQLite, PostgreSQL, InfluxDB, ClickHouse, Grafana, custom Python web servers, `/bin/sh` execution, CDN links, or external font services.

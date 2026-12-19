@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func recordsByName(p Page) map[string]Record {
@@ -159,10 +159,13 @@ func TestContainersRouteAndNavigation(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /containers: %d", rec.Code)
 	}
-	for _, text := range []string{"Container map", `class="cmap"`, "pod-services", "homeassistant", "Exited (1)", `href="#icon-container"`, `aria-current="page"><span class="nav-label">containers</span>`} {
+	for _, text := range []string{"Container map", `class="cmap"`, "pod-services", "homeassistant", "Exited (1)", `href="#icon-container"`, `title="container"  class="nav-active" aria-current="page"`} {
 		if !strings.Contains(body, text) {
 			t.Errorf("/containers is missing %q", text)
 		}
+	}
+	if strings.Contains(body, `aria-label="containers"`) {
+		t.Error("the container root must be the Containers view, not a parent of it")
 	}
 	for _, verb := range []string{"Start", "Stop", "Restart", "Remove", "exec"} {
 		if strings.Contains(body, ">"+verb+"<") || strings.Contains(body, `"`+verb+`"`) {

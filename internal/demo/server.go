@@ -2,6 +2,7 @@ package demo
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -13,24 +14,36 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
-	"maps"
+	"mime"
 	"net/http"
 	"net/url"
-	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/aidiag"
-	"github.com/mihakralj/vyview/internal/auth"
+	"github.com/hw-offload/vyview/internal/aidiag"
+	"github.com/hw-offload/vyview/internal/auth"
+	vyexec "github.com/hw-offload/vyview/internal/exec"
+	"github.com/hw-offload/vyview/internal/logs"
+	"github.com/hw-offload/vyview/internal/release"
 )
 
 //go:embed templates/*.html assets/*
 var files embed.FS
 
 var (
-	assetVersion string
-	assetETags   map[string]string
+	assetVersion   string
+	assetETags     map[string]string
+	validMetricPat = regexp.MustCompile(`^[A-Za-z0-9:._-]{1,64}$`)
+)
+
+const (
+	maxSSEConnections = 64
+	maxSSERatePerMin  = 10
+	sseWriteDeadline  = 10 * time.Second
 )
 
 func init() {
@@ -42,11 +55,11 @@ func init() {
 	bundle := sha256.New()
 	_ = fs.WalkDir(assetsFS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort ETag walk over embedded assets
 		}
 		data, err := fs.ReadFile(assetsFS, p)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // skip unreadable embedded entry
 		}
 		sum := sha256.Sum256(data)
 		assetETags[p] = `"` + hex.EncodeToString(sum[:8]) + `"`
@@ -57,11 +70,33 @@ func init() {
 	assetVersion = hex.EncodeToString(bundle.Sum(nil)[:6])
 }
 
-func Handler() (http.Handler, error) {
-	return HandlerWithProvider(Fixtures{})
+// Options configures chrome that describes the vyview build, not router data.
+type Options struct {
+	// Release reports the running build and the newest published release.
+	// Nil shows release.Version without update information.
+	Release func() release.Status
+	// AIAccounts holds OAuth account sign-ins for AI Diagnostics. Nil leaves
+	// account sign-in unavailable.
+	AIAccounts *aidiag.Accounts
 }
 
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
+	return HandlerWithOptions(provider, Options{})
+}
+
+func HandlerWithOptions(provider Provider, opts Options) (http.Handler, error) {
+	return newHandler(provider, opts, func(raw string) (string, ShellMeta, error) {
+		if raw != "" {
+			return "", ShellMeta{}, errors.New("scenarios are not supported")
+		}
+		return "", ShellMeta{Live: true}, nil
+	})
+}
+
+func newHandler(provider Provider, opts Options, selectScenario func(string) (string, ShellMeta, error)) (http.Handler, error) {
+	if provider == nil {
+		return nil, errors.New("dashboard requires a snapshot provider")
+	}
 	catalog := loadCatalog(provider)
 	tmpl, err := template.ParseFS(files, "templates/*.html")
 	if err != nil {
@@ -95,36 +130,46 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		// body is rendered by Go html/template
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 		_, _ = w.Write(body)
 	}
 	providerError := func(w http.ResponseWriter, r *http.Request, err error) {
+		w.Header().Set("Cache-Control", "no-store")
 		if errors.Is(err, ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		log.Printf("read snapshot for %s: %v", r.URL.Path, err)
+		log.Printf("read snapshot for %q: %v", strings.NewReplacer("\r", "", "\n", "").Replace(r.URL.Path), err) //nolint:gosec // G706: path newlines stripped and quoted with %q
 		http.Error(w, "Unable to read snapshot", http.StatusServiceUnavailable)
 	}
 
-	shellMeta := func(ctx context.Context) ShellMeta {
-		var meta ShellMeta
-		if mp, ok := provider.(MetaProvider); ok {
+	shellMeta := func(ctx context.Context, meta ShellMeta) ShellMeta {
+		if mp, ok := provider.(MetaProvider); ok && meta.Live {
 			meta = mp.Meta(ctx)
+			meta.Live = true
 		}
 		meta.User = auth.UserFromContext(ctx)
 		meta.LogoutCSRF = auth.CSRFFromContext(ctx)
+		if opts.Release != nil {
+			meta.Release = opts.Release()
+		}
 		return meta
 	}
 
 	buildView := func(ctx context.Context, reqPath string, q url.Values) (tmplName string, viewData any, badReq string, err error) {
-		meta := shellMeta(ctx)
+		scenario, meta, err := selectScenario(q.Get("scenario"))
+		if err != nil {
+			return "", nil, err.Error(), nil //nolint:nilerr // converted to HTTP 400 badReq message
+		}
+		meta = shellMeta(ctx, meta)
 		if selection := strings.TrimSpace(q.Get("node")); selection != "" {
 			meta.SelectedNode = selection
 			if len(meta.SelectedNode) > 1024 {
 				return "", nil, "configuration path too long", nil
 			}
 			if reqPath != "/config" && reqPath != "/tree" && reqPath != "/search" {
-				expected, _, _ := strings.Cut(inferredNode(reqPath, configFor(meta, q.Get("scenario"))), " ")
+				expected, _, _ := strings.Cut(inferredNode(reqPath, meta.Config), " ")
 				given, _, _ := strings.Cut(meta.SelectedNode, " ")
 				if expected != given {
 					return "", nil, "configuration path does not belong to this view", nil
@@ -145,13 +190,6 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if !meta.Live && (rangeID == "live" || rangeID == "30d" || rangeID == "90d") {
 			return "", nil, "unknown range", nil
 		}
-		scenario := q.Get("scenario")
-		if scenario == "" {
-			scenario = "warning"
-		}
-		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
-			return "", nil, "unknown demo scenario", nil
-		}
 		theme := q.Get("scoutTheme")
 		if theme != "" && theme != "dark" && theme != "light" && theme != "system" {
 			return "", nil, "unknown theme", nil
@@ -162,44 +200,25 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				return "", nil, "", err
 			}
 			view := OverviewView{Overview: data, Shell: shellWithMeta("/", "Overview", scenario, rangeID, theme, meta), EvidenceLinks: make(map[string]string)}
-			view.Ranges = append([]RangeOption(nil), data.Ranges...)
-			for i := range data.Ranges {
-				view.Ranges[i].Href = viewURLMode(meta.Live, "/", scenario, data.Ranges[i].ID, "scoutTheme", theme)
-			}
 			evidence := func(path string, pairs ...string) string {
 				return viewURLMode(meta.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
 			}
 			for _, target := range []string{"/interfaces", "/health", "/system", "/clients", "/internet", "/diagnostics", "/services", "/config", "/logs"} {
 				view.EvidenceLinks[target] = evidence(target)
 			}
+			view.EvidenceLinks["/logs-firewall"] = evidence("/logs", "window", "24h", "sources", "kernel-firewall")
 			for _, link := range data.Links {
 				view.EvidenceLinks["iface:"+link.Name] = evidence("/interfaces/" + url.PathEscape(link.Name))
 			}
 			for _, host := range data.Talkers {
 				view.EvidenceLinks["host:"+host.ID] = evidence("/clients", "tab", "talkers", "sel", host.ID) + "#details"
 			}
-			for _, event := range data.Events {
-				// Overview curates the last day's journal regardless of the chart range.
-				eventRange := rangeID
-				if meta.Live {
-					eventRange = "24h"
-				}
-				view.EvidenceLinks["event:"+event.ID] = viewURLMode(meta.Live, "/logs", scenario, eventRange, "tab", "events", "sel", event.ID, "scoutTheme", theme) + "#details"
+			for _, port := range data.Ports {
+				view.EvidenceLinks["iface:"+port.Name] = evidence("/interfaces/" + url.PathEscape(port.Name))
 			}
-			links := make(map[string]string)
-			for _, branch := range branchChildren(configFor(meta, scenario)) {
-				links[branch.Name] = evidence("/config", "node", branch.Name)
-			}
-			for _, item := range view.Shell.Rail {
-				if item.TreeRoot {
-					links[item.Title] = item.Href
-				}
-			}
-			for _, name := range slices.Sorted(maps.Keys(links)) {
-				if data.RootDetails[name] != "" {
-					view.Roots = append(view.Roots, NavItem{Title: name, Href: links[name]})
-				}
-			}
+			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
+			view.Health = resolveVitalLinks([]VitalGroup{{Vitals: data.Health}}, meta.HiddenPaths, evidence, view.EvidenceLinks)[0].Vitals
+			view.Attention = attentionItems(view.Health, view.Clusters)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {
@@ -219,6 +238,12 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		var page Page
 		if reqPath == "/config" && shared.Node != "" {
 			page, err = scopedConfigPage(shared, meta)
+		} else if lp, ok := provider.(LogsProvider); ok && reqPath == "/logs" && q.Get("tab") != "events" {
+			scope, msg := parseLogScope(q)
+			if msg != "" {
+				return "", nil, msg, nil
+			}
+			page, err = lp.LogsPage(ctx, scope, scenario)
 		} else {
 			page, err = provider.Page(ctx, reqPath, rangeID, scenario)
 		}
@@ -226,10 +251,6 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return "", nil, "", err
 		}
 		page.Path = reqPath
-		if _, fixture := provider.(Fixtures); fixture && reqPath == "/logs" && scenario != "unavailable" {
-			page.Sections[1].Columns = []string{"Timestamp", "Object", "Detail"}
-			page.Sections[1].Records = TimelineRecords(fixtureOverviewEvents())
-		}
 		if sort := q.Get("sort"); sort != "" && sort != "name" && sort != "status" {
 			return "", nil, "unknown sort", nil
 		}
@@ -239,9 +260,6 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return "", nil, "", err
 		}
 		data.CLI = cliEquivalent(data, catalog(), q)
-		if data.CLI.ScopeKey == "priority" {
-			data.Chart = nil // The unfiltered volume histogram does not describe this selection.
-		}
 		return "page.html", data, "", nil
 	}
 
@@ -251,15 +269,17 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return source.DiagnosticContext(ctx)
 		}
 		return aidiag.Snapshot{}, errors.New("provider does not supply diagnostic context")
-	})
+	}, opts.AIAccounts)
 	if err != nil {
 		return nil, err
 	}
 	mux.Handle("GET /api/ai/", aiHandler)
 	mux.Handle("POST /api/ai/", aiHandler)
+	mux.HandleFunc("POST "+SpeedTestRunPath, handleSpeedTestRun(provider))
+	mux.HandleFunc("POST "+SpeedTestProvidersPath, handleSpeedTestSwitch(provider))
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
-		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/assets/")
+		rel := strings.TrimPrefix(r.URL.Path, "/assets/")
 		if etag, ok := assetETags[rel]; ok {
 			w.Header().Set("ETag", etag)
 			if strings.HasPrefix(rel, "fonts/") || r.URL.Query().Get("v") != "" {
@@ -287,7 +307,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if rangeID == "" {
 			rangeID = "live"
 		}
-		if metric == "" || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+		if !validMetricPat.MatchString(metric) || (rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid series parameters", http.StatusBadRequest)
 			return
 		}
@@ -307,12 +328,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
-		scenario := r.URL.Query().Get("scenario")
-		if scenario == "" {
-			scenario = "warning"
-		}
-		if scenario != "normal" && scenario != "warning" && scenario != "unavailable" {
-			http.Error(w, "unknown demo scenario", http.StatusBadRequest)
+		scenario, _, err := selectScenario(r.URL.Query().Get("scenario"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		vitals, err := vp.WANVitals(r.Context(), scenario)
@@ -339,8 +357,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		if format == "" {
 			format = "csv"
 		}
-		if metric == "" || (format != "csv" && format != "json") ||
+		if !validMetricPat.MatchString(metric) || (format != "csv" && format != "json") ||
 			(rangeID != "live" && rangeID != "1h" && rangeID != "6h" && rangeID != "24h" && rangeID != "7d" && rangeID != "30d" && rangeID != "90d") {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid export parameters", http.StatusBadRequest)
 			return
 		}
@@ -353,7 +372,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-store")
 		if format == "json" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.json"`, safeName, rangeID))
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+				"filename": fmt.Sprintf("vyview-%s-%s.json", safeName, rangeID),
+			}))
 			_ = json.NewEncoder(w).Encode(data)
 			return
 		}
@@ -367,6 +388,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			Unit   string `json:"unit"`
 			Series []struct {
 				Label string `json:"label"`
+				Unit  string `json:"unit"`
 			} `json:"series"`
 			Timestamps []float64    `json:"timestamps"`
 			Values     [][]*float64 `json:"values"` // null marks a gap
@@ -376,7 +398,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="vyview-%s-%s.csv"`, safeName, rangeID))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+			"filename": fmt.Sprintf("vyview-%s-%s.csv", safeName, rangeID),
+		}))
 		var hdr strings.Builder
 		hdr.WriteString("timestamp_utc")
 		for i, s := range col.Series {
@@ -384,13 +408,15 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if lbl == "" {
 				lbl = fmt.Sprintf("series_%d", i+1)
 			}
-			if col.Unit != "" {
-				lbl += "_" + col.Unit
+			if unit := cmp.Or(s.Unit, col.Unit); unit != "" {
+				lbl += "_" + unit
 			}
 			hdr.WriteByte(',')
 			hdr.WriteString(strings.NewReplacer(",", "_", "\n", "", "\r", "").Replace(lbl))
 		}
 		hdr.WriteByte('\n')
+		// text/csv attachment export
+		// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 		_, _ = w.Write([]byte(hdr.String()))
 		for i, ts := range col.Timestamps {
 			var line strings.Builder
@@ -402,14 +428,71 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 				}
 			}
 			line.WriteByte('\n')
+			// text/csv attachment export
+			// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 			_, _ = w.Write([]byte(line.String()))
 		}
 	})
 
+	sseSlots := make(chan struct{}, maxSSEConnections)
+	var (
+		sseRateMu sync.Mutex
+		sseRates  = map[string][]time.Time{}
+	)
+	allowSSE := func(r *http.Request) bool {
+		key := auth.SessionKeyFromContext(r.Context())
+		if key == "" {
+			return true
+		}
+		now := time.Now()
+		cutoff := now.Add(-time.Minute)
+		sseRateMu.Lock()
+		defer sseRateMu.Unlock()
+		if len(sseRates) > 1024 {
+			for k, ts := range sseRates {
+				if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
+					delete(sseRates, k)
+				}
+			}
+		}
+		kept := sseRates[key][:0]
+		for _, ts := range sseRates[key] {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) >= maxSSERatePerMin {
+			sseRates[key] = kept
+			return false
+		}
+		sseRates[key] = append(kept, now)
+		return true
+	}
+
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		streamer, ok := provider.(StreamProvider)
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if !allowSSE(r) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "too many event streams", http.StatusTooManyRequests)
+			return
+		}
+		select {
+		case sseSlots <- struct{}{}:
+			defer func() { <-sseSlots }()
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "too many active event streams", http.StatusServiceUnavailable)
 			return
 		}
 		q := r.URL.Query()
@@ -418,7 +501,8 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			targetPath = "/"
 		}
 		if !strings.HasPrefix(targetPath, "/") || strings.Contains(targetPath, "..") ||
-			targetPath == "/events" || strings.HasPrefix(targetPath, "/assets/") || targetPath == "/settings" || targetPath == "/search" {
+			targetPath == "/events" || targetPath == "/ai-diagnostics" || strings.HasPrefix(targetPath, "/assets/") || targetPath == "/settings" || targetPath == "/search" {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "invalid event stream path", http.StatusBadRequest)
 			return
 		}
@@ -426,6 +510,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		// Validate initial render before switching to SSE headers.
 		tmplName, viewData, badReq, err := buildView(r.Context(), targetPath, q)
 		if badReq != "" {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, badReq, http.StatusBadRequest)
 			return
 		}
@@ -435,9 +520,10 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", "no-store, no-cache")
 		w.Header().Set("X-Accel-Buffering", "no")
 		rc := http.NewResponseController(w)
+		flushDeadline := func() { _ = rc.SetWriteDeadline(time.Now().Add(sseWriteDeadline)) }
 
 		var lastFragHash [32]byte
 		var hasLastFrag bool
@@ -496,6 +582,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			}
 			lastFragHash = h
 			hasLastFrag = true
+			flushDeadline()
+			// text/event-stream SSE frame
+			// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 			if _, err := fmt.Fprintf(w, "event: patch\ndata: %s\n\n", frag); err != nil {
 				return err
 			}
@@ -515,6 +604,9 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			if err != nil {
 				return err
 			}
+			flushDeadline()
+			// text/event-stream SSE frame
+			// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 			if _, err := fmt.Fprintf(w, "event: tick\ndata: %s\n\n", payload); err != nil {
 				return err
 			}
@@ -551,20 +643,27 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 			case <-r.Context().Done():
 				return
 			case <-keepalive.C:
+				flushDeadline()
 				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 					return
 				}
-				_ = rc.Flush()
-			case <-ticks:
+				if err := rc.Flush(); err != nil {
+					return
+				}
+			case _, ok := <-ticks:
+				if !ok {
+					return
+				}
 				if err := sendTick(); err != nil {
 					return
 				}
 				if time.Since(lastPatch) >= patchInterval {
 					name, data, bad, err := buildView(r.Context(), targetPath, q)
 					if errors.Is(err, ErrNotFound) {
+						scenario, meta, _ := selectScenario(q.Get("scenario")) // validated before streaming
 						name = "page.html"
 						data = PageView{
-							Shell: shellWithMeta(targetPath, "Source unavailable", "", q.Get("range"), q.Get("scoutTheme"), shellMeta(r.Context())),
+							Shell: shellWithMeta(targetPath, "Source unavailable", scenario, q.Get("range"), q.Get("scoutTheme"), shellMeta(r.Context(), meta)),
 							Page: Page{
 								Path: targetPath, Title: "Source unavailable",
 								Description: "This view no longer has current source readings. Available views remain in navigation.",
@@ -579,7 +678,7 @@ func HandlerWithProvider(provider Provider) (http.Handler, error) {
 						}
 						lastPatch = time.Now()
 					} else if err != nil {
-						log.Printf("refresh snapshot for %s: %v", targetPath, err)
+						log.Printf("refresh snapshot for %q: %v", strings.NewReplacer("\r", "", "\n", "").Replace(targetPath), err) //nolint:gosec // G706: path newlines stripped and quoted with %q
 					}
 				}
 			}
@@ -623,4 +722,57 @@ func extractMainInnerHTML(doc []byte) []byte {
 		return nil
 	}
 	return rest[:end]
+}
+
+// parseLogScope validates the /logs window and comma-separated source filter.
+func parseLogScope(q url.Values) (logs.PageQuery, string) {
+	scope := logs.PageQuery{Window: q.Get("window"), Priority: 7, Older: q.Get("older"), Newer: q.Get("newer")}
+	if scope.Window == "" {
+		scope.Window = DefaultLogWindow
+	}
+	if !slices.Contains(logs.Windows, scope.Window) {
+		return scope, "unknown log window"
+	}
+	if p := q.Get("priority"); p != "" {
+		scope.Priority = -1
+		for i, priority := range logs.Priorities {
+			if p == priority.Keyword || p == strconv.Itoa(i) {
+				scope.Priority = i
+				break
+			}
+		}
+		if scope.Priority < 0 {
+			return scope, "invalid log priority"
+		}
+	}
+	if scope.Older != "" && scope.Newer != "" ||
+		scope.Older != "" && !vyexec.IsSafeJournalCursor(scope.Older) ||
+		scope.Newer != "" && !vyexec.IsSafeJournalCursor(scope.Newer) {
+		return scope, "invalid log cursor"
+	}
+	if image := q.Get("image"); image != "" {
+		if _, ok := vyexec.ImageJournalDir(image); !ok {
+			return scope, "invalid image"
+		}
+		scope.Image = image
+	}
+	raw := q.Get("sources")
+	if raw == "" {
+		return scope, ""
+	}
+	for _, name := range strings.Split(raw, ",") {
+		if !vyexec.IsSafeJournalIdentifier(name) {
+			return scope, "invalid log source"
+		}
+		if !slices.Contains(scope.Sources, name) {
+			if len(scope.Sources) == MaxLogSources {
+				return scope, "too many log sources"
+			}
+			scope.Sources = append(scope.Sources, name)
+		}
+	}
+	if slices.Contains(scope.Sources, logs.KernelFirewallSource) && !slices.Contains(scope.Sources, vyexec.KernelIdentifier) && len(scope.Sources) > 1 {
+		return scope, "kernel-firewall combines only with kernel"
+	}
+	return scope, ""
 }

@@ -1,6 +1,6 @@
 # Dashboard Features, Cross-Page Widgets & Mockups
 
-> Covers shared interactive behaviors, live charting (up to `60 fps` when motion is allowed), time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M16`).
+> Covers shared interactive behaviors, live charting (up to `60 fps` when motion is allowed), time-range tier mapping, reusable cross-page widgets, and the visual mockup index (`M1`–`M17`).
 
 ---
 
@@ -8,7 +8,7 @@
 
 The server owns all data and HTML rendering; the browser holds only ephemeral interaction state:
 
-- **Global Search & Command Palette (`Ctrl/Cmd-K`):** Cross-entity search across interfaces, clients, routes, rules, VPN peers, config paths, and VyOS CLI commands (`show interfaces`), with keyboard navigation and `< 50 ms` p95 response target.
+- **Global Search & Command Palette (`Ctrl/Cmd-K`):** Cross-entity search across interfaces, clients, routes, rules, VPN peers, config paths, and VyOS CLI commands (`show interfaces`), with keyboard navigation and `< 50 ms` p95 response target. The palette does not replace the browser's `Ctrl/Cmd-F` find-in-page, which stays native on every page.
 - **Shared Time Range & Comparison:** Preset windows (`5 m`, `1 h`, `24 h`, `7 d`, `30 d`, `90 d`) plus custom absolute `[from, to]`, mirrored in the URL (`?range=24h`). Supports previous-period comparison overlays (`?cmp=1`), shared event annotation markers, synchronized crosshairs (`cursor.sync.key = page`), and brush-to-zoom.
 - **Live & Pause:** Live streaming is enabled by default. Pressing `Space` or clicking Pause sets `$live=false`; the server patches only `#pending` counts while paused and sends one clean snapshot upon resume. A local `1 s` client ticker detects expiry when `age > 2 × cadence`; expired or failed sensor readings are hidden under the [shared availability contract](pages/README.md#common-page-states--error-rules), not retained as current.
 - **Live chart flow (`<vy-chart>` + uPlot):** Advance the visible time window from elapsed time on the browser's animation clock (`requestAnimationFrame`, target `60 fps`), not from sample arrivals. At `5 Hz`, a `200 ms` interval should pass in roughly 12 small advances on a 60 Hz display, not one jump. Use the `250–300 ms` jitter buffer to reveal the line between known samples. Interpolation is visual only: preserve measured timestamps and values for inspection and export, never extend the line past the last measurement, and leave missing intervals as gaps. Rolled-up tiers retain the `avg` line, `max` envelope, and optional anomaly bands.
@@ -63,7 +63,7 @@ Choose a chart from the operator's question and the data's structure, before sty
 - Do not bridge missing samples, turn missing values into zero, or extend a live trace past its latest measurement. UI animation is not new telemetry.
 - Avoid 3D perspective, radar/spider charts, speedometer gauges, rainbow heatmaps, and more than a few overlapping time-series lines. Use small multiples or a ranked view instead.
 - Prefer direct labels when they fit. Otherwise provide a concise legend with matching line style/marker and accessible names. Do not rely on color as the only series or status cue.
-- Use restrained fills and gridlines so they do not obscure marks. A single-series area fill is optional; do not overlap translucent areas in a way that creates ambiguous blended colors.
+- Use solid data-series strokes with very subtle same-hue fills toward zero, including single-series charts and sparklines; mirrored fills close at the centerline. Receive/download is blue above zero, transmit/upload green below. Keep gridlines restrained and area opacity low so overlaps never obscure measured lines.
 - Put units and context in the title, axis, or legend. Numeric labels use tabular figures. A title should tell the operator what is being measured rather than use a generic label such as `Chart`.
 - On touch screens, provide tap-to-inspect behavior and at least `44 × 44 CSS px` targets for chart actions. Reduce category count or switch dense vertical category charts to horizontal bars; stack panels rather than shrinking labels.
 - Keep keyboard interaction, focus visibility, a concise screen-reader summary, and an HTML data alternative for charts whose values are not otherwise available in text.
@@ -97,3 +97,4 @@ All mockup data and ASK2 values are illustrative; public IPs use RFC 5737 / RFC 
 | [M14 — Command Palette](../reference/mockups/m14-palette.png) | Cross-entity query; client hit; state/config evidence; keyboard hints |
 | [M15 — Mobile Layout](../reference/mockups/m15-mobile.png) | Alert banner; three-column KPIs; bottom navigation; range picker; copyable detail |
 | [M16 — Topology](../reference/mockups/m16-topology.png) | Router/offload state; utilization & speed bands; dashed tunnels; LLDP/BGP health |
+| [M17 — AI Diagnostics connection](../reference/mockups/m17-ai-diagnostics-connection.html) | Interactive proposal: connection status, provider eligibility, simulated verification, and model selection |

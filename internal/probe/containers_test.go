@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/containers"
 )
 
 func TestContainersThroughProbe(t *testing.T) {

@@ -29,7 +29,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
@@ -49,20 +49,20 @@ jobs:
           echo "go=$go" >> "$GITHUB_OUTPUT"
           echo "node=$node" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: ${{ steps.tools.outputs.go }}
-          cache-dependency-path: go.sum
+          cache: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ steps.tools.outputs.node }}
-          cache: npm
+          package-manager-cache: false
 
       - name: Install tooling
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npx playwright install --with-deps chromium
+          ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Generated assets match the tag
         run: |
@@ -84,19 +84,37 @@ jobs:
 
       # -buildvcs=false keeps the digest equal to a build of the same tree
       # exported without .git, so releases can be compared with deployments.
+      # VERSION is stamped into the binary and compared with version.json.
       - name: Build release binaries
         run: |
           rm -rf dist
-          GOFLAGS=-buildvcs=false make -o css release-binaries
+          GOFLAGS=-buildvcs=false make -o css release-binaries VERSION="$TAG"
           make sbom
           cp LICENSE NOTICE dist/
-          (cd dist && sha256sum LICENSE NOTICE go-sbom.json npm-sbom.json >> SHA256SUMS && cat SHA256SUMS)
 
-      - uses: actions/attest-build-provenance@v4
+      # version.json is the update feed: the VyOS update-check shape
+      # ([0].version, [0].url, [0].timestamp) plus per-architecture assets.
+      # vyview reads it from releases/latest/download/version.json.
+      - name: Write the update feed and checksums
+        run: |
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          stamp=$(TZ=UTC0 git for-each-ref --format='%(taggerdate:format-local:%Y-%m-%dT%H:%M:%SZ)' "refs/tags/$TAG")
+          [[ -n "$stamp" ]] || stamp=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "refs/tags/$TAG")
+          asset() {
+            jq -n --arg url "$base/download/$TAG/vyview-linux-$1" --arg sha256 "$(sha256sum "dist/vyview-linux-$1" | cut -d' ' -f1)" '{url: $url, sha256: $sha256}'
+          }
+          jq -n --arg version "$TAG" --arg url "$base/tag/$TAG" --arg timestamp "$stamp" \
+            --argjson amd64 "$(asset amd64)" --argjson arm64 "$(asset arm64)" \
+            '[{version: $version, url: $url, timestamp: $timestamp, assets: {"linux-amd64": $amd64, "linux-arm64": $arm64}}]' > dist/version.json
+          jq -e --arg tag "$TAG" '.[0].version == $tag and (.[0].timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' dist/version.json >/dev/null
+          cat dist/version.json
+          (cd dist && sha256sum LICENSE NOTICE go-sbom.json npm-sbom.json version.json >> SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/vyview-linux-*
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release
           path: dist/
@@ -112,12 +130,12 @@ jobs:
           - { arch: arm64, machine: aarch64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
           path: dist
 
-      - name: Serve the fixture demo and fetch a page and an asset
+      - name: Serve the live dashboard and fetch a page and an asset
         working-directory: dist
         env:
           ARCH: ${{ matrix.arch }}
@@ -127,10 +145,13 @@ jobs:
           [[ "$(uname -m)" == "$MACHINE" ]]
           file "vyview-linux-$ARCH" | grep -q 'statically linked'
           chmod +x "vyview-linux-$ARCH"
-          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 & pid=$!
+          reported=$("./vyview-linux-$ARCH" -version)
+          [[ "$reported" == "vyview $TAG" ]] || { echo "::error::-version printed '$reported', want 'vyview $TAG'."; exit 1; }
+          "./vyview-linux-$ARCH" -addr 127.0.0.1:18080 -auth off -data-path none -probe-sock none -speedtest=false -update-url none & pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for _ in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:18080/ 2>/dev/null && break; sleep 1; done
-          curl -fsS -o /dev/null -w "page %{http_code}\n" http://127.0.0.1:18080/
+          curl -fsS -o page.html -w "page %{http_code}\n" http://127.0.0.1:18080/
+          grep -qF ">$TAG</a>" page.html || { echo "::error::The header does not show $TAG."; exit 1; }
           curl -fsS -o /dev/null -w "asset %{http_code}\n" http://127.0.0.1:18080/assets/app.css
 
   publish:
@@ -139,16 +160,18 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      highlights_b64: ${{ steps.highlights.outputs.b64 }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release
           path: dist
@@ -189,9 +212,39 @@ jobs:
             echo '```'
             cat dist/SHA256SUMS
             echo '```'
-            echo "Static, stripped (\`-trimpath -s -w\`) and reproducible with Go $go_version from tag \`$TAG\`: \`GOFLAGS=-buildvcs=false make -o css release-binaries\`."
+            echo "Static, stripped (\`-trimpath -s -w\`) and reproducible with Go $go_version from tag \`$TAG\`: \`GOFLAGS=-buildvcs=false make -o css release-binaries VERSION=$TAG\`."
           } >> body.md
           echo "TITLE=$title" >> "$GITHUB_ENV"
+
+      # The Discord announcement lists the `###` headings of the notes' first
+      # `##` section that has them ("What's new"); without any, it uses the
+      # notes' first paragraph.
+      - name: Extract highlights for the announcement
+        id: highlights
+        run: |
+          python3 - "docs/releases/$TAG.md" > highlights.md <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          lines = path.read_text().splitlines() if path.is_file() else []
+          heads = []
+          for l in lines:
+              if l.startswith("## ") and heads:
+                  break
+              if l.startswith("### "):
+                  heads.append(l[4:].strip())
+          if heads:
+              print("\n".join("• " + h for h in heads))
+          else:
+              para = []
+              for l in lines[1:]:
+                  if l.strip() == "---" or (para and not l.strip()):
+                      break
+                  if l.strip():
+                      para.append(l.strip())
+              print(" ".join(para))
+          PY
+          cat highlights.md
+          echo "b64=$(base64 -w0 highlights.md)" >> "$GITHUB_OUTPUT"
 
       - name: Create the release
         run: |
@@ -205,3 +258,34 @@ jobs:
           gh release download "$TAG" --dir published
           (cd published && sha256sum -c SHA256SUMS)
           gh release view "$TAG" --json url,isDraft,isPrerelease --jq '"\(.url) draft=\(.isDraft) prerelease=\(.isPrerelease)"'
+
+      - name: Check the update feed that running vyview builds poll
+        if: ${{ !contains(env.TAG, '-') }}
+        run: |
+          feed="$GITHUB_SERVER_URL/$GH_REPO/releases/latest/download/version.json"
+          for _ in $(seq 12); do
+            latest=$(curl -fsSL "$feed" | jq -r '.[0].version' || true)
+            [[ "$latest" == "$TAG" ]] && { echo "$feed -> $latest"; exit 0; }
+            sleep 10
+          done
+          echo "::error::$feed reports '${latest:-nothing}', not $TAG."
+          exit 1
+
+  # Published releases go to the release channel; failed, cancelled or
+  # unpublished runs go to the CI channel (see discord.yml).
+  notify:
+    name: Discord notification
+    needs: [build, smoke, publish]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+      actions: read
+      models: read
+    uses: ./.github/workflows/discord.yml
+    with:
+      status: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
+      released: ${{ needs.publish.result == 'success' }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      highlights_b64: ${{ needs.publish.outputs.highlights_b64 }}
+    secrets:
+      DISCORD_BOT_KEY: ${{ secrets.DISCORD_BOT_KEY }}

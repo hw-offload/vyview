@@ -16,7 +16,7 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 | `/internet` | WAN lens: scheduled probes and default-route link measurements. Dedicated `/internet/{subview}` paths for usage, outages, public IP and speed tests are targets. |
 | `/tree?node=…`, `/config?node=…` | Operational views for a path, or its read-only saved configuration. `/config` opens the expandable tree at the root. |
 | `/health` | Health & Alerts + Read-Only Security Check (`?tab=security`) |
-| `/interfaces`, `/interfaces/{name}` | Interfaces 3-layer list & per-interface detail (`?tab=overview\|counters\|optics\|addresses\|queues\|config`) |
+| `/interfaces`, `/interfaces/{name}` | Interface inventory and one detail page per interface, with in-page anchors such as `#counters` |
 | `/clients`, `/clients/{id}`, `/clients/{subview}` *(subviews target)* | Clients (All Devices, `new`, `top`, `usage`) and client/OT asset detail |
 | `/conntrack`, `/nat` | Separate connection-tracking flow and observed NAT-translation views; both are available only when the conntrack source is available |
 | `/routing`, `/routing/{subview}` | Routing summary, per-VRF RIB/FIB (`?vrf=`), static, BGP, OSPF, BFD, PBR |
@@ -40,6 +40,8 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 ### Explicit Non-Data-Plane Exceptions
 - **`/login`, `/logout`** (`GET` / `POST`): Authentication session endpoints protected by CSRF tokens.
 - **`/api/ai/models`, `/api/ai/review`** (`POST`): Authenticated, same-origin JSON AI model discovery and advisory completion. Transient keys/prompts stay out of query strings; no router mutations or command execution. See [AI Diagnostics](../ui/pages/19-ai-diagnostics.md).
+- **`/api/speedtest/run`, `/api/speedtest/providers`** (`POST`): Authenticated, same-origin and CSRF-protected JSON requests that start one configured provider now, or switch one provider's scheduled tests on or off in vyview's `settings.json`. Never touch router configuration. See [Security & MCP §1–1.2](../architecture/security-and-mcp.md#12-speed-test-provider-switches).
+- **`/api/preferences`** (`POST`, planned): Saves the signed-in user's display preferences to vyview's `settings.json`; authenticated, same-origin and CSRF-protected, with size and schema limits. Never touches router configuration. See [Security & MCP §1.1](../architecture/security-and-mcp.md#11-preferences-write-exception).
 - **Opt-in MCP endpoint (target only; not implemented):** Proposed authenticated interface for AI assistant read queries, gated diagnostics, and audit-logged `set → commit-confirm → save` writes (see [Security & MCP Model](../architecture/security-and-mcp.md#5-opt-in-mcp-interface--write-safety-model)).
 
 ---

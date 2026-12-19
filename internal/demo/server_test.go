@@ -2,14 +2,22 @@ package demo
 
 import (
 	"context"
+	"html"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/hw-offload/vyview/internal/release"
 )
 
-type testProvider struct{ Fixtures }
+type testProvider struct{ emptyProvider }
+
+func (testProvider) Meta(context.Context) ShellMeta {
+	return ShellMeta{Hostname: "injected-router"}
+}
 
 func TestAIDiagnosticsPage(t *testing.T) {
 	handler, err := Handler()
@@ -49,9 +57,13 @@ func TestInjectedProviderAndRouteCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system?range=7d&scenario=normal", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "7d / normal") {
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system?range=7d", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "7d / </td>") || !strings.Contains(body, "injected-router") {
 		t.Fatalf("provider parameters or snapshot not reflected in response: %d", rec.Code)
+	}
+	if strings.Contains(body, `name="scenario"`) || strings.Contains(body, "Demo data") {
+		t.Fatal("live metadata must not enable fixture chrome or scenario form fields")
 	}
 	handler, err = Handler()
 	if err != nil {
@@ -88,7 +100,7 @@ func TestFixtureRangesAndScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(missing.Points) != 0 || missing.WANAddress != "Unavailable" || missing.KPIs[0].Status != "unknown" {
+	if len(missing.Points) != 0 || missing.WANAddress != "Unavailable" || len(missing.Clusters) != 1 || len(missing.Clusters[0].Vitals) != 1 {
 		t.Fatalf("unavailable scenario should not invent values: %+v", missing)
 	}
 	for _, args := range [][2]string{{"invalid", "normal"}, {"1h", "invalid"}} {
@@ -109,8 +121,8 @@ func TestHTTPDemo(t *testing.T) {
 		contains           string
 	}{
 		{"default overview", "GET", "/", http.StatusOK, "Demo data"},
-		{"selected range", "GET", "/?range=1h&scenario=normal", http.StatusOK, "Peak receive 630"},
-		{"unavailable", "GET", "/?scenario=unavailable", http.StatusOK, "Throughput data unavailable"},
+		{"selected range", "GET", "/?range=1h&scenario=normal", http.StatusOK, "verdict-state\">Healthy"},
+		{"unavailable", "GET", "/?scenario=unavailable", http.StatusOK, "No current fixture sample is available."},
 		{"bad range", "GET", "/?range=unknown", http.StatusBadRequest, "unknown range"},
 		{"bad scenario", "GET", "/?scenario=unknown", http.StatusBadRequest, "unknown demo scenario"},
 		{"missing heatmap sample", "GET", "/system?sel=cpu&sample=core0-99", http.StatusNotFound, ""},
@@ -162,5 +174,100 @@ func TestAssetCachingHeaders(t *testing.T) {
 	handler.ServeHTTP(fontRec, httptest.NewRequest("GET", "/assets/fonts/IBMPlexSans-Regular.woff2", nil))
 	if !strings.Contains(fontRec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("expected immutable Cache-Control for font, got %q", fontRec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestTopbarShowsBuildAndNewerRelease(t *testing.T) {
+	const tag = "https://github.com/hw-offload/vyview/releases/tag/"
+	status := release.Status{Current: "v0.1.6", Latest: "v0.1.7", URL: tag + "v0.1.7", Available: true}
+	handler, err := newHandler(Fixtures{}, Options{Release: func() release.Status { return status }}, fixtureScenario)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topbar := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: got %d", path, rec.Code)
+		}
+		_, rest, _ := strings.Cut(rec.Body.String(), `<header class="topbar">`)
+		bar, _, _ := strings.Cut(rest, "</header>")
+		return html.UnescapeString(bar)
+	}
+	for _, path := range []string{"/", "/interfaces", "/internet"} {
+		bar := topbar(path)
+		for _, want := range []string{
+			`<a class="version-chip" href="` + tag + `v0.1.6"`, `>v0.1.6</a>`,
+			`<a class="update-chip" data-update-available href="` + tag + `v0.1.7" target="_blank" rel="noopener noreferrer"`,
+			`aria-label="vyview v0.1.7 is available; running v0.1.6. Release notes open in a new tab."`,
+			`#icon-update`, `v0.1.7 available`,
+		} {
+			if !strings.Contains(bar, want) {
+				t.Errorf("%s topbar missing %q:\n%s", path, want, bar)
+			}
+		}
+	}
+
+	status = release.Status{Current: "v0.1.7", Latest: "v0.1.7", URL: tag + "v0.1.7"}
+	if bar := topbar("/"); strings.Contains(bar, "data-update-available") || !strings.Contains(bar, `>v0.1.7</a>`) {
+		t.Errorf("up-to-date build shows an update or hides its version:\n%s", bar)
+	}
+
+	status = release.Status{Current: "v0.1.6+tree.07d86b206330", Latest: "v0.1.6", URL: tag + "v0.1.6"}
+	if bar := topbar("/"); !strings.Contains(bar, `<span class="version-chip" title="vyview v0.1.6+tree.07d86b206330`) || strings.Contains(bar, "data-update-available") {
+		t.Errorf("unpublished build must show its version without a release link:\n%s", bar)
+	}
+
+	handler, err = Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bar := topbar("/"); !strings.Contains(bar, `class="version-chip"`) || !strings.Contains(bar, ">"+release.Version+"<") {
+		t.Errorf("default handler omits the running build %q:\n%s", release.Version, bar)
+	}
+}
+
+type fakeExportProvider struct{ Fixtures }
+
+func (fakeExportProvider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+	return map[string]any{"metric": metric, "range": rangeID}, true
+}
+func (fakeExportProvider) LatestTick(context.Context) (any, bool) { return nil, false }
+
+func TestExportRejectsContentDispositionInjection(t *testing.T) {
+	h, err := HandlerWithOptions(fakeExportProvider{}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", `/api/export?metric=iface:eth0%22%3Bfilename=%22evil.exe&format=json`, nil)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe export metric returned %d (Content-Disposition=%q), want 400", rec.Code, rec.Header().Get("Content-Disposition"))
+	}
+}
+
+func TestGroupedPageSortsRecordsInsideGroups(t *testing.T) {
+	page := Page{
+		Path:  "/firewall",
+		Title: "Firewall",
+		Sections: []Section{{
+			ID: "rules", Title: "Rules", Columns: []string{"Action"},
+			Records: []Record{
+				{ID: "r1", Name: "z-rule", Group: "WAN-IN", Status: "ok", Values: []string{"drop"}},
+				{ID: "r2", Name: "a-rule", Group: "WAN-IN", Status: "ok", Values: []string{"accept"}},
+			},
+		}},
+	}
+	v, err := pageView(page, Shell{}, url.Values{"sort": {"name"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.RecordGroups) != 1 || len(v.RecordGroups[0].Records) != 2 {
+		t.Fatalf("unexpected groups: %+v", v.RecordGroups)
+	}
+	if v.RecordGroups[0].Records[0].Name != "a-rule" {
+		t.Fatalf("grouped records not sorted: got %q before %q", v.RecordGroups[0].Records[0].Name, v.RecordGroups[0].Records[1].Name)
 	}
 }

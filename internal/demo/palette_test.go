@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mihakralj/vyview/internal/opmode"
+	"github.com/hw-offload/vyview/internal/opmode"
 )
 
 func TestPaletteInputNeverSubmitsCommand(t *testing.T) {
@@ -57,12 +57,8 @@ func TestPaletteLogAndFamilyScopes(t *testing.T) {
 		{Name: "one", Status: "Error"}, {Name: "two", Status: "Info"}, {Name: "three", Status: "Critical"},
 	}}}, Series: map[string]*Series{"journal": {}}}
 	q := url.Values{"tab": {"journal"}, "priority": {"err"}}
-	filtered := filterCLIPage(page, q)
-	if len(filtered.Sections[0].Records) != 2 || len(page.Sections[0].Records) != 3 {
-		t.Fatal("priority scope should preserve only errors and more urgent entries without mutating snapshot")
-	}
 	cli := opmode.Catalog{Nodes: map[string]opmode.Node{"monitor log priority err": {Run: true}}}
-	view := PageView{Page: filtered, TabID: "journal", Shell: Shell{Live: true, RangeID: "live"}}
+	view := PageView{Page: page, TabID: "journal", Shell: Shell{Live: true, RangeID: "live"}}
 	if result := cliEquivalent(view, cli, q); len(result.Commands) != 1 || result.Commands[0] != "monitor log priority err" {
 		t.Fatal("expected live installed priority equivalence", result)
 	}
@@ -71,7 +67,7 @@ func TestPaletteLogAndFamilyScopes(t *testing.T) {
 		t.Fatal("fixture is not a live log stream")
 	}
 	page = Page{Path: "/routing", Sections: []Section{{ID: "routes", Records: []Record{{Name: "192.0.2.0/24"}, {Name: "2001:db8::/32"}}}}}
-	filtered = filterCLIPage(page, url.Values{"family": {"ipv6"}})
+	filtered := filterCLIPage(page, url.Values{"family": {"ipv6"}})
 	if rows := filtered.Sections[0].Records; len(rows) != 1 || rows[0].Name != "2001:db8::/32" {
 		t.Fatal("incorrect family scope", rows)
 	}

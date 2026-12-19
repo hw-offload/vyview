@@ -59,10 +59,10 @@ func ParseChronySources(raw []byte) []NTPSource {
 		if rx, err := strconv.ParseInt(f[6], 10, 64); err == nil && rx >= 0 && rx != math.MaxUint32 {
 			s.LastRxSec = rx
 		}
-		if v, err := strconv.ParseFloat(f[7], 64); err == nil {
+		if v, err := strconv.ParseFloat(f[7], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			s.OffsetMs = v * 1000
 		}
-		if v, err := strconv.ParseFloat(f[9], 64); err == nil {
+		if v, err := strconv.ParseFloat(f[9], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			s.ErrorMs = v * 1000
 		}
 		out = append(out, s)
@@ -71,7 +71,7 @@ func ParseChronySources(raw []byte) []NTPSource {
 }
 
 // ReachCount is the number of the last eight polls that were answered.
-func ReachCount(reach int) int { return bits.OnesCount8(uint8(reach)) }
+func ReachCount(reach int) int { return bits.OnesCount8(uint8(reach & 0xff)) } //nolint:gosec // G115: NTP reach register is 8-bit mask
 
 // DescribeClockOffset formats chrony's system-time offset, which is positive
 // when the system clock is slow of NTP time.

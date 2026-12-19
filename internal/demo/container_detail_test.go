@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mihakralj/vyview/internal/containers"
-	"github.com/mihakralj/vyview/internal/vyosconfig"
+	"github.com/hw-offload/vyview/internal/containers"
+	"github.com/hw-offload/vyview/internal/vyosconfig"
 )
 
 func sectionByID(p Page, id string) Section {
@@ -158,7 +158,7 @@ func TestContainerDetailRoutes(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET detail: %d", rec.Code)
 	}
-	for _, text := range []string{">Overview<", ">Network<", ">Storage<", ">Security<", ">Config<", ">Logs<", "Health check failed", `aria-current="page"><span class="nav-label">containers</span>`} {
+	for _, text := range []string{">Overview<", ">Network<", ">Storage<", ">Security<", ">Config<", ">Logs<", "Health check failed", `aria-label="Logs" class="nav-active" aria-current="page"`} {
 		if !strings.Contains(body, text) {
 			t.Errorf("detail page is missing %q", text)
 		}

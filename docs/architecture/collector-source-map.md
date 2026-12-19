@@ -19,12 +19,13 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | WireGuard | `ifconfig/wireguard.py` | `wg show all dump`, `wg show <if> latest-handshakes` | WireGuard genetlink `WG_CMD_GET_DEVICE` | `wgctrl` |
 | IPsec SAs/conns | `ipsec.py` → `vyos.ipsec` | `vici.Session()` | strongSwan VICI unix socket `/run/charon.vici` | small VICI client (msgpack-like framing) |
 | DHCP leases | `dhcp.py` → `vyos.kea` | JSON over Kea ctrl socket `/var/run/kea/dhcp{4,6}[-<vrf>]-ctrl-socket` (`lease4-get-all`) | same socket (needs mode 0775 / group access) | `net.Dial("unix")` |
+| DHCP client lease (WAN) | `dhcp.py` (`show dhcp client leases`), `ifconfig/interface.py` | dhclient lease database | `/run/dhclient/dhclient_<if>.leases` (`isc_dhclient_dir`), world-readable; newest `lease {}` block holds `renew` (T1), `rebind`, `expire` in UTC | `os.ReadFile` + parse |
 | VRRP | `ifconfig/vrrp.py` | `kill -SIGRTMIN+2 <pid>` → keepalived writes `/tmp/keepalived.json`, wrapper reads then deletes it; pid in `/run/keepalived/keepalived.pid` | **Preferred:** keepalived D-Bus signals / notify FIFO `/run/keepalived/keepalived_notify_fifo` for state; VIP presence by netlink. If no passive source is available, report state as unavailable rather than asking the daemon to generate a dump. | `godbus`; FIFO reader; netlink |
 | Uptime/load | `uptime.py`, `vyos/utils/system.py` | `/proc/uptime`, `/proc/loadavg` | same | `os.ReadFile` |
 | CPU | `cpu.py`, `utils/cpu.py` | `/proc/cpuinfo`; `lscpu --extended -b --json` | `/proc/stat`, `/proc/cpuinfo`, `/sys/devices/system/cpu` | file parse |
 | Memory | `memory.py`, `utils/memory.py` | `/proc/meminfo` | same, plus `/proc/pressure/*` | file parse |
 | Storage | `storage.py`, `utils/disk.py` | `df -h --output=...` | `statfs(2)` + `/proc/self/mountinfo` | `golang.org/x/sys/unix` |
-| Sensors | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*` | file parse |
+| Sensors | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*`; fan speeds from `/run/fan-pid/floors` when the `fan-pid` service publishes it | file parse |
 | Kernel modules | `kernel_modules.py` | `lsmod` / module data | `/proc/modules`, `/sys/module/*` | file parse |
 | Logged-in users | `show_users.py` | `/var/log/lastlog`, utmp | `/run/utmp` (binary), lastlog | struct decode |
 | Version/image | `vyos/version.py` | `/usr/share/vyos/version.json`; `uname -m` | same file; `unix.Uname` | `encoding/json` |
@@ -35,10 +36,10 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | NTP | `ntp.py` | `chronyc -c ...` | chrony cmdmon via unix socket `/run/chrony/chronyd.sock` (binary protocol, REQ_/RPY_) | native client, else exec `chronyc -c` (`tracking`; `-n -c sources` for the WAN time-source table) |
 | Upstream DNS resolvers | `dns.py` | `rec_control`, config session | `/etc/resolv.conf`; with the recursor, `/run/pdns-recursor/recursor.conf` and its `forward-zones-file` | `os.ReadFile`; liveness by one DNS query per resolver (TCP connect for DoT) |
 | Public IP | none | n/a | HTTPS echo services (ipify, ident.me, SeeIP) over forced `tcp4`/`tcp6` | `net/http`, on demand, cached `1 min` |
-| WAN bandwidth | none | n/a | `netspeed <provider> --format json` from [mihakralj/ookla-cli](https://github.com/mihakralj/ookla-cli); results from stderr instrumentation | allowlisted exec in `internal/exec` (`RunNetspeed`), scheduled only |
+| WAN bandwidth | none | n/a | provider HTTP, WebSocket and TCP protocols (Speedtest.net, Fast.com, Fastly, Cloudflare, M-Lab NDT7, Waveform) | in-process Go providers in `internal/speedtest`, scheduled only, each run after a TCP connect to a provider endpoint confirms internet reachability; no exec |
 | LLDP | `lldp.py` | `lldpcli -f json show neighbors` | lldpd socket `/run/lldpd.socket` (private protobuf-like format) | exec `lldpcli` (no stable direct API) |
 | DNS recursor | `dns.py` | `rec_control get-all` | recursor control socket in its `socket-dir` | native client, else exec |
-| Logs | `log.py` | `journalctl -o json` | journal files / `sd_journal` | exec one `journalctl -f -o json` child (pure-Go reader of journal format is unstable) |
+| Logs | `log.py` | `journalctl -o json` | journal files / `sd_journal` | exec allowlisted `journalctl`: `-o json -n 150 --since` tails with `SYSLOG_IDENTIFIER=` matches, and per-source counts from `-o cat --output-fields=SYSLOG_IDENTIFIER` streamed once per exact `-p` band; archived images are read with `-D <image>/rw/var/log/journal` anchored at their last entry; a long-lived `-f -o json` child is planned (pure-Go reader of journal format is unstable) |
 | SFP DOM | n/a | `ethtool -m` | ethtool netlink `ETHTOOL_MSG_MODULE_EEPROM_GET` | `mdlayher/ethtool` or raw genetlink |
 | PPP/PPPoE stats | `show_ppp_stats` | accel-ppp CLI | accel-ppp CLI TCP/unix socket (`accel-cmd` protocol) | verify; else exec |
 | Hardware accel (QAT/CAAM) | `show_acceleration.py` | `lspci`, QAT debugfs | `/sys/bus/pci/devices`, debugfs files; CAAM via debugfs | file parse |
