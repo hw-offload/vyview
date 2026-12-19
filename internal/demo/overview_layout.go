@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // Overview card IDs name each card in a saved Overview layout
@@ -54,45 +55,50 @@ const (
 // overviewCard is one catalogue entry. Health cards are shown as router
 // health above the grid and never placed on it. Optional cards depend on a
 // feature being configured; the stack says so when they have no reading.
+// page is the card's deep dive (a card that opens one host or interface names
+// the page that lists them); covers lists other pages whose numbers the card
+// already shows, so they need no card of their own.
 type overviewCard struct {
 	id, title, icon, cluster string
 	span                     [2]int
 	health, optional         bool
+	page                     string
+	covers                   []string
 }
 
 // overviewCards lists every card in page order.
 var overviewCards = []overviewCard{
-	{CardWANLink, "WAN link", "icon-internet", ClusterWAN, [2]int{1, 1}, false, false},
-	{CardWANIdentity, "WAN identity", "icon-internet", ClusterWAN, [2]int{2, 1}, false, false},
-	{CardDHCPLease, "DHCP lease", "icon-clock", ClusterWAN, [2]int{1, 1}, false, true},
-	{CardDefaultRoute, "Default route", "icon-routing", ClusterWAN, [2]int{1, 1}, false, false},
-	{CardReachability, "Reachability", "icon-diagnostics", ClusterWAN, [2]int{1, 1}, false, false},
-	{CardWANLoad, "WAN load", "icon-bandwidth", ClusterWAN, [2]int{1, 1}, false, false},
-	{CardSpeedTest, "Speed test", "icon-history", ClusterWAN, [2]int{2, 1}, false, true},
-	{CardErrorsDrops, "Errors & drops", "icon-counters", ClusterLAN, [2]int{1, 1}, false, false},
-	{CardLANHosts, "LAN hosts", "icon-topology", ClusterLAN, [2]int{1, 1}, false, false},
-	{CardTopTalker, "Top talker", "icon-clients", ClusterLAN, [2]int{2, 1}, false, false},
-	{CardOptics, "Optics", "icon-link", ClusterLAN, [2]int{1, 1}, false, true},
-	{CardDNS, "DNS", "icon-tree", ClusterServices, [2]int{1, 1}, false, false},
-	{CardDHCPPools, "DHCP pools", "icon-records", ClusterServices, [2]int{1, 1}, false, true},
-	{CardNTP, "NTP", "icon-clock", ClusterServices, [2]int{1, 1}, false, false},
-	{CardDaemons, "Daemons", "icon-services", ClusterServices, [2]int{1, 1}, false, false},
-	{CardContainers, "Containers", "icon-container", ClusterServices, [2]int{1, 1}, false, true},
-	{CardFirewall, "Firewall", "icon-firewall", ClusterSecurity, [2]int{1, 1}, false, false},
-	{CardFirewallDrops, "Firewall drops", "icon-shield", ClusterSecurity, [2]int{1, 1}, false, false},
-	{CardConntrack, "Conntrack", "icon-connections", ClusterSecurity, [2]int{1, 1}, false, false},
-	{CardOffload, "Offload", "icon-acceleration", ClusterSecurity, [2]int{1, 1}, false, false},
-	{CardFirewallLogs, "Firewall logs", "icon-logs", ClusterSecurity, [2]int{2, 2}, false, false},
-	{CardWireGuard, "WireGuard", "icon-vpn", ClusterTunnels, [2]int{1, 1}, false, true},
-	{CardRoutingPeers, "Routing peers", "icon-routing", ClusterTunnels, [2]int{1, 1}, false, true},
-	{CardQoS, "QoS", "icon-qos", ClusterTunnels, [2]int{1, 1}, false, true},
-	{CardCPU, "CPU", "icon-resources", ClusterSystem, [2]int{1, 1}, true, false},
-	{CardMemory, "Memory", "icon-resources", ClusterSystem, [2]int{1, 1}, false, false},
-	{CardDisk, "Disk", "icon-storage", ClusterSystem, [2]int{1, 1}, false, false},
-	{CardTemperature, "Temperature", "icon-system", ClusterSystem, [2]int{1, 1}, true, false},
-	{CardFans, "Fans", "icon-system", ClusterSystem, [2]int{1, 1}, true, false},
-	{CardPower, "Power", "icon-plug", ClusterSystem, [2]int{1, 1}, true, false},
-	{CardUptime, "Uptime", "icon-history", ClusterSystem, [2]int{1, 1}, false, false},
+	{CardWANLink, "WAN link", "icon-internet", ClusterWAN, [2]int{1, 1}, false, false, "/internet", nil},
+	{CardWANIdentity, "WAN identity", "icon-internet", ClusterWAN, [2]int{2, 1}, false, false, "/internet", nil},
+	{CardDHCPLease, "DHCP lease", "icon-clock", ClusterWAN, [2]int{1, 1}, false, true, "/interfaces", nil},
+	{CardDefaultRoute, "Default route", "icon-routing", ClusterWAN, [2]int{1, 1}, false, false, "/routing", nil},
+	{CardReachability, "Reachability", "icon-diagnostics", ClusterWAN, [2]int{1, 1}, false, false, "/diagnostics", nil},
+	{CardWANLoad, "WAN load", "icon-bandwidth", ClusterWAN, [2]int{1, 1}, false, false, "/internet", nil},
+	{CardSpeedTest, "Speed test", "icon-history", ClusterWAN, [2]int{2, 1}, false, true, "/internet", nil},
+	{CardErrorsDrops, "Errors & drops", "icon-counters", ClusterLAN, [2]int{1, 1}, false, false, "/interfaces", nil},
+	{CardLANHosts, "LAN hosts", "icon-topology", ClusterLAN, [2]int{1, 1}, false, false, "/clients", nil},
+	{CardTopTalker, "Top talker", "icon-clients", ClusterLAN, [2]int{2, 1}, false, false, "/clients", nil},
+	{CardOptics, "Optics", "icon-link", ClusterLAN, [2]int{1, 1}, false, true, "/interfaces", nil},
+	{CardDNS, "DNS", "icon-tree", ClusterServices, [2]int{1, 1}, false, false, "/diagnostics", nil},
+	{CardDHCPPools, "DHCP pools", "icon-records", ClusterServices, [2]int{1, 1}, false, true, "/services", nil},
+	{CardNTP, "NTP", "icon-clock", ClusterServices, [2]int{1, 1}, false, false, "/services", nil},
+	{CardDaemons, "Daemons", "icon-services", ClusterServices, [2]int{1, 1}, false, false, "/services", nil},
+	{CardContainers, "Containers", "icon-container", ClusterServices, [2]int{1, 1}, false, true, ContainersPath, nil},
+	{CardFirewall, "Firewall", "icon-firewall", ClusterSecurity, [2]int{1, 1}, false, false, "/firewall", []string{"/nat"}},
+	{CardFirewallDrops, "Firewall drops", "icon-shield", ClusterSecurity, [2]int{1, 1}, false, false, "/firewall", nil},
+	{CardConntrack, "Conntrack", "icon-connections", ClusterSecurity, [2]int{1, 1}, false, false, "/conntrack", nil},
+	{CardOffload, "Offload", "icon-acceleration", ClusterSecurity, [2]int{1, 1}, false, false, "/dataplane", nil},
+	{CardFirewallLogs, "Firewall logs", "icon-logs", ClusterSecurity, [2]int{2, 2}, false, false, "/logs", nil},
+	{CardWireGuard, "WireGuard", "icon-vpn", ClusterTunnels, [2]int{1, 1}, false, true, "/vpn/wireguard", nil},
+	{CardRoutingPeers, "Routing peers", "icon-routing", ClusterTunnels, [2]int{1, 1}, false, true, "/routing", nil},
+	{CardQoS, "QoS", "icon-qos", ClusterTunnels, [2]int{1, 1}, false, true, "/qos", nil},
+	{CardCPU, "CPU", "icon-resources", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardMemory, "Memory", "icon-resources", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
+	{CardDisk, "Disk", "icon-storage", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
+	{CardTemperature, "Temperature", "icon-system", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardFans, "Fans", "icon-system", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardPower, "Power", "icon-plug", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardUptime, "Uptime", "icon-history", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
 }
 
 func overviewCardEntry(id string) (overviewCard, bool) {
@@ -109,6 +115,30 @@ func OverviewCardIDs() []string {
 	out := make([]string, len(overviewCards))
 	for i, c := range overviewCards {
 		out[i] = c.id
+	}
+	return out
+}
+
+// noOverviewCard lists the pages that deliberately have no Overview card,
+// each with the reason. A page needs its own card when it has its own
+// measured value with a breach rule.
+var noOverviewCard = map[string]string{
+	"/topology": "a structure view; its counts are the LAN hosts and Routing peers cards",
+}
+
+// OverviewCardPage returns the deep-dive page of a card, or "".
+func OverviewCardPage(id string) string {
+	c, _ := overviewCardEntry(id)
+	return c.page
+}
+
+// OverviewCardsFor lists the cards whose deep dive is page or that cover it.
+func OverviewCardsFor(page string) []string {
+	var out []string
+	for _, c := range overviewCards {
+		if c.page == page || slices.Contains(c.covers, page) {
+			out = append(out, c.id)
+		}
 	}
 	return out
 }

@@ -407,7 +407,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 		add(demo.ClusterSecurity, demo.Vital{ID: demo.CardOffload, Title: "Offload", Icon: "icon-acceleration",
 			Value:  fmt.Sprintf("%.0f\u00a0%%", pct),
 			Detail: fmt.Sprintf("%d of %d flows on the fast path", fastPath, ct.Total),
-			Status: "ok", Path: "/conntrack"})
+			Status: "ok", Path: "/dataplane", Fallback: "/conntrack"})
 	}
 	if in.firewallLog != nil {
 		add(demo.ClusterSecurity, *in.firewallLog)
