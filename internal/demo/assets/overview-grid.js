@@ -74,13 +74,13 @@
     const next = { cols: saved.cols, rows: saved.rows, dock: saved.dock, cards: {}, parked: {} }
     const ids = new Set(cards().map(c => c.dataset.id))
     const usable = id => ids.has(id) && !locked(cardOf(id))
-    for (const id of Object.keys(saved.cards).sort()) {
+    for (const id of Object.keys(saved.cards).sort((a, b) => a.localeCompare(b))) {
       if (!ids.has(id)) continue
       if (usable(id)) {
         if (fitsIn(id, saved.cards[id], occupied(null, next.cards), next.cols, next.rows)) next.cards[id] = saved.cards[id]
       } else next.parked[id] = saved.cards[id]
     }
-    for (const id of Object.keys(saved.parked).sort()) {
+    for (const id of Object.keys(saved.parked).sort((a, b) => a.localeCompare(b))) {
       if (!ids.has(id) || id in next.cards) continue
       if (!usable(id)) next.parked[id] = saved.parked[id]
       else if (fitsIn(id, saved.parked[id], occupied(null, next.cards), next.cols, next.rows)) next.cards[id] = saved.parked[id]
