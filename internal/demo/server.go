@@ -78,6 +78,9 @@ type Options struct {
 	// AIAccounts holds OAuth account sign-ins for AI Diagnostics. Nil leaves
 	// account sign-in unavailable.
 	AIAccounts *aidiag.Accounts
+	// Preferences keeps signed-in users' display preferences. Nil answers
+	// preference writes with 404.
+	Preferences PreferenceStore
 }
 
 func HandlerWithProvider(provider Provider) (http.Handler, error) {
@@ -219,6 +222,17 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
 			view.Health = resolveVitalLinks([]VitalGroup{{Vitals: data.Health}}, meta.HiddenPaths, evidence, view.EvidenceLinks)[0].Vitals
 			view.Attention = attentionItems(view.Health, view.Clusters)
+			view.GridStore = "local"
+			var saved *OverviewLayout
+			if user := auth.UserFromContext(ctx); user != "" && opts.Preferences != nil {
+				view.GridStore = "server"
+				if raw := opts.Preferences.UserPref(user, "overview"); raw != nil {
+					if l, err := ParseOverviewLayout(raw); err == nil {
+						saved = &l
+					}
+				}
+			}
+			view.Grid = ArrangeOverviewGrid(view.Clusters, saved)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {
@@ -277,6 +291,9 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	mux.Handle("POST /api/ai/", aiHandler)
 	mux.HandleFunc("POST "+SpeedTestRunPath, handleSpeedTestRun(provider))
 	mux.HandleFunc("POST "+SpeedTestProvidersPath, handleSpeedTestSwitch(provider))
+	mux.HandleFunc("POST "+PreferencesPath, handlePreferences(opts.Preferences, func(r *http.Request) (string, string) {
+		return auth.UserFromContext(r.Context()), auth.SessionKeyFromContext(r.Context())
+	}))
 	assetServer := http.StripPrefix("/assets/", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/assets/")

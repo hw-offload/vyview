@@ -174,6 +174,7 @@ func main() {
 		accounts = aidiag.NewAccounts(cfg)
 		uiOpts.AIAccounts = accounts
 	}
+	uiOpts.Preferences = prefs
 	uiHandler, err := webui.HandlerWithOptions(prov, uiOpts)
 	if err != nil {
 		log.Fatalf("initialize live mode: %v", err)
@@ -260,6 +261,9 @@ func main() {
 		log.Fatal(err)
 	}
 	<-shutdownDone
+	if err := prefs.Flush(); err != nil {
+		log.Printf("flush settings.json: %v", err)
+	}
 	if err := ringStore.FlushStorage(); err != nil {
 		log.Printf("flush vyview.ring: %v", err)
 	}

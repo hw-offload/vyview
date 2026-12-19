@@ -70,36 +70,7 @@ func handleSpeedTestRun(provider Provider) http.HandlerFunc {
 }
 
 func handleSpeedTestSwitch(provider Provider) http.HandlerFunc {
-	var (
-		mu    sync.Mutex
-		rates = map[string][]time.Time{}
-	)
-	const maxSwitchesPerMin = 10
-	allowSwitch := func(key string) bool {
-		now := time.Now()
-		cutoff := now.Add(-time.Minute)
-		mu.Lock()
-		defer mu.Unlock()
-		if len(rates) > 512 {
-			for k, ts := range rates {
-				if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
-					delete(rates, k)
-				}
-			}
-		}
-		kept := rates[key][:0]
-		for _, ts := range rates[key] {
-			if ts.After(cutoff) {
-				kept = append(kept, ts)
-			}
-		}
-		if len(kept) >= maxSwitchesPerMin {
-			rates[key] = kept
-			return false
-		}
-		rates[key] = append(kept, now)
-		return true
-	}
+	allowSwitch := newSessionLimiter(10).allow
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -144,7 +115,7 @@ func handleSpeedTestSwitch(provider Provider) http.HandlerFunc {
 // decodeSpeedTestAction admits one small JSON document from this dashboard
 // into input, answering the refusal itself.
 func decodeSpeedTestAction(w http.ResponseWriter, r *http.Request, input any) bool {
-	if !sameOriginAction(r) {
+	if !sameOriginAction(r, "speedtest") {
 		actionJSON(w, http.StatusForbidden, map[string]string{"error": "Speed-test requests must come from this dashboard."})
 		return false
 	}
@@ -177,14 +148,52 @@ func asRefusal(err error, fallback string) *ActionError {
 	return refusal
 }
 
-// sameOriginAction admits only fetches from this dashboard. The custom header
-// cannot be sent cross-site without a CORS preflight, which vyview never grants.
-func sameOriginAction(r *http.Request) bool {
+// sameOriginAction admits only fetches from this dashboard naming action. The
+// custom header cannot be sent cross-site without a CORS preflight, which
+// vyview never grants.
+func sameOriginAction(r *http.Request, action string) bool {
 	origin, err := url.Parse(r.Header.Get("Origin"))
 	return err == nil && (origin.Scheme == "http" || origin.Scheme == "https") &&
 		strings.EqualFold(origin.Host, r.Host) && origin.User == nil && origin.Path == "" &&
-		origin.RawQuery == "" && origin.Fragment == "" && r.Header.Get("X-Vyview-Action") == "speedtest" &&
+		origin.RawQuery == "" && origin.Fragment == "" && r.Header.Get("X-Vyview-Action") == action &&
 		(r.Header.Get("Sec-Fetch-Site") == "" || r.Header.Get("Sec-Fetch-Site") == "same-origin")
+}
+
+// sessionLimiter admits at most limit actions per session in any minute.
+type sessionLimiter struct {
+	mu    sync.Mutex
+	limit int
+	rates map[string][]time.Time
+}
+
+func newSessionLimiter(maxPerMin int) *sessionLimiter {
+	return &sessionLimiter{limit: maxPerMin, rates: map[string][]time.Time{}}
+}
+
+func (l *sessionLimiter) allow(key string) bool {
+	now := time.Now()
+	cutoff := now.Add(-time.Minute)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.rates) > 512 {
+		for k, ts := range l.rates {
+			if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
+				delete(l.rates, k)
+			}
+		}
+	}
+	kept := l.rates[key][:0]
+	for _, ts := range l.rates[key] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= l.limit {
+		l.rates[key] = kept
+		return false
+	}
+	l.rates[key] = append(kept, now)
+	return true
 }
 
 func actionJSON(w http.ResponseWriter, status int, body map[string]string) {

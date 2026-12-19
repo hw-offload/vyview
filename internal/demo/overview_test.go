@@ -23,13 +23,19 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 			t.Errorf("legacy panels still appear after the vital clusters: %s", marker)
 		}
 	}
-	order := regexp.MustCompile(`<section class="overview-cluster[^"]*" id="cluster-([a-z]+)"`).FindAllStringSubmatch(body, -1)
+	// Without a saved layout the grid follows the clusters: each starts a new row.
 	var ids []string
-	for _, m := range order {
-		ids = append(ids, m[1])
+	for _, m := range regexp.MustCompile(`class="vital vital-[a-z]+ ov-card (ovc-c\d+ ovc-r\d+)[^"]*" data-key="ov-([a-z-]+)"`).FindAllStringSubmatch(body, -1) {
+		ids = append(ids, m[2]+"@"+m[1])
 	}
-	if got := strings.Join(ids, " "); got != "wan lan services security tunnels system" {
-		t.Fatalf("clusters = %q, want the six clusters in brief order", got)
+	if got := strings.Join(ids[:3], " "); got != "wan-link@ovc-c1 ovc-r1 wan-identity@ovc-c2 ovc-r1 dhcp-lease@ovc-c4 ovc-r1" {
+		t.Fatalf("grid starts %q", got)
+	}
+	if !strings.Contains(body, `data-key="ov-errors-drops"`) || !strings.Contains(body, `ovc-c1 ovc-r3" data-key="ov-errors-drops"`) {
+		t.Error("Interfaces & LAN does not start its own row")
+	}
+	if !strings.Contains(body, `data-store="local"`) {
+		t.Error("an anonymous view must keep its layout in the browser")
 	}
 	for title, path := range map[string]string{
 		"WAN link": "/internet", "WAN identity": "/internet", "DHCP lease": "/interfaces/eth0", "Default route": "/routing", "Reachability": "/diagnostics", "WAN load": "/internet", "Speed test": "/internet",
@@ -50,21 +56,12 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 	if !regexp.MustCompile(`<a class="vital-link" href="/clients\?[^"]*sel=[^"]*#details">Top talker`).MatchString(body) {
 		t.Error("top talker does not open that host")
 	}
-	// Management by exception: only clusters with a breached card announce it.
-	for _, id := range []string{"services", "tunnels"} {
-		if !regexp.MustCompile(`id="cluster-` + id + `-title">[^<]*<span class="cluster-attention">1 needs attention</span>`).MatchString(body) {
-			t.Errorf("cluster %s does not announce its breached card", id)
-		}
-	}
-	if regexp.MustCompile(`id="cluster-system-title">[^<]*<span class="cluster-attention">`).MatchString(body) {
-		t.Error("a healthy cluster must stay quiet")
-	}
-	if normal := get("normal"); strings.Contains(normal, `class="cluster-attention"`) {
-		t.Error("the healthy scenario still flags a cluster")
+	if !strings.Contains(body, `class="attention-card status-warning"`) {
+		t.Error("breached cards must still be listed under Needs attention")
 	}
 	missing := get("unavailable")
-	if strings.Contains(missing, `class="vital-value">Unavailable`) || strings.Contains(missing, `id="cluster-system"`) {
-		t.Error("unavailable readings must be hidden, not rendered as cards")
+	if strings.Contains(missing, `class="vital-value">Unavailable`) || !strings.Contains(missing, `ov-card is-locked" data-key="ov-memory"`) {
+		t.Error("unavailable readings must stay off the grid and be locked in the stack")
 	}
 	if !regexp.MustCompile(`<a class="vital-link" href="/internet[^"]*">WAN link</a>`).MatchString(missing) {
 		t.Error("the WAN link card must explain an unidentified WAN rather than disappear")

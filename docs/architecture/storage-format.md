@@ -237,7 +237,7 @@ The entire storage engine (~400–600 lines of Go) is built directly on the Go s
 
 ## 8. Preferences File (`settings.json`)
 
-**Status:** The speed-test provider switches are implemented; per-user display preferences are planned. Both are kept in a small JSON file so they survive service restarts and VyOS image upgrades, and preferences follow a person across browsers and devices. The only writers are the authenticated preferences endpoint ([Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception)) and the provider switch endpoint ([§1.2](security-and-mcp.md#12-speed-test-provider-switches)).
+**Status:** The speed-test provider switches and the per-user Overview layout (`overview`) are implemented; the other per-user display preferences are planned. Both are kept in a small JSON file so they survive service restarts and VyOS image upgrades, and preferences follow a person across browsers and devices. The only writers are the authenticated preferences endpoint ([Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception)) and the provider switch endpoint ([§1.2](security-and-mcp.md#12-speed-test-provider-switches)).
 
 ### 8.1 Location and Lifecycle
 
@@ -269,7 +269,12 @@ The entire storage engine (~400–600 lines of Go) is built directly on the Go s
       "clock24": true,
       "defaultRange": "1h",
       "rail": "expanded",
-      "interfaceColumns": ["addresses", "vrf", "link", "throughput"]
+      "interfaceColumns": ["addresses", "vrf", "link", "throughput"],
+      "overview": {
+        "cols": 6, "rows": 8, "dock": "side",
+        "cards": {"wan-link": [0, 0], "wan-identity": [1, 0], "firewall-logs": [4, 3]},
+        "parked": {"containers": [3, 2]}
+      }
     }
   }
 }
@@ -287,15 +292,18 @@ The entire storage engine (~400–600 lines of Go) is built directly on the Go s
 | `defaultRange` | One of the dashboard's range IDs |
 | `rail` | `expanded`, `collapsed` |
 | `interfaceColumns` | Unique IDs from the interface column chooser |
+| `overview` | The Overview card grid, below |
+
+- **Overview layout:** `cols` and `rows` are integers from `5` to `10`; `dock` is `side` or `bottom`. `cards` maps an Overview card ID to its zero-based `[column, row]`; every card must fit inside `cols` × `rows` at its fixed span, and no two cards may overlap. `parked` maps a card that is placed but currently unavailable to the spot it returns to; each coordinate is from `0` to `9`, and parked cards may overlap. A card ID appears in `cards` or `parked`, not both. Card IDs and spans come from the Overview card catalogue (`internal/demo/overview_layout.go`); the router health cards (`cpu`, `temperature`, `fans`, `power`) are not grid cards. A missing `overview` key means the default layout; empty `cards` and `parked` mean every card is in the card stack.
 
 - **Keys:** The user key is the authenticated identity (VyOS login or mTLS certificate identity). Every preference is optional; a missing key uses the dashboard default. Size and count limits are defined in [Security & MCP §1.1](security-and-mcp.md#11-preferences-write-exception).
 - **Speed-test switches:** `speedtest.providers` maps each provider name to whether it takes part in the scheduled tests; a provider missing from the map runs. A write records every configured provider and keeps entries for providers not configured now, so changing `-speedtest-providers` later keeps their switches.
-- **Scope:** Version 1 held per-user display preferences only. Version 2 adds the speed-test provider switches, the only router-wide setting in the file ([Security & MCP §1.2](security-and-mcp.md#12-speed-test-provider-switches)). Which providers are configured, and the interval, remain command-line flags; any other router-wide setting requires a new schema version and a separate security review.
-- **Excluded:** Credentials, session IDs, AI keys and prompts, alert acknowledgments, pinned topology positions, and anything from router configuration.
+- **Scope:** Version 1 held per-user display preferences only. Version 2 adds the speed-test provider switches, the only router-wide setting in the file ([Security & MCP §1.2](security-and-mcp.md#12-speed-test-provider-switches)). Which providers are configured, and the interval, remain command-line flags; any other router-wide setting requires a new schema version and a separate security review. New per-user keys do not change the version: older binaries keep user records as they find them.
+- **Excluded:** Credentials, session IDs, AI keys and prompts, alert acknowledgments, pinned topology positions, and anything from router configuration. Overview grid placement is a per-user display preference, not a topology position.
 
 ### 8.3 Reads, Writes and Recovery
 
 - **Reads:** Loaded once at startup into memory. Pages are rendered with the signed-in user's stored preferences, so there is no flash of the wrong theme. A `scoutTheme` query parameter still overrides the stored theme for that view, which keeps shared links working. Without an identity (`-auth off`), preferences stay in browser `localStorage`.
 - **Writes:** One writer serializes the full document to `settings.json.tmp` in the same directory, calls `fsync`, renames it over `settings.json`, and calls `fsync` on the directory. A power cut leaves either the old or the new file, never a partial one.
-- **Corrupt file:** If the file does not parse or fails validation at startup, vyview renames it to `settings.json.<UTC time>.corrupt`, logs the path, and starts with defaults.
+- **Corrupt file:** If the file does not parse or fails validation at startup, vyview renames it to `settings.json.<UTC time>.corrupt`, logs the path, and starts with defaults. A user record that parses but holds a key this binary does not know is kept unchanged; a stored `overview` that fails validation is ignored and the default layout is shown.
 - **Newer version:** If `version` is newer than the binary supports, vyview applies the keys it recognizes, refuses writes, and logs the reason, so a downgrade cannot discard settings saved by a newer release.

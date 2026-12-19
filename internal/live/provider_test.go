@@ -773,7 +773,7 @@ func TestLiveConfigAndLogsPages(t *testing.T) {
 		{"/config?tab=history", []string{"Revision r0", "vyos", "CLI", "Update description"}, nil},
 		{"/logs", []string{"kea-dhcp4", "Pool warning", `id="log-sources"`}, []string{"Journal entries per bucket"}},
 		{"/logs?tab=events", []string{"Commit r0", "Pool warning"}, nil},
-		{"/", []string{`id="cluster-wan"`}, []string{`id="events"`, "Commit r0"}},
+		{"/", []string{`data-key="ov-wan-link"`}, []string{`id="events"`, "Commit r0"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()

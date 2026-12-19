@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,9 +26,27 @@ const MaxFileBytes = 256 << 10
 // FileName is the settings file in the data directory.
 const FileName = "settings.json"
 
+// MaxUsers bounds the user records; a new identity beyond it is refused
+// rather than evicting another user.
+const MaxUsers = 64
+
+// MaxRecordBytes bounds one user's serialized record.
+const MaxRecordBytes = 4 << 10
+
+// coalesceWindow is the shortest gap between two preference writes to disk.
+const coalesceWindow = 2 * time.Second
+
 // ErrNewerVersion refuses writes to a file saved by a newer vyview, so a
 // downgrade cannot discard its settings.
 var ErrNewerVersion = errors.New("settings.json was saved by a newer vyview")
+
+// Preference write refusals; the store is unchanged after each.
+var (
+	ErrNoIdentity     = errors.New("preferences need a signed-in identity")
+	ErrTooManyUsers   = errors.New("settings.json holds the most user records it allows")
+	ErrRecordTooLarge = errors.New("user preference record is too large")
+	ErrFileTooLarge   = errors.New("settings.json would be too large")
+)
 
 type document struct {
 	Version   int             `json:"version"`
@@ -45,16 +64,25 @@ type Store struct {
 	mu       sync.Mutex
 	path     string // empty keeps settings in memory
 	doc      document
+	users    map[string]map[string]json.RawMessage // parsed doc.Users
 	readOnly bool
+
+	coalesce  time.Duration
+	lastWrite time.Time
+	pending   *time.Timer // a coalesced preference write not yet on disk
 }
 
 // Memory returns a store that is never written to disk.
-func Memory() *Store { return &Store{doc: document{Version: Version}} }
+func Memory() *Store { return newStore("") }
+
+func newStore(path string) *Store {
+	return &Store{path: path, doc: document{Version: Version}, users: map[string]map[string]json.RawMessage{}, coalesce: coalesceWindow}
+}
 
 // Open loads dir/settings.json. A missing file starts with defaults; a file
 // that does not parse is renamed to settings.json.<UTC time>.corrupt.
 func Open(dir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dir, FileName), doc: document{Version: Version}}
+	s := newStore(filepath.Join(dir, FileName))
 	f, err := os.Open(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -68,7 +96,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	var doc document
-	if len(data) > MaxFileBytes || json.Unmarshal(data, &doc) != nil || doc.Version < 1 {
+	users := map[string]map[string]json.RawMessage{}
+	if len(data) > MaxFileBytes || json.Unmarshal(data, &doc) != nil || doc.Version < 1 ||
+		(len(doc.Users) > 0 && json.Unmarshal(doc.Users, &users) != nil) {
 		corrupt := s.path + "." + time.Now().UTC().Format("20060102T150405Z") + ".corrupt"
 		if err := os.Rename(s.path, corrupt); err != nil {
 			return nil, fmt.Errorf("set aside unreadable %s: %w", s.path, err)
@@ -81,6 +111,11 @@ func Open(dir string) (*Store, error) {
 		log.Printf("settings: %s is version %d, newer than %d; applying known keys and refusing writes", s.path, doc.Version, Version)
 	}
 	s.doc = doc
+	for name, rec := range users {
+		if rec != nil {
+			s.users[name] = rec
+		}
+	}
 	return s, nil
 }
 
@@ -115,6 +150,117 @@ func (s *Store) SetSpeedTestProviders(providers map[string]bool) error {
 		}
 	}
 	s.doc = doc
+	return nil
+}
+
+// UserPref returns one stored preference of user, or nil when it is not set.
+func (s *Store) UserPref(user, key string) json.RawMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.users[user][key]
+	if !ok {
+		return nil
+	}
+	var out bytes.Buffer
+	if json.Compact(&out, v) != nil {
+		return nil
+	}
+	return out.Bytes()
+}
+
+// SetUserPref sets key in user's record, or deletes it when value is nil. The
+// caller validates the key and value. The first change is written at once;
+// later ones within the coalescing window are written together when it ends.
+// Nothing changes when the write is refused or fails.
+func (s *Store) SetUserPref(user, key string, value json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readOnly {
+		return ErrNewerVersion
+	}
+	if user == "" {
+		return ErrNoIdentity
+	}
+	_, known := s.users[user]
+	if !known && value == nil {
+		return nil
+	}
+	if !known && len(s.users) >= MaxUsers {
+		return ErrTooManyUsers
+	}
+	rec := maps.Clone(s.users[user])
+	if rec == nil {
+		rec = map[string]json.RawMessage{}
+	}
+	if value == nil {
+		delete(rec, key)
+	} else {
+		rec[key] = append(json.RawMessage(nil), value...)
+	}
+	if b, err := json.Marshal(rec); err != nil || len(b) > MaxRecordBytes {
+		return ErrRecordTooLarge
+	}
+	users := maps.Clone(s.users)
+	if len(rec) == 0 {
+		delete(users, user)
+	} else {
+		users[user] = rec
+	}
+	doc := s.doc
+	doc.Version = max(doc.Version, Version)
+	doc.Users = nil
+	if len(users) > 0 {
+		raw, err := json.Marshal(users)
+		if err != nil {
+			return err
+		}
+		doc.Users = raw
+	}
+	if b, err := json.MarshalIndent(doc, "", "  "); err != nil || len(b) >= MaxFileBytes {
+		return ErrFileTooLarge
+	}
+	if s.path != "" && s.pending == nil {
+		if wait := time.Until(s.lastWrite.Add(s.coalesce)); wait > 0 {
+			s.pending = time.AfterFunc(wait, s.flushPending)
+		} else {
+			if err := write(s.path, doc); err != nil {
+				return err
+			}
+			s.lastWrite = time.Now()
+		}
+	}
+	s.doc, s.users = doc, users
+	return nil
+}
+
+// flushPending writes the coalesced preference changes.
+func (s *Store) flushPending() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		return
+	}
+	s.pending = nil
+	if err := write(s.path, s.doc); err != nil {
+		log.Printf("settings: saving preferences to %s failed: %v", s.path, err)
+		return
+	}
+	s.lastWrite = time.Now()
+}
+
+// Flush writes any coalesced preference changes now; call it before exit.
+func (s *Store) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		return nil
+	}
+	s.pending.Stop()
+	s.pending = nil
+	if err := write(s.path, s.doc); err != nil {
+		return err
+	}
+	s.lastWrite = time.Now()
 	return nil
 }
 

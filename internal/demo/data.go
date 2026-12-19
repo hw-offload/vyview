@@ -107,6 +107,10 @@ type OverviewView struct {
 	Shell         Shell
 	EvidenceLinks map[string]string
 	Attention     []AttentionItem
+	Grid          OverviewGrid
+	// GridStore is "server" when the signed-in user's layout is saved in
+	// settings.json, otherwise "local" (kept in this browser).
+	GridStore string
 }
 
 // Overview cluster IDs, in the order the page shows them.
@@ -146,7 +150,9 @@ func (g VitalGroup) Attention() int {
 // Vital is one Overview card: a measured reading and the view that explains it.
 // Path names the deep dive and Fallback replaces it when Path is hidden; Link, an
 // Overview evidence key such as "host:<id>", overrides both. Href is set by the server.
+// ID names the card in saved Overview layouts; see overview_layout.go.
 type Vital struct {
+	ID                                 string
 	Title, Icon, Value, Detail, Status string
 	Path, Fallback, Link, Href         string
 }
@@ -165,7 +171,7 @@ func Clusters(cards map[string][]Vital) []VitalGroup {
 // FirewallLogVital is the 24 h kernel-firewall line count; there is no card when
 // the count is unavailable, rather than a zero.
 func FirewallLogVital(o Overview) (Vital, bool) {
-	v := Vital{Title: "Firewall logs", Icon: "icon-logs", Link: "/logs-firewall"}
+	v := Vital{ID: CardFirewallLogs, Title: "Firewall logs", Icon: "icon-logs", Link: "/logs-firewall"}
 	switch {
 	case o.FirewallCountAvailable:
 		v.Value, v.Detail, v.Status = o.FirewallCount, "packet log lines · last 24\u00a0h", "ok"

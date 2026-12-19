@@ -52,20 +52,36 @@
             {{if .Children}}<span class="port-children">{{range .Children}}<span class="child-pill mono">{{.}}</span>{{end}}</span>{{end}}
           </a></li>{{end}}</ul>
         </section>{{end}}
-        {{if .Clusters}}<div class="overview-clusters">{{range .Clusters}}
-          <section class="overview-cluster{{if .Attention}} has-attention{{end}}" id="cluster-{{.ID}}" aria-labelledby="cluster-{{.ID}}-title">
-            <h2 id="cluster-{{.ID}}-title">{{.Title}}{{with .Attention}} <span class="cluster-attention">{{.}} need{{if eq . 1}}s{{end}} attention</span>{{end}}</h2>
-            <ul class="overview-vitals" role="list">{{range .Vitals}}
-              <li class="vital vital-{{.Status}}">
-                <div class="vital-head"><svg class="vital-icon" aria-hidden="true" focusable="false"><use href="#{{.Icon}}"></use></svg>
-                  <h3>{{if .Href}}<a class="vital-link" href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
-                  {{if ne .Status "ok"}}<span class="vital-status">{{template "status-icon" .Status}}<span class="sr-only">{{.Status}}</span></span>{{end}}</div>
-                <p class="vital-value">{{.Value}}</p>
-                {{with .Detail}}<p class="vital-detail">{{.}}</p>{{end}}
-              </li>{{end}}
-            </ul>
-          </section>{{end}}
-        </div>{{end}}
+        <section class="ov" id="vitals" aria-labelledby="ov-title" data-ov data-store="{{.GridStore}}" data-layout="{{.Grid.LayoutJSON}}" data-csrf="{{.Shell.LogoutCSRF}}">
+          <div class="ov-head">
+            <h2 id="ov-title" class="overview-section-title">Vitals</h2>
+            <p class="ov-hint" data-ov-hint role="status" aria-live="polite"></p>
+            <div class="ov-tools">
+              <div class="ov-ctl ov-edit-only"><span id="ov-cols-label">Columns</span>
+                <div class="ov-step" role="group" aria-labelledby="ov-cols-label"><button type="button" data-ov-step="cols" data-delta="-1" aria-label="Fewer columns">−</button><output data-ov-out="cols">{{.Grid.Cols}}</output><button type="button" data-ov-step="cols" data-delta="1" aria-label="More columns">+</button></div></div>
+              <div class="ov-ctl ov-edit-only"><span id="ov-rows-label">Rows</span>
+                <div class="ov-step" role="group" aria-labelledby="ov-rows-label"><button type="button" data-ov-step="rows" data-delta="-1" aria-label="Fewer rows">−</button><output data-ov-out="rows">{{.Grid.Rows}}</output><button type="button" data-ov-step="rows" data-delta="1" aria-label="More rows">+</button></div></div>
+              <div class="ov-ctl ov-edit-only"><span id="ov-dock-label">Card stack</span>
+                <div class="ov-seg" role="group" aria-labelledby="ov-dock-label"><button type="button" data-ov-dock-to="side" aria-pressed="{{if eq .Grid.Dock `side`}}true{{else}}false{{end}}">Side</button><button type="button" data-ov-dock-to="bottom" aria-pressed="{{if eq .Grid.Dock `bottom`}}true{{else}}false{{end}}">Bottom</button></div></div>
+              <button type="button" class="ov-btn ov-edit-only" data-ov-clear>Clear</button>
+              <button type="button" class="ov-btn ov-edit-only" data-ov-reset>Reset to default</button>
+              <button type="button" class="ov-btn ov-primary" data-ov-edit aria-pressed="false">Edit layout</button>
+            </div>
+          </div>
+          <div class="ov-board"><ul class="ov-grid ov-cols-{{.Grid.Cols}} ov-rows-{{.Grid.Rows}}" role="list" data-ov-grid aria-label="Vital cards">{{range .Grid.Cards}}
+            <li class="vital vital-{{.Status}} ov-card {{.Classes}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}">{{template "ov-vital" .Vital}}</li>{{end}}
+          </ul></div>
+          <aside class="ov-stack ov-dock-{{.Grid.Dock}}" data-ov-stack aria-labelledby="ov-stack-title">
+            <h3 id="ov-stack-title">Card stack</h3>
+            <p class="muted" data-ov-stack-note>Drag a card onto free boxes, or select it and then a box. Drag a card here to remove it.</p>{{range .Grid.Stack}}
+            <section class="ov-stack-group" data-ov-group="{{.ID}}"><h4>{{.Title}}</h4>
+              <ul role="list" data-ov-stack-list>{{range .Cards}}
+                <li class="vital vital-{{.Status}} ov-card{{if .Locked}} is-locked{{end}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}"{{if .Locked}} aria-disabled="true"{{end}}>{{if .Locked}}<div class="vital-head"><svg class="vital-icon" aria-hidden="true" focusable="false"><use href="#{{.Icon}}"></use></svg><h3>{{.Title}}</h3></div>
+                  <p class="vital-value ov-locked">{{.Locked}}</p>{{else}}{{template "ov-vital" .Vital}}{{end}}{{if or (gt .W 1) (gt .H 1)}}<span class="ov-span">{{.W}}×{{.H}}</span>{{end}}</li>{{end}}
+              </ul>
+            </section>{{end}}
+          </aside>
+        </section>
       </div>
       <footer>{{.Shell.Footer}}</footer>
     </main>
@@ -74,3 +90,8 @@
 {{template "mobile" .Shell}}
 </body>
 </html>
+{{define "ov-vital"}}<div class="vital-head"><svg class="vital-icon" aria-hidden="true" focusable="false"><use href="#{{.Icon}}"></use></svg>
+                  <h3>{{if .Href}}<a class="vital-link" href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
+                  {{if ne .Status "ok"}}<span class="vital-status">{{template "status-icon" .Status}}<span class="sr-only">{{.Status}}</span></span>{{end}}</div>
+                <p class="vital-value">{{.Value}}</p>
+                {{with .Detail}}<p class="vital-detail">{{.}}</p>{{end}}{{end}}

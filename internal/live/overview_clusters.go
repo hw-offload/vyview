@@ -353,7 +353,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 		}
 	}
 	if t := in.talker; t != nil {
-		add(demo.ClusterLAN, demo.Vital{Title: "Top talker", Icon: "icon-clients", Value: t.Name,
+		add(demo.ClusterLAN, demo.Vital{ID: demo.CardTopTalker, Title: "Top talker", Icon: "icon-clients", Value: t.Name,
 			Detail: "RX " + t.Received + " · TX " + t.Sent, Status: "ok", Link: "host:" + t.ID})
 	}
 	if v, ok := opticsVital(in.optics); ok {
@@ -362,7 +362,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 
 	// Network services
 	if dns := in.diag.DNS; in.diag.HasRun && dns.HasData {
-		v := demo.Vital{Title: "DNS", Icon: "icon-tree", Path: "/diagnostics", Status: "ok", Detail: dns.Target}
+		v := demo.Vital{ID: demo.CardDNS, Title: "DNS", Icon: "icon-tree", Path: "/diagnostics", Status: "ok", Detail: dns.Target}
 		if dns.Reachable {
 			v.Value = fmt.Sprintf("%.0f\u00a0ms", dns.AvgMS)
 		} else {
@@ -394,7 +394,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 	}
 	if ct := snap.System.Conntrack; in.live && ct != nil && ct.Max > 0 {
 		pct := 100 * float64(ct.Count) / float64(ct.Max)
-		add(demo.ClusterSecurity, demo.Vital{Title: "Conntrack", Icon: "icon-connections",
+		add(demo.ClusterSecurity, demo.Vital{ID: demo.CardConntrack, Title: "Conntrack", Icon: "icon-connections",
 			Value:  fmt.Sprintf("%.0f\u00a0%%", pct),
 			Detail: fmt.Sprintf("%s of %s tracked flows", formatCompact(ct.Count), formatCompact(ct.Max)),
 			Status: threshold(pct, 80, 90), Path: "/conntrack", Fallback: "/system"})
@@ -404,7 +404,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 		// so ct.Offloaded is already the total fast-path flow count.
 		fastPath := min(ct.Offloaded, ct.Total)
 		pct := 100 * float64(fastPath) / float64(ct.Total)
-		add(demo.ClusterSecurity, demo.Vital{Title: "Offload", Icon: "icon-acceleration",
+		add(demo.ClusterSecurity, demo.Vital{ID: demo.CardOffload, Title: "Offload", Icon: "icon-acceleration",
 			Value:  fmt.Sprintf("%.0f\u00a0%%", pct),
 			Detail: fmt.Sprintf("%d of %d flows on the fast path", fastPath, ct.Total),
 			Status: "ok", Path: "/conntrack"})
@@ -423,7 +423,7 @@ func buildClusterCards(in clusterInputs) map[string][]demo.Vital {
 		}
 	}
 	if len(in.qdiscs) > 0 {
-		v := demo.Vital{Title: "QoS", Icon: "icon-qos", Path: "/qos", Status: "ok", Value: "No drops"}
+		v := demo.Vital{ID: demo.CardQoS, Title: "QoS", Icon: "icon-qos", Path: "/qos", Status: "ok", Value: "No drops"}
 		devs := make([]string, 0, len(in.qdiscs))
 		for _, q := range in.qdiscs {
 			devs = append(devs, q.Kind+" on "+q.Dev)
@@ -465,7 +465,7 @@ func plural(n int) string {
 }
 
 func wanLinkVital(in clusterInputs) demo.Vital {
-	v := demo.Vital{Title: "WAN link", Icon: "icon-internet", Path: "/internet", Status: "ok"}
+	v := demo.Vital{ID: demo.CardWANLink, Title: "WAN link", Icon: "icon-internet", Path: "/internet", Status: "ok"}
 	iface := in.wan
 	if iface == nil {
 		v.Value, v.Status = "Unknown", "unknown"
@@ -504,7 +504,7 @@ func wanIdentityVital(in clusterInputs) (demo.Vital, bool) {
 		return demo.Vital{}, false
 	}
 	ip4 := strings.Split(addr.CIDR, "/")[0]
-	v := demo.Vital{Title: "WAN identity", Icon: "icon-internet", Path: "/internet", Status: "ok", Value: ip4}
+	v := demo.Vital{ID: demo.CardWANIdentity, Title: "WAN identity", Icon: "icon-internet", Path: "/internet", Status: "ok", Value: ip4}
 	local := in.wan.Name + " " + ip4
 	public := ""
 	if in.public != nil {
@@ -571,7 +571,7 @@ func dhcpLeaseVital(in clusterInputs) (demo.Vital, bool) {
 	if !dhcp {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "DHCP lease", Icon: "icon-clock", Link: "iface:" + in.wan.Name, Status: "ok"}
+	v := demo.Vital{ID: demo.CardDHCPLease, Title: "DHCP lease", Icon: "icon-clock", Link: "iface:" + in.wan.Name, Status: "ok"}
 	l := in.lease
 	if l == nil {
 		note := in.leaseNote
@@ -622,7 +622,7 @@ func shortSpan(d time.Duration) string {
 }
 
 func defaultRouteVital(ifs collect.InterfaceSnapshot) demo.Vital {
-	v := demo.Vital{Title: "Default route", Icon: "icon-routing", Path: "/routing", Fallback: "/internet", Status: "ok"}
+	v := demo.Vital{ID: demo.CardDefaultRoute, Title: "Default route", Icon: "icon-routing", Path: "/routing", Fallback: "/internet", Status: "ok"}
 	route := func(r *collect.DefaultRoute) string {
 		if r.Gateway == "" {
 			return r.IfName
@@ -645,7 +645,7 @@ func defaultRouteVital(ifs collect.InterfaceSnapshot) demo.Vital {
 }
 
 func reachabilityVital(d diag.Snapshot) demo.Vital {
-	v := demo.Vital{Title: "Reachability", Icon: "icon-diagnostics", Path: "/diagnostics", Status: "ok"}
+	v := demo.Vital{ID: demo.CardReachability, Title: "Reachability", Icon: "icon-diagnostics", Path: "/diagnostics", Status: "ok"}
 	r := d.Upstream
 	if !d.HasRun || !r.HasData {
 		r = d.Gateway
@@ -695,7 +695,7 @@ func wanLoadVital(in clusterInputs) (demo.Vital, bool) {
 	if !ok || !r.HasRate {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "WAN load", Icon: "icon-bandwidth", Path: "/internet", Status: "ok"}
+	v := demo.Vital{ID: demo.CardWANLoad, Title: "WAN load", Icon: "icon-bandwidth", Path: "/internet", Status: "ok"}
 	rates := fmt.Sprintf("RX %s · TX %s", formatRate(r.RxBps10), formatRate(r.TxBps10))
 	if in.wan.SpeedMbps <= 0 {
 		v.Value, v.Detail = formatRate(max(r.RxBps10, r.TxBps10)), rates+" · 10\u00a0s average"
@@ -715,7 +715,7 @@ func speedVital(in clusterInputs) (demo.Vital, bool) {
 	if s == nil {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "Speed test", Icon: "icon-history", Path: "/internet", Status: "ok",
+	v := demo.Vital{ID: demo.CardSpeedTest, Title: "Speed test", Icon: "icon-history", Path: "/internet", Status: "ok",
 		Value: fmt.Sprintf("%.0f / %.0f", s.DownBps/1e6, s.UpBps/1e6)}
 	parts := []string{"Mb/s down / up", formatAgeSec(int64(in.now.Sub(s.At).Seconds()))}
 	if in.baseRuns >= 3 && in.baseDown > 0 {
@@ -746,7 +746,7 @@ func faultsVital(snap ring.Snapshot) (demo.Vital, bool) {
 	if !rated || window <= 0 {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "Errors & drops", Icon: "icon-counters", Path: "/interfaces", Status: "ok",
+	v := demo.Vital{ID: demo.CardErrorsDrops, Title: "Errors & drops", Icon: "icon-counters", Path: "/interfaces", Status: "ok",
 		Value:  fmt.Sprintf("%s\u00a0error%s", formatCount(errs), plural(int(min(errs, 2)))),
 		Detail: fmt.Sprintf("%s drop%s · last %s", formatCount(drops), plural(int(min(drops, 2))), formatWindow(window))}
 	switch {
@@ -779,7 +779,7 @@ func lanHostsVital(neigh []collect.Neighbor) (demo.Vital, bool) {
 	if len(macs) == 0 {
 		return demo.Vital{}, false
 	}
-	return demo.Vital{Title: "LAN hosts", Icon: "icon-topology", Path: "/clients", Status: "ok",
+	return demo.Vital{ID: demo.CardLANHosts, Title: "LAN hosts", Icon: "icon-topology", Path: "/clients", Status: "ok",
 		Value:  fmt.Sprintf("%d", len(macs)),
 		Detail: fmt.Sprintf("%d reachable now · ARP/NDP neighbours by MAC", len(reachable))}, true
 }
@@ -794,7 +794,7 @@ func opticsVital(mods []probe.ModuleInfo) (demo.Vital, bool) {
 	if worst == nil {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "Optics", Icon: "icon-link", Status: "ok", Link: "iface:" + worst.Interface,
+	v := demo.Vital{ID: demo.CardOptics, Title: "Optics", Icon: "icon-link", Status: "ok", Link: "iface:" + worst.Interface,
 		Value: fmt.Sprintf("%.1f\u00a0dBm", *worst.RxPowerDBm)}
 	parts := []string{worst.Interface + " RX power"}
 	if worst.TempC != nil {
@@ -821,7 +821,7 @@ func poolsVital(in clusterInputs) (demo.Vital, bool) {
 	if len(in.pools) > 1 {
 		detail += fmt.Sprintf(" · fullest of %d pools", len(in.pools))
 	}
-	return demo.Vital{Title: "DHCP pools", Icon: "icon-records", Path: "/services", Detail: detail,
+	return demo.Vital{ID: demo.CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Path: "/services", Detail: detail,
 		Value: fmt.Sprintf("%.0f\u00a0%%", full.UtilizationPct), Status: threshold(full.UtilizationPct, 85, 95)}, true
 }
 
@@ -829,7 +829,7 @@ func ntpVital(c *services.ChronyStatus) (demo.Vital, bool) {
 	if c == nil {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "NTP", Icon: "icon-clock", Path: "/services", Status: "ok", Value: "Synced"}
+	v := demo.Vital{ID: demo.CardNTP, Title: "NTP", Icon: "icon-clock", Path: "/services", Status: "ok", Value: "Synced"}
 	if c.Stratum <= 0 || c.Stratum >= 16 || strings.Contains(strings.ToLower(c.Leap), "not") {
 		v.Value, v.Status = "Unsynced", "warning"
 		v.Detail = "Clock drift breaks WireGuard, DNSSEC and TLS."
@@ -859,7 +859,7 @@ func daemonsVital(units []services.UnitStatus) (demo.Vital, bool) {
 			active++
 		}
 	}
-	v := demo.Vital{Title: "Daemons", Icon: "icon-services", Path: "/services", Status: "ok",
+	v := demo.Vital{ID: demo.CardDaemons, Title: "Daemons", Icon: "icon-services", Path: "/services", Status: "ok",
 		Value: fmt.Sprintf("All %d up", active), Detail: "Tracked router services · systemd"}
 	if len(failed) > 0 {
 		v.Value = fmt.Sprintf("%d failed", len(failed))
@@ -885,7 +885,7 @@ func containersVital(s *containers.Snapshot) (demo.Vital, bool) {
 			running++
 		}
 	}
-	v := demo.Vital{Title: "Containers", Icon: "icon-container", Path: demo.ContainersPath, Status: "ok",
+	v := demo.Vital{ID: demo.CardContainers, Title: "Containers", Icon: "icon-container", Path: demo.ContainersPath, Status: "ok",
 		Value: fmt.Sprintf("%d / %d running", running, len(s.Containers)), Detail: "Podman"}
 	if len(bad) > 0 {
 		v.Status, v.Detail = "warning", strings.Join(bad, " · ")
@@ -903,7 +903,7 @@ func firewallVital(nft probe.NftSnapshot, configured bool) demo.Vital {
 			nat++
 		}
 	}
-	v := demo.Vital{Title: "Firewall", Icon: "icon-firewall", Path: "/firewall", Status: "ok",
+	v := demo.Vital{ID: demo.CardFirewall, Title: "Firewall", Icon: "icon-firewall", Path: "/firewall", Status: "ok",
 		Value:  fmt.Sprintf("%s\u00a0rule%s", formatCount(uint64(filter)), plural(filter)),
 		Detail: fmt.Sprintf("%s NAT rule%s · nftables loaded", formatCount(uint64(nat)), plural(nat))}
 	if configured && filter == 0 {
@@ -916,7 +916,7 @@ func firewallVital(nft probe.NftSnapshot, configured bool) demo.Vital {
 }
 
 func dropsVital(nft probe.NftSnapshot, rate float64, hasRate bool) demo.Vital {
-	v := demo.Vital{Title: "Firewall drops", Icon: "icon-shield", Path: "/firewall", Status: "ok"}
+	v := demo.Vital{ID: demo.CardFirewallDrops, Title: "Firewall drops", Icon: "icon-shield", Path: "/firewall", Status: "ok"}
 	total := nftDropTotal(nft)
 	if !hasRate {
 		v.Value = formatCompact(total)
@@ -946,7 +946,7 @@ func wireguardVital(wg *probe.WGSnapshot) (demo.Vital, bool) {
 		}
 		stale = append(stale, name)
 	}
-	v := demo.Vital{Title: "WireGuard", Icon: "icon-vpn", Path: "/vpn/wireguard", Fallback: "/interfaces", Status: "ok",
+	v := demo.Vital{ID: demo.CardWireGuard, Title: "WireGuard", Icon: "icon-vpn", Path: "/vpn/wireguard", Fallback: "/interfaces", Status: "ok",
 		Value: fmt.Sprintf("%d / %d peers", up, len(wg.Peers)), Detail: "Handshake within 3\u00a0min"}
 	if len(stale) > 0 {
 		v.Status = "warning"
@@ -975,7 +975,7 @@ func routingVital(r routing.Snapshot) (demo.Vital, bool) {
 		names = append(names, p)
 	}
 	slices.Sort(names)
-	v := demo.Vital{Title: "Routing peers", Icon: "icon-routing", Path: "/routing", Status: "ok",
+	v := demo.Vital{ID: demo.CardRoutingPeers, Title: "Routing peers", Icon: "icon-routing", Path: "/routing", Status: "ok",
 		Value:  fmt.Sprintf("%d / %d up", up, len(r.Neighbors)),
 		Detail: fmt.Sprintf("%s · %s routes installed", strings.Join(names, "/"), formatCount(uint64(len(r.Routes))))}
 	switch {
@@ -990,7 +990,7 @@ func routingVital(r routing.Snapshot) (demo.Vital, bool) {
 func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 	var out []demo.Vital
 	if snap.HasCPU {
-		v := demo.Vital{Title: "CPU", Icon: "icon-resources", Path: "/system",
+		v := demo.Vital{ID: demo.CardCPU, Title: "CPU", Icon: "icon-resources", Path: "/system",
 			Value: fmt.Sprintf("%.0f\u00a0%%", snap.CPUTotal), Status: threshold(snap.CPUTotal, 85, math.Inf(1))}
 		var parts []string
 		if i, hot := maxIndex(snap.CPUCores); i >= 0 {
@@ -1014,7 +1014,7 @@ func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
 		used := m.TotalBytes - m.AvailableBytes
 		pct := 100 * float64(used) / float64(m.TotalBytes)
-		v := demo.Vital{Title: "Memory", Icon: "icon-resources", Path: "/system",
+		v := demo.Vital{ID: demo.CardMemory, Title: "Memory", Icon: "icon-resources", Path: "/system",
 			Value:  fmt.Sprintf("%.0f\u00a0%%", pct),
 			Detail: fmt.Sprintf("%s of %s", formatGiB(used), formatGiB(m.TotalBytes)), Status: threshold(pct, 85, 95)}
 		if m.HasSwap {
@@ -1037,12 +1037,16 @@ func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 	}
 	if len(snap.System.PowerRails) > 0 {
 		rail := snap.System.PowerRails[0]
-		out = append(out, demo.Vital{Title: "Power", Icon: "icon-plug", Path: "/system", Status: "info", // a reading without a known limit
+		out = append(out, demo.Vital{ID: demo.CardPower, Title: "Power", Icon: "icon-plug", Path: "/system", Status: "info", // a reading without a known limit
 			Value: fmt.Sprintf("%.1f\u00a0W", rail.Watts), Detail: rail.Name})
 	}
-	if up := snap.System.UptimeSeconds; up != nil && *up < 86400 {
-		out = append(out, demo.Vital{Title: "Uptime", Icon: "icon-history", Path: "/system", Status: "info",
-			Value: system.FormatUptime(*up), Detail: "Recent reboot"})
+	if up := snap.System.UptimeSeconds; up != nil {
+		v := demo.Vital{ID: demo.CardUptime, Title: "Uptime", Icon: "icon-history", Path: "/system", Status: "ok",
+			Value: system.FormatUptime(*up)}
+		if *up < 86400 {
+			v.Status, v.Detail = "info", "Recent reboot"
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -1061,7 +1065,7 @@ func diskVital(disks []diskUsage, wear []system.BlockWear) (demo.Vital, bool) {
 	if len(disks) == 0 && len(wear) == 0 {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "Disk", Icon: "icon-storage", Path: "/system", Status: "ok"}
+	v := demo.Vital{ID: demo.CardDisk, Title: "Disk", Icon: "icon-storage", Path: "/system", Status: "ok"}
 	var parts []string
 	worst := -1.0
 	for _, d := range disks {
@@ -1108,7 +1112,7 @@ func thermalVital(s system.Snapshot) (demo.Vital, bool) {
 	if len(s.Thermals) == 0 {
 		return demo.Vital{}, false
 	}
-	v := demo.Vital{Title: "Temperature", Icon: "icon-system", Path: "/system", Status: "ok"}
+	v := demo.Vital{ID: demo.CardTemperature, Title: "Temperature", Icon: "icon-system", Path: "/system", Status: "ok"}
 	hot := s.Thermals[0]
 	for _, t := range s.Thermals[1:] {
 		if t.TempC > hot.TempC {

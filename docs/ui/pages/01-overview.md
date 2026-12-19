@@ -6,9 +6,9 @@
 
 ## Design Rules
 
-Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It shows a verdict, what needs attention, router health, the physical ports, and up to six clusters of measured vitals. Every card opens the deep-dive view that explains it.
+Overview is the `overview` cross-tree lens in the [VyOS-native navigation model](../information-architecture.md). It shows a verdict, what needs attention, router health, the physical ports, and a grid of measured vital cards that each user can arrange. Every card opens the deep-dive view that explains it.
 
-**Management by exception.** Healthy cluster cards stay compact and visually quiet: neutral text, a muted border, regular-weight value and no status symbol. The four router health cards are the deliberate exception: they are larger and state `Healthy`. Only a breached threshold, incrementing errors, a failed unit or a down link pulls focus with the warning or critical hue, a tinted card, a status symbol and a bold value. A cluster heading counts its breaches (`1 needs attention`).
+**Management by exception.** Healthy cluster cards stay compact and visually quiet: neutral text, a muted border, regular-weight value and no status symbol. The four router health cards are the deliberate exception: they are larger and state `Healthy`. Only a breached threshold, incrementing errors, a failed unit or a down link pulls focus with the warning or critical hue, a tinted card, a status symbol and a bold value. Breaches are listed under Needs attention.
 
 The preview distinguishes `Unknown` from a passing check. It uses dated gateway, upstream and DNS evidence, measured capacity risks, and the current default-route interface; a lone failed internet target is not an outage. Reason timestamps are **observation times**, not a claim about when a condition began. Running-versus-saved parity, dual-stack multi-target coverage, WAN plan percentages and first-seen host history remain release goals.
 
@@ -33,7 +33,7 @@ The overview uses the same cross-tree lenses as the navigation. It does not dupl
 flowchart TB
     H["Prompt header: hostname, versions, uptime, selected path, HA and config state"]
     V["Deterministic verdict: state, reasons, evidence links, since"]
-    K["Vital clusters: WAN & internet, Interfaces & LAN, Network services, Security & firewall, Tunnels & routing, System & hardware"]
+    K["Vital card grid: the user's layout of the WAN, LAN, services, security, tunnels and system cards"]
     A["Needs attention: one card per breached vital, only when there is one"]
     R["Router health: CPU, Temperature, Fans, Power"]
     P["Ports: physical Ethernet ports"]
@@ -66,11 +66,22 @@ One card per vital in warning or critical state, critical first, linking to the 
 
 One tile per physical Ethernet port, from the interface samples: link state, speed, description and the interfaces stacked on it. Container `veth` links are not ports. Errors within the in-RAM window (up to 1 h) or half duplex mark a port as a fault. Drops are only listed, because they are often frames the router has no use for, and not on a port without a link. A port without a carrier is muted, not a warning: an uncabled port is normal, and a failed WAN link is reported by `WAN link`. The section is omitted when the sample is stale.
 
-### 6. Vital Clusters
+### 6. Vital Card Grid
 
-Six clusters below the ports, in this order. Each card shows a Carbon icon, a label, one tabular headline value, and a one- or two-line detail. A card that is not healthy shows its status symbol; color is never the only cue. Clusters stack in one column, each a full-width row: the group title sits in a fixed left rail and its cards fill the rest of the row. Below `900 px` the title moves above its cards.
+The vital cards sit in one grid below the ports. Each card shows a Carbon icon, a label, one tabular headline value, and a one- or two-line detail. A card that is not healthy shows its status symbol; color is never the only cue. The tables below group the cards by the cluster they belong to; the cluster decides the default layout and the card stack's groups.
 
-A card appears only when its source produced a valid reading; there is no fixed tile set and no `Unavailable` placeholder card, and a cluster with no cards is omitted. `WAN link` and `Reachability` are the exceptions: they state `Unknown` or `Not run` instead of disappearing. Tunnels & routing appears only when WireGuard, BGP/BFD or a shaper is present. Every card is built from in-memory samples or cached loaders; opening the Overview never starts a network check.
+A card appears only when its source produced a valid reading; there is no `Unavailable` placeholder card on the grid. `WAN link` and `Reachability` are the exceptions: they state `Unknown` or `Not run` instead of disappearing. Every card is built from in-memory samples or cached loaders; opening the Overview never starts a network check.
+
+- **Grid:** `5` to `10` columns and `5` to `10` rows, chosen separately; the default is `6 × 8`. The grid fills the content width and one window height, so boxes grow or shrink with the counts. `WAN identity`, `Speed test` and `Top talker` span `2 × 1`, `Firewall logs` spans `2 × 2`, every other card `1 × 1`. A card keeps its icon, label and status symbol at every size; the detail line hides when its box is too small.
+- **Default layout:** Without a saved layout, each cluster starts on a new row and fills it left to right in the table order below, wrapping as needed. A card that does not fit the default grid starts in the card stack.
+- **Saved layout:** Each signed-in user's grid is kept in vyview's `settings.json` ([Storage Format §8.2](../../architecture/storage-format.md#82-schema-version-2)) and written through `POST /api/preferences` at most once every `2 s` while editing. Without sign-in (`-auth off`) the layout stays in the browser.
+- **Doorways:** Outside edit mode every card is a link to its deep dive, as in [Layout & Key Views](#layout--key-views); the only grid control is `Edit layout`.
+- **Edit mode:** `Edit layout` opens the card stack and the controls: `Columns` and `Rows` steppers, a `Card stack` switch between `Side` and `Bottom`, `Clear` (every card to the stack, grid size kept), `Reset to default` (default layout at `6 × 8`) and `Done`. Cards are not links while editing.
+- **Moving cards:** Drag a card onto free boxes, or onto the stack to remove it. Without dragging (WCAG 2.2 SC 2.5.7), select a card, then select a free box or `Remove`; with the keyboard, `Enter` or `Space` picks a card up, arrow keys move it one box where it fits, `Delete` returns it to the stack and `Escape` drops it in place. A box that cannot take the card is marked, and the move is refused.
+- **Shrinking:** When the grid gets smaller, cards that still fit stay; the others move to the first free boxes, row by row, or to the stack, and a message names them.
+- **Card stack:** Lists the cards that are not on the grid, by cluster. A card whose source has no reading is listed dimmed and locked (`Not configured`; `Speed test`: `Not enabled`; other cards: `No reading`) and cannot be placed. A placed card that loses its reading leaves the grid and keeps its spot; it returns there when the reading comes back and the spot is free, otherwise to the stack. A card with a new reading that is not in a saved layout starts in the stack.
+- **Live updates:** Values keep streaming outside edit mode. While editing, the grid and stack hold still until `Done`.
+- **Needs attention** still lists every breached card, placed or not, so a card in the stack never hides a breach.
 
 #### WAN & internet
 
@@ -123,7 +134,7 @@ A card appears only when its source produced a valid reading; there is no fixed 
 
 #### System & hardware
 
-`CPU`, `Temperature`, `Fans` and `Power` are shown as [router health](#4-router-health), not in this cluster.
+`CPU`, `Temperature`, `Fans` and `Power` are shown as [router health](#4-router-health), not in this cluster or on the grid.
 
 | Card | Source | Breach rule | Deep dive |
 | --- | --- | --- | --- |
@@ -133,7 +144,7 @@ A card appears only when its source produced a valid reading; there is no fixed 
 | `Temperature` | Hottest hwmon sensor | Sensor warn point: warning; critical point: critical | System |
 | `Fans` | hwmon fan speeds, corrected by `fan-pid` where it publishes them; fans it reports as absent are left out | A fan at `0 RPM`: warning | System |
 | `Power` | First hwmon power rail | — | System |
-| `Uptime` | Only within 24 h of boot | Recent reboot: info | System |
+| `Uptime` | Time since boot | Within 24 h of boot: info, `Recent reboot` | System |
 
 #### Not sourced
 
@@ -141,7 +152,7 @@ These indicators are wanted but have no native, cheap source yet, so they are ne
 
 ### Mobile Order
 
-The palette is pinned first, followed by the router header, verdict, what needs attention, router health, ports, and vital clusters (two-column cards). The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
+The palette is pinned first, followed by the router header, verdict, what needs attention, router health, ports, and the vital cards in one column in the user's grid order (row by row). Below `900 px` the cards are a plain list in that order, without `Edit layout`; the layout is edited on a wider screen. The bottom bar is `overview`, `wan`, `hosts`, `logs`, and `more`; see [Information Architecture](../information-architecture.md#activity-rail).
 
 ---
 
