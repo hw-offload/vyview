@@ -74,13 +74,13 @@
     const next = { cols: saved.cols, rows: saved.rows, dock: saved.dock, cards: {}, parked: {} }
     const ids = new Set(cards().map(c => c.dataset.id))
     const usable = id => ids.has(id) && !locked(cardOf(id))
-    for (const id of Object.keys(saved.cards).sort()) {
+    for (const id of Object.keys(saved.cards).sort((a, b) => a.localeCompare(b))) {
       if (!ids.has(id)) continue
       if (usable(id)) {
         if (fitsIn(id, saved.cards[id], occupied(null, next.cards), next.cols, next.rows)) next.cards[id] = saved.cards[id]
       } else next.parked[id] = saved.cards[id]
     }
-    for (const id of Object.keys(saved.parked).sort()) {
+    for (const id of Object.keys(saved.parked).sort((a, b) => a.localeCompare(b))) {
       if (!ids.has(id) || id in next.cards) continue
       if (!usable(id)) next.parked[id] = saved.parked[id]
       else if (fitsIn(id, saved.parked[id], occupied(null, next.cards), next.cols, next.rows)) next.cards[id] = saved.parked[id]
@@ -371,7 +371,7 @@
       select(null)
       undecorate()
       hint('')
-      if (dirty || resetPending) save()
+      if (dirty || resetPending) void save() // save handles its own errors
     }
   }
 
@@ -497,7 +497,7 @@
   const cellAt = (x, y) => {
     const rect = gridEl().getBoundingClientRect()
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null
-    const gap = parseFloat(getComputedStyle(gridEl()).columnGap) || 0
+    const gap = Number.parseFloat(getComputedStyle(gridEl()).columnGap) || 0
     const cw = (rect.width + gap) / state.cols
     const rh = (rect.height + gap) / state.rows
     return [Math.min(state.cols - 1, Math.floor((x - rect.left) / cw)), Math.min(state.rows - 1, Math.floor((y - rect.top) / rh))]

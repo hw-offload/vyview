@@ -82,6 +82,7 @@ A card appears only when its source produced a valid reading; there is no `Unava
 - **Card stack:** Lists the cards that are not on the grid, by cluster. A card whose source has no reading is listed dimmed and locked (`Not configured`; `Speed test`: `Not enabled`; other cards: `No reading`) and cannot be placed. A placed card that loses its reading leaves the grid and keeps its spot; it returns there when the reading comes back and the spot is free, otherwise to the stack. A card with a new reading that is not in a saved layout starts in the stack.
 - **Live updates:** Values keep streaming outside edit mode. While editing, the grid and stack hold still until `Done`.
 - **Needs attention** still lists every breached card, placed or not, so a card in the stack never hides a breach.
+- **Every page decides its card:** A page gets its own card when it has its own measured value with a breach rule. A page whose numbers another card already shows is covered by that card (`NAT` by `Firewall`). A structure or evidence view with no single reading gets no card, with the reason recorded (`Topology`: its counts are the `LAN hosts` and `Routing peers` cards). A test fails for a new page until one of the three is chosen, and each card's link must match its page in the card catalogue (`internal/demo/overview_layout.go`).
 
 #### WAN & internet
 
@@ -121,7 +122,7 @@ A card appears only when its source produced a valid reading; there is no `Unava
 | `Firewall` | Loaded nftables filter and NAT rules | Firewall configured but no filter rules loaded: warning | [Firewall](06-firewall-nat.md) |
 | `Firewall drops` | Packets on drop/reject rules; rate between Overview reads | `1,000/s`: warning (starting threshold) | [Firewall](06-firewall-nat.md) |
 | `Conntrack` | Entries as share of `nf_conntrack_max` | `80 %` warn / `90 %` critical | Conntrack (System) |
-| `Offload` | Flows on flowtable or hardware fast path; only when a flowtable exists | — | Conntrack |
+| `Offload` | Flows on flowtable or hardware fast path; only when a flowtable exists | — | Dataplane, else Conntrack |
 | `Firewall logs` | Kernel-firewall log lines, last 24 h | — | [Logs](13-logs-events.md) filtered to `kernel-firewall` |
 
 #### Tunnels & routing
