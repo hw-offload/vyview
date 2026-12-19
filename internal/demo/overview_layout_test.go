@@ -67,6 +67,8 @@ func TestParseOverviewLayoutRejects(t *testing.T) {
 		"placed and parked": `{` + ok + `,"cards":{"dns":[0,0]},"parked":{"dns":[1,1]}}`,
 		"parked past max":   `{` + ok + `,"cards":{},"parked":{"dns":[10,0]}}`,
 		"trailing data":     `{` + ok + `,"cards":{},"parked":{}} {}`,
+		"health card":       `{` + ok + `,"cards":{"cpu":[0,0]},"parked":{}}`,
+		"parked health":     `{` + ok + `,"cards":{},"parked":{"fans":[0,0]}}`,
 		"null":              `null`,
 	} {
 		if _, err := ParseOverviewLayout([]byte(body)); err == nil {

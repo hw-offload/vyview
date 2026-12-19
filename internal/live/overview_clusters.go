@@ -1040,9 +1040,13 @@ func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 		out = append(out, demo.Vital{ID: demo.CardPower, Title: "Power", Icon: "icon-plug", Path: "/system", Status: "info", // a reading without a known limit
 			Value: fmt.Sprintf("%.1f\u00a0W", rail.Watts), Detail: rail.Name})
 	}
-	if up := snap.System.UptimeSeconds; up != nil && *up < 86400 {
-		out = append(out, demo.Vital{ID: demo.CardUptime, Title: "Uptime", Icon: "icon-history", Path: "/system", Status: "info",
-			Value: system.FormatUptime(*up), Detail: "Recent reboot"})
+	if up := snap.System.UptimeSeconds; up != nil {
+		v := demo.Vital{ID: demo.CardUptime, Title: "Uptime", Icon: "icon-history", Path: "/system", Status: "ok",
+			Value: system.FormatUptime(*up)}
+		if *up < 86400 {
+			v.Status, v.Detail = "info", "Recent reboot"
+		}
+		out = append(out, v)
 	}
 	return out
 }

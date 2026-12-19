@@ -9,7 +9,7 @@ test('IBM Plex fonts load locally for text, labels, and monospaced values', asyn
   await page.evaluate(() => document.fonts.ready)
   await expect(page.locator('body')).toHaveCSS('font-family', /IBM Plex Sans/)
   await expect(page.locator('.overview-prompt code')).toHaveCSS('font-family', /IBM Plex Mono/)
-  await expect(page.locator('#cluster-wan-title')).toHaveCSS('font-family', /IBM Plex Sans/)
+  await expect(page.locator('#ov-title')).toHaveCSS('font-family', /IBM Plex Sans/)
   const fonts = await page.evaluate(async () => {
     const descriptors = [
       '400 14px "IBM Plex Sans"',

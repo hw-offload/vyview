@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="/assets/palette.css?v={{.AssetVer}}">
   <script src="/assets/palette.js?v={{.AssetVer}}" defer></script>
   {{if eq .Heading "AI Diagnostics"}}<script src="/assets/ai.js?v={{.AssetVer}}" defer></script>{{end}}
+  {{if eq .Heading "Overview"}}<script src="/assets/overview-grid.js?v={{.AssetVer}}" defer></script>{{end}}
 </head>
 <body{{if .Live}} data-live="true"{{end}}>
 {{template "icons-sprite"}}

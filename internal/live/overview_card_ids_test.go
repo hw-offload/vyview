@@ -106,3 +106,21 @@ func TestBuiltOverviewCardsCarryCatalogueIDs(t *testing.T) {
 		t.Errorf("firewall log card = %+v, %v", v, ok)
 	}
 }
+
+func TestUptimeCardStaysAfterADay(t *testing.T) {
+	for _, c := range []struct {
+		up             float64
+		status, detail string
+	}{{600, "info", "Recent reboot"}, {3 * 86400, "ok", ""}} {
+		up := c.up
+		var got *demo.Vital
+		for _, v := range systemVitals(ring.Snapshot{System: system.Snapshot{UptimeSeconds: &up}}, nil) {
+			if v.ID == demo.CardUptime {
+				got = &v
+			}
+		}
+		if got == nil || got.Status != c.status || got.Detail != c.detail {
+			t.Errorf("uptime %.0f s card = %+v, want status %q detail %q", c.up, got, c.status, c.detail)
+		}
+	}
+}

@@ -773,6 +773,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
             cur.dataset.range === next.dataset.range) {
           continue
         }
+        // The Overview grid holds still while its layout is being edited.
+        if (cur.hasAttribute('data-ov') && document.body.hasAttribute('data-ov-editing')) continue
         // A pinned network-map node keeps its details until the user lets go of it.
         if (cur.hasAttribute('data-netmap-detail')) continue
         // The speed-test status line belongs to the last Run now click, not to the server render.
@@ -875,6 +877,7 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         const openPaths = path === '/config' ? new Set(Array.from(main.querySelectorAll('[data-config-path][open]'), el => el.dataset.configPath)) : null
         const focusedPath = document.activeElement?.matches('summary') ? document.activeElement.parentElement.dataset.configPath : null
         morphChildren(main, tmp)
+        document.dispatchEvent(new Event('vyview:morphed'))
         initNetMaps()
         tickCountdowns()
         fitAllColumns()

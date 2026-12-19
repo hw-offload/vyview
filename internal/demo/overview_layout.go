@@ -51,22 +51,57 @@ const (
 	OverviewGridMax = 10
 )
 
-// overviewCards lists every card in page order with its fixed [columns, rows] span.
-var overviewCards = []struct {
-	id   string
-	span [2]int
-}{
-	{CardWANLink, [2]int{1, 1}}, {CardWANIdentity, [2]int{2, 1}}, {CardDHCPLease, [2]int{1, 1}},
-	{CardDefaultRoute, [2]int{1, 1}}, {CardReachability, [2]int{1, 1}}, {CardWANLoad, [2]int{1, 1}},
-	{CardSpeedTest, [2]int{2, 1}}, {CardErrorsDrops, [2]int{1, 1}}, {CardLANHosts, [2]int{1, 1}},
-	{CardTopTalker, [2]int{2, 1}}, {CardOptics, [2]int{1, 1}}, {CardDNS, [2]int{1, 1}},
-	{CardDHCPPools, [2]int{1, 1}}, {CardNTP, [2]int{1, 1}}, {CardDaemons, [2]int{1, 1}},
-	{CardContainers, [2]int{1, 1}}, {CardFirewall, [2]int{1, 1}}, {CardFirewallDrops, [2]int{1, 1}},
-	{CardConntrack, [2]int{1, 1}}, {CardOffload, [2]int{1, 1}}, {CardFirewallLogs, [2]int{2, 2}},
-	{CardWireGuard, [2]int{1, 1}}, {CardRoutingPeers, [2]int{1, 1}}, {CardQoS, [2]int{1, 1}},
-	{CardCPU, [2]int{1, 1}}, {CardMemory, [2]int{1, 1}}, {CardDisk, [2]int{1, 1}},
-	{CardTemperature, [2]int{1, 1}}, {CardFans, [2]int{1, 1}}, {CardPower, [2]int{1, 1}},
-	{CardUptime, [2]int{1, 1}},
+// overviewCard is one catalogue entry. Health cards are shown as router
+// health above the grid and never placed on it. Optional cards depend on a
+// feature being configured; the stack says so when they have no reading.
+type overviewCard struct {
+	id, title, icon, cluster string
+	span                     [2]int
+	health, optional         bool
+}
+
+// overviewCards lists every card in page order.
+var overviewCards = []overviewCard{
+	{CardWANLink, "WAN link", "icon-internet", ClusterWAN, [2]int{1, 1}, false, false},
+	{CardWANIdentity, "WAN identity", "icon-internet", ClusterWAN, [2]int{2, 1}, false, false},
+	{CardDHCPLease, "DHCP lease", "icon-clock", ClusterWAN, [2]int{1, 1}, false, true},
+	{CardDefaultRoute, "Default route", "icon-routing", ClusterWAN, [2]int{1, 1}, false, false},
+	{CardReachability, "Reachability", "icon-diagnostics", ClusterWAN, [2]int{1, 1}, false, false},
+	{CardWANLoad, "WAN load", "icon-bandwidth", ClusterWAN, [2]int{1, 1}, false, false},
+	{CardSpeedTest, "Speed test", "icon-history", ClusterWAN, [2]int{2, 1}, false, true},
+	{CardErrorsDrops, "Errors & drops", "icon-counters", ClusterLAN, [2]int{1, 1}, false, false},
+	{CardLANHosts, "LAN hosts", "icon-topology", ClusterLAN, [2]int{1, 1}, false, false},
+	{CardTopTalker, "Top talker", "icon-clients", ClusterLAN, [2]int{2, 1}, false, false},
+	{CardOptics, "Optics", "icon-link", ClusterLAN, [2]int{1, 1}, false, true},
+	{CardDNS, "DNS", "icon-tree", ClusterServices, [2]int{1, 1}, false, false},
+	{CardDHCPPools, "DHCP pools", "icon-records", ClusterServices, [2]int{1, 1}, false, true},
+	{CardNTP, "NTP", "icon-clock", ClusterServices, [2]int{1, 1}, false, false},
+	{CardDaemons, "Daemons", "icon-services", ClusterServices, [2]int{1, 1}, false, false},
+	{CardContainers, "Containers", "icon-container", ClusterServices, [2]int{1, 1}, false, true},
+	{CardFirewall, "Firewall", "icon-firewall", ClusterSecurity, [2]int{1, 1}, false, false},
+	{CardFirewallDrops, "Firewall drops", "icon-shield", ClusterSecurity, [2]int{1, 1}, false, false},
+	{CardConntrack, "Conntrack", "icon-connections", ClusterSecurity, [2]int{1, 1}, false, false},
+	{CardOffload, "Offload", "icon-acceleration", ClusterSecurity, [2]int{1, 1}, false, false},
+	{CardFirewallLogs, "Firewall logs", "icon-logs", ClusterSecurity, [2]int{2, 2}, false, false},
+	{CardWireGuard, "WireGuard", "icon-vpn", ClusterTunnels, [2]int{1, 1}, false, true},
+	{CardRoutingPeers, "Routing peers", "icon-routing", ClusterTunnels, [2]int{1, 1}, false, true},
+	{CardQoS, "QoS", "icon-qos", ClusterTunnels, [2]int{1, 1}, false, true},
+	{CardCPU, "CPU", "icon-resources", ClusterSystem, [2]int{1, 1}, true, false},
+	{CardMemory, "Memory", "icon-resources", ClusterSystem, [2]int{1, 1}, false, false},
+	{CardDisk, "Disk", "icon-storage", ClusterSystem, [2]int{1, 1}, false, false},
+	{CardTemperature, "Temperature", "icon-system", ClusterSystem, [2]int{1, 1}, true, false},
+	{CardFans, "Fans", "icon-system", ClusterSystem, [2]int{1, 1}, true, false},
+	{CardPower, "Power", "icon-plug", ClusterSystem, [2]int{1, 1}, true, false},
+	{CardUptime, "Uptime", "icon-history", ClusterSystem, [2]int{1, 1}, false, false},
+}
+
+func overviewCardEntry(id string) (overviewCard, bool) {
+	for _, c := range overviewCards {
+		if c.id == id {
+			return c, true
+		}
+	}
+	return overviewCard{}, false
 }
 
 // OverviewCardIDs returns every Overview card ID in page order.
@@ -80,12 +115,8 @@ func OverviewCardIDs() []string {
 
 // OverviewCardSpan returns a card's fixed [columns, rows] span.
 func OverviewCardSpan(id string) ([2]int, bool) {
-	for _, c := range overviewCards {
-		if c.id == id {
-			return c.span, true
-		}
-	}
-	return [2]int{}, false
+	c, ok := overviewCardEntry(id)
+	return c.span, ok
 }
 
 // OverviewLayout is one user's saved Overview grid. Cards and Parked map a
@@ -161,10 +192,14 @@ func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 
 // cardPos checks one [column, row] entry against the catalogue and the largest grid.
 func cardPos(id string, pos []int) ([2]int, [2]int, error) {
-	span, ok := OverviewCardSpan(id)
+	c, ok := overviewCardEntry(id)
 	if !ok {
 		return [2]int{}, [2]int{}, errors.New("overview: unknown card")
 	}
+	if c.health {
+		return [2]int{}, [2]int{}, fmt.Errorf("overview: %s is a router health card, not a grid card", id)
+	}
+	span := c.span
 	if len(pos) != 2 || pos[0] < 0 || pos[1] < 0 || pos[0] >= OverviewGridMax || pos[1] >= OverviewGridMax {
 		return [2]int{}, [2]int{}, fmt.Errorf("overview: %s needs a [column, row] from 0 to %d", id, OverviewGridMax-1)
 	}

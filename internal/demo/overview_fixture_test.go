@@ -118,63 +118,63 @@ func fixtureOverviewEvents() []Event {
 // one services card (DHCP pool) and one tunnels card (stale WireGuard peer).
 func fixtureClusters(o Overview) []VitalGroup {
 	if o.Scenario == "unavailable" {
-		return Clusters(map[string][]Vital{ClusterWAN: {{Title: "WAN link", Icon: "icon-internet", Value: "Unknown", Status: "unknown",
+		return Clusters(map[string][]Vital{ClusterWAN: {{ID: CardWANLink, Title: "WAN link", Icon: "icon-internet", Value: "Unknown", Status: "unknown",
 			Detail: "No current default route identifies the WAN.", Path: "/internet"}}})
 	}
-	dhcp := Vital{Title: "DHCP pools", Icon: "icon-records", Value: "78\u00a0%", Detail: "LAN 200 / 256 leases · fullest of 2 pools", Status: "ok", Path: "/services"}
-	wg := Vital{Title: "WireGuard", Icon: "icon-vpn", Value: "6 / 6", Detail: "peers with a handshake in the last 3\u00a0min", Status: "ok", Path: "/vpn/wireguard", Fallback: "/interfaces"}
+	dhcp := Vital{ID: CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Value: "78\u00a0%", Detail: "LAN 200 / 256 leases · fullest of 2 pools", Status: "ok", Path: "/services"}
+	wg := Vital{ID: CardWireGuard, Title: "WireGuard", Icon: "icon-vpn", Value: "6 / 6", Detail: "peers with a handshake in the last 3\u00a0min", Status: "ok", Path: "/vpn/wireguard", Fallback: "/interfaces"}
 	if o.Scenario == "warning" {
 		dhcp.Value, dhcp.Detail, dhcp.Status = "91\u00a0%", "LAN 233 / 256 leases · fullest of 2 pools", "warning"
 		wg.Value, wg.Detail, wg.Status = "5 / 6", "1 peer stale · no handshake for 3\u00a0min", "warning"
 	}
 	security := []Vital{
-		{Title: "Firewall", Icon: "icon-firewall", Value: "184 rules", Detail: "filter and NAT rulesets loaded · 3 NAT rules", Status: "ok", Path: "/firewall"},
-		{Title: "Firewall drops", Icon: "icon-shield", Value: "3 /s", Detail: "1.2M dropped since the ruleset loaded", Status: "ok", Path: "/firewall"},
-		{Title: "Conntrack", Icon: "icon-connections", Value: "4.7\u00a0%", Detail: "12.4k of 262k entries · 2.1k NAT", Status: "ok", Path: "/conntrack", Fallback: "/system"},
-		{Title: "Offload", Icon: "icon-acceleration", Value: "93.8\u00a0%", Detail: "ASK2 fast path · 9.9k flows", Status: "ok", Path: "/dataplane", Fallback: "/conntrack"},
+		{ID: CardFirewall, Title: "Firewall", Icon: "icon-firewall", Value: "184 rules", Detail: "filter and NAT rulesets loaded · 3 NAT rules", Status: "ok", Path: "/firewall"},
+		{ID: CardFirewallDrops, Title: "Firewall drops", Icon: "icon-shield", Value: "3 /s", Detail: "1.2M dropped since the ruleset loaded", Status: "ok", Path: "/firewall"},
+		{ID: CardConntrack, Title: "Conntrack", Icon: "icon-connections", Value: "4.7\u00a0%", Detail: "12.4k of 262k entries · 2.1k NAT", Status: "ok", Path: "/conntrack", Fallback: "/system"},
+		{ID: CardOffload, Title: "Offload", Icon: "icon-acceleration", Value: "93.8\u00a0%", Detail: "ASK2 fast path · 9.9k flows", Status: "ok", Path: "/dataplane", Fallback: "/conntrack"},
 	}
 	if v, ok := FirewallLogVital(o); ok {
 		security = append(security, v)
 	}
 	lan := []Vital{
-		{Title: "Errors & drops", Icon: "icon-counters", Value: "0 errors", Detail: "12 drops · last hour", Status: "ok", Path: "/interfaces"},
-		{Title: "LAN hosts", Icon: "icon-topology", Value: "47", Detail: "41 reachable · ARP/NDP", Status: "ok", Path: "/clients"},
+		{ID: CardErrorsDrops, Title: "Errors & drops", Icon: "icon-counters", Value: "0 errors", Detail: "12 drops · last hour", Status: "ok", Path: "/interfaces"},
+		{ID: CardLANHosts, Title: "LAN hosts", Icon: "icon-topology", Value: "47", Detail: "41 reachable · ARP/NDP", Status: "ok", Path: "/clients"},
 	}
 	if len(o.Talkers) > 0 {
 		t := o.Talkers[0]
-		lan = append(lan, Vital{Title: "Top talker", Icon: "icon-clients", Value: t.Name, Detail: t.Address + " · RX " + t.Received + " · TX " + t.Sent, Status: "ok", Link: "host:" + t.ID})
+		lan = append(lan, Vital{ID: CardTopTalker, Title: "Top talker", Icon: "icon-clients", Value: t.Name, Detail: t.Address + " · RX " + t.Received + " · TX " + t.Sent, Status: "ok", Link: "host:" + t.ID})
 	}
 	return Clusters(map[string][]Vital{
 		ClusterWAN: {
-			{Title: "WAN link", Icon: "icon-internet", Value: "Up", Detail: "eth0 · 1G", Status: "ok", Path: "/internet"},
-			{Title: "WAN identity", Icon: "icon-internet", Value: "203.0.113.42", Detail: "matches eth0 · no NAT · checked 4m ago · unchanged ≥\u00a03h · IPv6 2001:db8::42", Status: "ok", Path: "/internet"},
-			{Title: "DHCP lease", Icon: "icon-clock", Value: "Renews in 9h", Detail: "rebind in 18h · expires in 21h · 1d lease obtained 2h ago", Status: "ok", Link: "iface:eth0"},
-			{Title: "Default route", Icon: "icon-routing", Value: "IPv4 + IPv6", Detail: "eth0 via 203.0.113.1 · IPv6 via fe80::1", Status: "ok", Path: "/routing", Fallback: "/internet"},
-			{Title: "Reachability", Icon: "icon-diagnostics", Value: "8.4\u00a0ms", Detail: "upstream · loss 0\u00a0% · range 7.9–9.6\u00a0ms", Status: "ok", Path: "/diagnostics"},
-			{Title: "WAN load", Icon: "icon-bandwidth", Value: "42\u00a0%", Detail: "RX 420\u00a0Mb/s · TX 72\u00a0Mb/s · 10\u00a0s of 1G link", Status: "ok", Path: "/internet"},
-			{Title: "Speed test", Icon: "icon-history", Value: "938 / 412", Detail: "Mb/s down / up · 47\u00a0min ago · −2\u00a0% vs median", Status: "ok", Path: "/internet"},
+			{ID: CardWANLink, Title: "WAN link", Icon: "icon-internet", Value: "Up", Detail: "eth0 · 1G", Status: "ok", Path: "/internet"},
+			{ID: CardWANIdentity, Title: "WAN identity", Icon: "icon-internet", Value: "203.0.113.42", Detail: "matches eth0 · no NAT · checked 4m ago · unchanged ≥\u00a03h · IPv6 2001:db8::42", Status: "ok", Path: "/internet"},
+			{ID: CardDHCPLease, Title: "DHCP lease", Icon: "icon-clock", Value: "Renews in 9h", Detail: "rebind in 18h · expires in 21h · 1d lease obtained 2h ago", Status: "ok", Link: "iface:eth0"},
+			{ID: CardDefaultRoute, Title: "Default route", Icon: "icon-routing", Value: "IPv4 + IPv6", Detail: "eth0 via 203.0.113.1 · IPv6 via fe80::1", Status: "ok", Path: "/routing", Fallback: "/internet"},
+			{ID: CardReachability, Title: "Reachability", Icon: "icon-diagnostics", Value: "8.4\u00a0ms", Detail: "upstream · loss 0\u00a0% · range 7.9–9.6\u00a0ms", Status: "ok", Path: "/diagnostics"},
+			{ID: CardWANLoad, Title: "WAN load", Icon: "icon-bandwidth", Value: "42\u00a0%", Detail: "RX 420\u00a0Mb/s · TX 72\u00a0Mb/s · 10\u00a0s of 1G link", Status: "ok", Path: "/internet"},
+			{ID: CardSpeedTest, Title: "Speed test", Icon: "icon-history", Value: "938 / 412", Detail: "Mb/s down / up · 47\u00a0min ago · −2\u00a0% vs median", Status: "ok", Path: "/internet"},
 		},
 		ClusterLAN: lan,
 		ClusterServices: {
-			{Title: "DNS", Icon: "icon-tree", Value: "2.4\u00a0ms", Detail: "scheduled lookup answered", Status: "ok", Path: "/internet"},
+			{ID: CardDNS, Title: "DNS", Icon: "icon-tree", Value: "2.4\u00a0ms", Detail: "scheduled lookup answered", Status: "ok", Path: "/internet"},
 			dhcp,
-			{Title: "NTP", Icon: "icon-clock", Value: "Synced", Detail: "stratum 2 · offset 0.5\u00a0ms", Status: "ok", Path: "/services"},
-			{Title: "Daemons", Icon: "icon-services", Value: "All 9 up", Detail: "no failed service units", Status: "ok", Path: "/services"},
-			{Title: "Containers", Icon: "icon-container", Value: "2 / 2", Detail: "running", Status: "ok", Path: ContainersPath},
+			{ID: CardNTP, Title: "NTP", Icon: "icon-clock", Value: "Synced", Detail: "stratum 2 · offset 0.5\u00a0ms", Status: "ok", Path: "/services"},
+			{ID: CardDaemons, Title: "Daemons", Icon: "icon-services", Value: "All 9 up", Detail: "no failed service units", Status: "ok", Path: "/services"},
+			{ID: CardContainers, Title: "Containers", Icon: "icon-container", Value: "2 / 2", Detail: "running", Status: "ok", Path: ContainersPath},
 		},
 		ClusterSecurity: security,
 		ClusterTunnels: {
 			wg,
-			{Title: "Routing peers", Icon: "icon-routing", Value: "2 / 2", Detail: "BGP established · 14 routes", Status: "ok", Path: "/routing"},
-			{Title: "QoS", Icon: "icon-qos", Value: "No drops", Detail: "cake on eth0", Status: "ok", Path: "/qos"},
+			{ID: CardRoutingPeers, Title: "Routing peers", Icon: "icon-routing", Value: "2 / 2", Detail: "BGP established · 14 routes", Status: "ok", Path: "/routing"},
+			{ID: CardQoS, Title: "QoS", Icon: "icon-qos", Value: "No drops", Detail: "cake on eth0", Status: "ok", Path: "/qos"},
 		},
 		ClusterSystem: {
-			{Title: "CPU", Icon: "icon-resources", Value: "14\u00a0%", Detail: "hottest core 31\u00a0% · softirq 9\u00a0%", Status: "ok", Path: "/system"},
-			{Title: "Memory", Icon: "icon-resources", Value: "24\u00a0%", Detail: "1.9 of 8\u00a0GiB · no swap", Status: "ok", Path: "/system"},
-			{Title: "Disk", Icon: "icon-storage", Value: "41\u00a0%", Detail: "/ fullest · eMMC wear 10–20\u00a0%", Status: "ok", Path: "/system"},
-			{Title: "Temperature", Icon: "icon-system", Value: "58\u00a0°C", Detail: "SoC · crit 95\u00a0°C", Status: "ok", Path: "/system"},
-			{Title: "Fans", Icon: "icon-system", Value: "605\u00a0rpm", Detail: "fan1", Status: "ok", Path: "/system"},
-			{Title: "Power", Icon: "icon-plug", Value: "9.4\u00a0W", Detail: "USB Power Delivery", Status: "info", Path: "/system"},
+			{ID: CardCPU, Title: "CPU", Icon: "icon-resources", Value: "14\u00a0%", Detail: "hottest core 31\u00a0% · softirq 9\u00a0%", Status: "ok", Path: "/system"},
+			{ID: CardMemory, Title: "Memory", Icon: "icon-resources", Value: "24\u00a0%", Detail: "1.9 of 8\u00a0GiB · no swap", Status: "ok", Path: "/system"},
+			{ID: CardDisk, Title: "Disk", Icon: "icon-storage", Value: "41\u00a0%", Detail: "/ fullest · eMMC wear 10–20\u00a0%", Status: "ok", Path: "/system"},
+			{ID: CardTemperature, Title: "Temperature", Icon: "icon-system", Value: "58\u00a0°C", Detail: "SoC · crit 95\u00a0°C", Status: "ok", Path: "/system"},
+			{ID: CardFans, Title: "Fans", Icon: "icon-system", Value: "605\u00a0rpm", Detail: "fan1", Status: "ok", Path: "/system"},
+			{ID: CardPower, Title: "Power", Icon: "icon-plug", Value: "9.4\u00a0W", Detail: "USB Power Delivery", Status: "info", Path: "/system"},
 		},
 	})
 }

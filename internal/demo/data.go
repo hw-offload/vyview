@@ -107,6 +107,10 @@ type OverviewView struct {
 	Shell         Shell
 	EvidenceLinks map[string]string
 	Attention     []AttentionItem
+	Grid          OverviewGrid
+	// GridStore is "server" when the signed-in user's layout is saved in
+	// settings.json, otherwise "local" (kept in this browser).
+	GridStore string
 }
 
 // Overview cluster IDs, in the order the page shows them.

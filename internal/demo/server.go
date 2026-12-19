@@ -222,6 +222,17 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
 			view.Health = resolveVitalLinks([]VitalGroup{{Vitals: data.Health}}, meta.HiddenPaths, evidence, view.EvidenceLinks)[0].Vitals
 			view.Attention = attentionItems(view.Health, view.Clusters)
+			view.GridStore = "local"
+			var saved *OverviewLayout
+			if user := auth.UserFromContext(ctx); user != "" && opts.Preferences != nil {
+				view.GridStore = "server"
+				if raw := opts.Preferences.UserPref(user, "overview"); raw != nil {
+					if l, err := ParseOverviewLayout(raw); err == nil {
+						saved = &l
+					}
+				}
+			}
+			view.Grid = ArrangeOverviewGrid(view.Clusters, saved)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {

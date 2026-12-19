@@ -43,7 +43,7 @@ func TestOverviewTopSections(t *testing.T) {
 	}
 	body := get("warning")
 	last := -1
-	for _, marker := range []string{`class="verdict-state"`, `id="attention-title"`, `id="health-title"`, `id="ports-title"`, `class="overview-clusters"`} {
+	for _, marker := range []string{`class="verdict-state"`, `id="attention-title"`, `id="health-title"`, `id="ports-title"`, `data-ov-grid`} {
 		i := strings.Index(body, marker)
 		if i <= last {
 			t.Fatalf("%s is missing or out of order", marker)
