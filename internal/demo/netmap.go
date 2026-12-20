@@ -593,9 +593,9 @@ func (b *netMapBuilder) finish(flows []*nmFlow) *NetMap {
 // router, peer, tunnel and the multicast node in the right column.
 func (b *netMapBuilder) layout(m *NetMap) {
 	type group struct {
-		label, detail string
-		parent        *nmNode
-		hosts         []*nmNode
+		label  string
+		parent *nmNode
+		hosts  []*nmNode
 	}
 	var groups []*group
 	byKey := map[string]*group{}
