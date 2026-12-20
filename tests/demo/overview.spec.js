@@ -204,3 +204,15 @@ test('a layout saved before health and ports joined the grid gives way to the de
   await expect(gridCard(page, 'CPU')).toHaveCount(0)
   await expect(page.locator('[data-ov-grid] .ov-card')).toHaveCount(29)
 })
+
+for (const width of [1024, 390]) {
+  test(`the verdict is one row at ${width}px: the state whole, the explanation cut short`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 768 })
+    await page.goto('/?scenario=normal')
+    await expect(page.locator('.ov-verdict .verdict-state')).toHaveText('Healthy')
+    for (const part of ['.verdict-state', '.verdict-detail']) {
+      const { height, lineHeight } = await page.locator(`.ov-verdict ${part}`).evaluate(el => ({ height: el.getBoundingClientRect().height, lineHeight: Number.parseFloat(getComputedStyle(el).lineHeight) }))
+      expect(height, part).toBeLessThan(lineHeight * 1.5)
+    }
+  })
+}

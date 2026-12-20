@@ -3609,7 +3609,7 @@ a.bw-name:hover {
 }
 .overview .overview-identity { color: var(--muted); font-size: var(--type-small); }
 .overview .overview-identity b { color: var(--text); font-weight: 500; }
-.overview .verdict-state { font-weight: 700; }
+.overview .verdict-state { flex: none; font-weight: 700; white-space: nowrap; }
 .overview small { display: block; color: var(--muted); font-weight: 400; }
 .overview .overview-section-title { font-size: var(--type-small); margin-bottom: 6px; }
 .overview .overview-attention {
@@ -3868,7 +3868,6 @@ body[data-ov-editing] .overview .ov-grid > .ov-verdict { pointer-events: auto; c
   .overview .ov-grid { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); grid-template-rows: none; height: auto; }
   .overview .ov-grid > :is(.ov-card, .ov-verdict) { grid-column: auto; grid-row: auto; overflow: visible; container-type: normal; }
   .overview .ov-grid > .ov-verdict { grid-column: 1 / -1; }
-  .overview .verdict-detail { white-space: normal; }
   .overview .ov-tools { display: none; }
 }
 @media (max-width: 639px) {
