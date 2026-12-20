@@ -222,6 +222,10 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			view.Clusters = resolveVitalLinks(data.Clusters, meta.HiddenPaths, evidence, view.EvidenceLinks)
 			view.Health = resolveVitalLinks([]VitalGroup{{Vitals: data.Health}}, meta.HiddenPaths, evidence, view.EvidenceLinks)[0].Vitals
 			view.Attention = attentionItems(view.Health, view.Clusters)
+			view.VerdictHref = view.EvidenceLinks["/health"]
+			if r := data.Verdict.Reasons; len(r) > 0 && view.EvidenceLinks[r[0].Path] != "" {
+				view.VerdictHref = view.EvidenceLinks[r[0].Path]
+			}
 			view.GridStore = "local"
 			var saved *OverviewLayout
 			if user := auth.UserFromContext(ctx); user != "" && opts.Preferences != nil {
@@ -232,7 +236,11 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 					}
 				}
 			}
-			view.Grid = ArrangeOverviewGrid(view.Clusters, saved)
+			ports := slices.Clone(data.Ports)
+			for i := range ports {
+				ports[i].Href = view.EvidenceLinks["iface:"+ports[i].Name]
+			}
+			view.Grid = ArrangeOverviewGrid(append([]VitalGroup{{ID: ClusterHealth, Vitals: view.Health}}, view.Clusters...), ports, saved)
 			return "overview.html", view, "", nil
 		}
 		if reqPath == "/search" {

@@ -3609,21 +3609,7 @@ a.bw-name:hover {
 }
 .overview .overview-identity { color: var(--muted); font-size: var(--type-small); }
 .overview .overview-identity b { color: var(--text); font-weight: 500; }
-.overview .overview-verdict {
-  display: grid;
-  grid-template-columns: minmax(8rem, auto) 1fr;
-  align-items: center;
-  gap: 12px 24px;
-  padding: 14px 16px;
-  border-block: 1px solid var(--border);
-  background: var(--surface);
-}
-.overview .verdict-state { font-size: 22px; vertical-align: middle; }
-.overview .overview-verdict h2 { font-size: var(--type-small); margin-bottom: 2px; }
-.overview .overview-verdict p + p { margin-top: 4px; }
-.overview .verdict-warning .status-icon { color: var(--warn); }
-.overview .verdict-critical .status-icon { color: var(--crit); }
-.overview .verdict-ok .status-icon { color: var(--ok); }
+.overview .verdict-state { font-weight: 700; }
 .overview small { display: block; color: var(--muted); font-weight: 400; }
 .overview .overview-section-title { font-size: var(--type-small); margin-bottom: 6px; }
 .overview .overview-attention {
@@ -3837,16 +3823,55 @@ body[data-ov-editing][data-ov-dock="bottom"] .overview .ov-stack-group { width: 
 .overview .vital-warning .status-icon { color: var(--warn); }
 .overview .vital-critical .status-icon { color: var(--crit); }
 .overview .vital-info .status-icon { color: var(--info); }
+/* The router verdict is a fixed card: sunk into the page so it reads as part
+   of it, not a card to move (docs/ui/pages/01-overview.md §2). */
+.overview .ov-grid > .ov-verdict {
+  z-index: 1; min-height: 0; overflow: hidden; container-type: size;
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+  border-left: 3px solid var(--unknown);
+  box-shadow: inset 0 3px 8px rgb(0 0 0 / 35%), inset 0 -1px 0 rgb(255 255 255 / 5%);
+}
+.overview .ov-verdict .vital-head > .status-icon { width: 20px; height: 20px; flex: none; }
+.overview .ov-verdict.vital-ok { border-left-color: var(--ok); }
+.overview .ov-verdict.vital-warning { border-left-color: var(--warn); }
+.overview .ov-verdict.vital-critical { border-left-color: var(--crit); }
+.overview .ov-verdict.vital-ok .status-icon { color: var(--ok); }
+.overview .ov-verdict .vital-value { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.overview .verdict-detail { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--type-small); font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+.overview .ov-verdict.vital-ok h3 { color: var(--text); }
+.overview .ov-fixed-tag { display: none; margin-left: auto; padding: 0 6px; border: 1px solid var(--border); color: var(--muted); font-size: var(--type-caption); }
+body[data-ov-editing] .overview .ov-fixed-tag { display: inline-block; }
+body[data-ov-editing] .overview .ov-grid > .ov-verdict { pointer-events: auto; cursor: not-allowed; }
+/* Router health cards always state their health; port cards keep the port
+   tile's top bar (docs/ui/pages/01-overview.md §4 and §5). */
+.overview .ov-health { border-left: 3px solid var(--unknown); }
+.overview .ov-health.vital-ok { border-left-color: var(--ok); }
+.overview .ov-health.vital-warning { border-left-color: var(--warn); }
+.overview .ov-health.vital-critical { border-left-color: var(--crit); }
+.overview .ov-health .vital-value { font-weight: 700; }
+.overview .ov-grid > .ov-health .status-label { position: absolute; right: 12px; bottom: 10px; margin: 0; }
+.overview .ov-health.vital-ok .status-label .status-icon { color: var(--ok); }
+.overview .ov-port { border-top: 3px solid var(--unknown); }
+.overview .ov-port.port-up { border-top-color: var(--ok); }
+.overview .ov-port.port-fault { border-top-color: var(--warn); }
+.overview .ov-port.port-idle .vital-value { color: var(--muted); }
+.overview .ov-port .vital-value { font-size: 15px; }
+.overview .ov-port.port-up .vital-value .status-icon { color: var(--ok); }
+.overview .ov-port h3 a, .overview .ov-port h3 span { color: var(--text); }
+.overview .ov-stack .ov-port .status-icon { display: none; }
+@container (height < 40px) or (width < 110px) { .overview .ov-card .status-label { display: none; } }
 .overview .vital-unknown .status-icon { color: var(--unknown); }
 .overview .vital-unknown .vital-value { color: var(--muted); }
 @media (max-width: 899px) {
   /* Below 900 px the cards are a list in the user's grid order; layouts are edited on wider screens. */
   .overview .ov-grid { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); grid-template-rows: none; height: auto; }
-  .overview .ov-grid > .ov-card { grid-column: auto; grid-row: auto; overflow: visible; container-type: normal; }
+  .overview .ov-grid > :is(.ov-card, .ov-verdict) { grid-column: auto; grid-row: auto; overflow: visible; container-type: normal; }
+  .overview .ov-grid > .ov-verdict { grid-column: 1 / -1; }
+  .overview .verdict-detail { white-space: normal; }
   .overview .ov-tools { display: none; }
 }
 @media (max-width: 639px) {
-  .overview .overview-verdict { grid-template-columns: minmax(0, 1fr); gap: 5px; }
   .overview .ov-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .overview .vital { padding: 10px 12px 12px; }
   .overview .vital-value { font-size: 18px; }

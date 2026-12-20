@@ -7,7 +7,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(11, 18, 32)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(13, 21, 38)')
-  await expect(page.locator('.overview-verdict')).toHaveCSS('background-color', 'rgb(17, 26, 46)')
+  await expect(page.locator('.ov-card').first()).toHaveCSS('background-color', 'rgb(17, 26, 46)')
 
   await page.getByRole('link', { name: 'settings', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toHaveValue('dark')
@@ -17,7 +17,7 @@ test('default dark and selected light themes render the design-system colors', a
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 249, 252)')
   await expect(page.locator('.rail')).toHaveCSS('background-color', 'rgb(238, 242, 247)')
-  await expect(page.locator('.overview-verdict')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.ov-card').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
 })

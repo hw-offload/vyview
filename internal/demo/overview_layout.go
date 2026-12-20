@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // Overview card IDs name each card in a saved Overview layout
@@ -52,8 +54,35 @@ const (
 	OverviewGridMax = 10
 )
 
-// overviewCard is one catalogue entry. Health cards are shown as router
-// health above the grid and never placed on it. Optional cards depend on a
+// The router verdict is a fixed card on the first two boxes of row 1: it is
+// never moved, removed or saved, and no other card may cover those boxes.
+var verdictCells = [][2]int{{0, 0}, {1, 0}}
+
+// OverviewLayoutVersion marks a saved layout that knows the health and port
+// cards. A layout without it was saved before they joined the grid and is
+// replaced by the default layout once.
+const OverviewLayoutVersion = 2
+
+// Port cards are named after the physical port: "port:eth0". The name follows
+// the Linux interface name rules: at most 15 bytes, no slash or white space.
+const portCardPrefix = "port:"
+
+var portCardName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
+
+// PortCardID is the Overview card ID of a physical port.
+func PortCardID(port string) string { return portCardPrefix + port }
+
+// portOfCard returns the port a card ID names, if it names one.
+func portOfCard(id string) (string, bool) {
+	name, ok := strings.CutPrefix(id, portCardPrefix)
+	if !ok || !portCardName.MatchString(name) {
+		return "", false
+	}
+	return name, true
+}
+
+// overviewCard is one catalogue entry. Health cards always state their health,
+// Healthy included; the other cards stay quiet until a breach. Optional cards depend on a
 // feature being configured; the stack says so when they have no reading.
 // page is the card's deep dive (a card that opens one host or interface names
 // the page that lists them); covers lists other pages whose numbers the card
@@ -92,12 +121,12 @@ var overviewCards = []overviewCard{
 	{CardWireGuard, "WireGuard", "icon-vpn", ClusterTunnels, [2]int{1, 1}, false, true, "/vpn/wireguard", nil},
 	{CardRoutingPeers, "Routing peers", "icon-routing", ClusterTunnels, [2]int{1, 1}, false, true, "/routing", nil},
 	{CardQoS, "QoS", "icon-qos", ClusterTunnels, [2]int{1, 1}, false, true, "/qos", nil},
-	{CardCPU, "CPU", "icon-resources", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardCPU, "CPU", "icon-resources", ClusterHealth, [2]int{1, 1}, true, false, "/system", nil},
 	{CardMemory, "Memory", "icon-resources", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
 	{CardDisk, "Disk", "icon-storage", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
-	{CardTemperature, "Temperature", "icon-system", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
-	{CardFans, "Fans", "icon-system", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
-	{CardPower, "Power", "icon-plug", ClusterSystem, [2]int{1, 1}, true, false, "/system", nil},
+	{CardTemperature, "Temperature", "icon-system", ClusterHealth, [2]int{1, 1}, true, false, "/system", nil},
+	{CardFans, "Fans", "icon-system", ClusterHealth, [2]int{1, 1}, true, false, "/system", nil},
+	{CardPower, "Power", "icon-plug", ClusterHealth, [2]int{1, 1}, true, false, "/system", nil},
 	{CardUptime, "Uptime", "icon-history", ClusterSystem, [2]int{1, 1}, false, false, "/system", nil},
 }
 
@@ -143,8 +172,12 @@ func OverviewCardsFor(page string) []string {
 	return out
 }
 
-// OverviewCardSpan returns a card's fixed [columns, rows] span.
+// OverviewCardSpan returns a card's fixed [columns, rows] span. A port card
+// is one box.
 func OverviewCardSpan(id string) ([2]int, bool) {
+	if _, ok := portOfCard(id); ok {
+		return [2]int{1, 1}, true
+	}
 	c, ok := overviewCardEntry(id)
 	return c.span, ok
 }
@@ -152,22 +185,24 @@ func OverviewCardSpan(id string) ([2]int, bool) {
 // OverviewLayout is one user's saved Overview grid. Cards and Parked map a
 // card ID to its zero-based [column, row].
 type OverviewLayout struct {
-	Cols   int               `json:"cols"`
-	Rows   int               `json:"rows"`
-	Dock   string            `json:"dock"`
-	Cards  map[string][2]int `json:"cards"`
-	Parked map[string][2]int `json:"parked"`
+	Version int               `json:"version"`
+	Cols    int               `json:"cols"`
+	Rows    int               `json:"rows"`
+	Dock    string            `json:"dock"`
+	Cards   map[string][2]int `json:"cards"`
+	Parked  map[string][2]int `json:"parked"`
 }
 
 // ParseOverviewLayout decodes and validates a stored or submitted layout;
 // nothing partly valid is returned.
 func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 	var in struct {
-		Cols   *int             `json:"cols"`
-		Rows   *int             `json:"rows"`
-		Dock   string           `json:"dock"`
-		Cards  map[string][]int `json:"cards"`
-		Parked map[string][]int `json:"parked"`
+		Version int              `json:"version"`
+		Cols    *int             `json:"cols"`
+		Rows    *int             `json:"rows"`
+		Dock    string           `json:"dock"`
+		Cards   map[string][]int `json:"cards"`
+		Parked  map[string][]int `json:"parked"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -177,10 +212,13 @@ func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return OverviewLayout{}, errors.New("overview: trailing data")
 	}
+	if in.Version != OverviewLayoutVersion {
+		return OverviewLayout{}, fmt.Errorf("overview: layout version must be %d", OverviewLayoutVersion)
+	}
 	if in.Cols == nil || in.Rows == nil || in.Cards == nil || in.Parked == nil {
 		return OverviewLayout{}, errors.New("overview: cols, rows, dock, cards and parked are required")
 	}
-	l := OverviewLayout{Cols: *in.Cols, Rows: *in.Rows, Dock: in.Dock, Cards: map[string][2]int{}, Parked: map[string][2]int{}}
+	l := OverviewLayout{Version: in.Version, Cols: *in.Cols, Rows: *in.Rows, Dock: in.Dock, Cards: map[string][2]int{}, Parked: map[string][2]int{}}
 	if l.Cols < OverviewGridMin || l.Cols > OverviewGridMax || l.Rows < OverviewGridMin || l.Rows > OverviewGridMax {
 		return OverviewLayout{}, fmt.Errorf("overview: cols and rows must be %d to %d", OverviewGridMin, OverviewGridMax)
 	}
@@ -188,6 +226,9 @@ func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 		return OverviewLayout{}, errors.New("overview: dock must be side or bottom")
 	}
 	used := map[[2]int]bool{}
+	for _, cell := range verdictCells {
+		used[cell] = true
+	}
 	for id, pos := range in.Cards {
 		at, span, err := cardPos(id, pos)
 		if err != nil {
@@ -200,7 +241,7 @@ func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 			for y := range span[1] {
 				cell := [2]int{at[0] + x, at[1] + y}
 				if used[cell] {
-					return OverviewLayout{}, fmt.Errorf("overview: %s overlaps another card", id)
+					return OverviewLayout{}, fmt.Errorf("overview: %s overlaps another card or the verdict", id)
 				}
 				used[cell] = true
 			}
@@ -222,14 +263,10 @@ func ParseOverviewLayout(raw []byte) (OverviewLayout, error) {
 
 // cardPos checks one [column, row] entry against the catalogue and the largest grid.
 func cardPos(id string, pos []int) ([2]int, [2]int, error) {
-	c, ok := overviewCardEntry(id)
+	span, ok := OverviewCardSpan(id)
 	if !ok {
 		return [2]int{}, [2]int{}, errors.New("overview: unknown card")
 	}
-	if c.health {
-		return [2]int{}, [2]int{}, fmt.Errorf("overview: %s is a router health card, not a grid card", id)
-	}
-	span := c.span
 	if len(pos) != 2 || pos[0] < 0 || pos[1] < 0 || pos[0] >= OverviewGridMax || pos[1] >= OverviewGridMax {
 		return [2]int{}, [2]int{}, fmt.Errorf("overview: %s needs a [column, row] from 0 to %d", id, OverviewGridMax-1)
 	}

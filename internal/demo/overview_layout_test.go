@@ -29,9 +29,9 @@ func TestOverviewCardCatalogue(t *testing.T) {
 
 func TestParseOverviewLayoutAcceptsValidGrids(t *testing.T) {
 	for name, body := range map[string]string{
-		"default-ish": `{"cols":6,"rows":8,"dock":"side","cards":{"wan-link":[0,0],"wan-identity":[1,0],"firewall-logs":[4,3]},"parked":{"containers":[3,2]}}`,
-		"cleared":     `{"cols":5,"rows":5,"dock":"bottom","cards":{},"parked":{}}`,
-		"max corner":  `{"cols":10,"rows":10,"dock":"side","cards":{"firewall-logs":[8,8]},"parked":{"optics":[9,9],"qos":[9,9]}}`,
+		"default-ish": `{"version":2,"cols":6,"rows":8,"dock":"side","cards":{"wan-link":[0,1],"wan-identity":[1,1],"firewall-logs":[4,3]},"parked":{"containers":[3,2]}}`,
+		"cleared":     `{"version":2,"cols":5,"rows":5,"dock":"bottom","cards":{},"parked":{}}`,
+		"max corner":  `{"version":2,"cols":10,"rows":10,"dock":"side","cards":{"firewall-logs":[8,8]},"parked":{"optics":[9,9],"qos":[9,9]}}`,
 	} {
 		l, err := ParseOverviewLayout([]byte(body))
 		if err != nil {
@@ -45,14 +45,14 @@ func TestParseOverviewLayoutAcceptsValidGrids(t *testing.T) {
 }
 
 func TestParseOverviewLayoutRejects(t *testing.T) {
-	ok := `"cols":6,"rows":8,"dock":"side"`
+	ok := `"version":2,"cols":6,"rows":8,"dock":"side"`
 	for name, body := range map[string]string{
 		"not object":        `[]`,
-		"missing cols":      `{"rows":8,"dock":"side","cards":{},"parked":{}}`,
-		"cols too small":    `{"cols":4,"rows":8,"dock":"side","cards":{},"parked":{}}`,
-		"rows too large":    `{"cols":6,"rows":11,"dock":"side","cards":{},"parked":{}}`,
-		"fractional cols":   `{"cols":6.5,"rows":8,"dock":"side","cards":{},"parked":{}}`,
-		"bad dock":          `{"cols":6,"rows":8,"dock":"top","cards":{},"parked":{}}`,
+		"missing cols":      `{"version":2,"rows":8,"dock":"side","cards":{},"parked":{}}`,
+		"cols too small":    `{"version":2,"cols":4,"rows":8,"dock":"side","cards":{},"parked":{}}`,
+		"rows too large":    `{"version":2,"cols":6,"rows":11,"dock":"side","cards":{},"parked":{}}`,
+		"fractional cols":   `{"version":2,"cols":6.5,"rows":8,"dock":"side","cards":{},"parked":{}}`,
+		"bad dock":          `{"version":2,"cols":6,"rows":8,"dock":"top","cards":{},"parked":{}}`,
 		"missing cards":     `{` + ok + `,"parked":{}}`,
 		"unknown field":     `{` + ok + `,"cards":{},"parked":{},"x":1}`,
 		"unknown card":      `{` + ok + `,"cards":{"nope":[0,0]},"parked":{}}`,
@@ -67,8 +67,6 @@ func TestParseOverviewLayoutRejects(t *testing.T) {
 		"placed and parked": `{` + ok + `,"cards":{"dns":[0,0]},"parked":{"dns":[1,1]}}`,
 		"parked past max":   `{` + ok + `,"cards":{},"parked":{"dns":[10,0]}}`,
 		"trailing data":     `{` + ok + `,"cards":{},"parked":{}} {}`,
-		"health card":       `{` + ok + `,"cards":{"cpu":[0,0]},"parked":{}}`,
-		"parked health":     `{` + ok + `,"cards":{},"parked":{"fans":[0,0]}}`,
 		"null":              `null`,
 	} {
 		if _, err := ParseOverviewLayout([]byte(body)); err == nil {

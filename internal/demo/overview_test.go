@@ -23,16 +23,20 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 			t.Errorf("legacy panels still appear after the vital clusters: %s", marker)
 		}
 	}
-	// Without a saved layout the grid follows the clusters: each starts a new row.
+	// Without a saved layout the grid starts with the verdict and health row and two rows
+	// of ports; then each cluster starts a new row unless it fits on the last one.
 	var ids []string
-	for _, m := range regexp.MustCompile(`class="vital vital-[a-z]+ ov-card (ovc-c\d+ ovc-r\d+)[^"]*" data-key="ov-([a-z-]+)"`).FindAllStringSubmatch(body, -1) {
+	for _, m := range regexp.MustCompile(`class="vital vital-[a-z]+ ov-card[^"]* (ovc-c\d+ ovc-r\d+)[^"]*" data-key="ov-([a-z0-9:-]+)"`).FindAllStringSubmatch(body, -1) {
 		ids = append(ids, m[2]+"@"+m[1])
 	}
-	if got := strings.Join(ids[:3], " "); got != "wan-link@ovc-c1 ovc-r1 wan-identity@ovc-c2 ovc-r1 dhcp-lease@ovc-c4 ovc-r1" {
+	if got := strings.Join(ids[:6], " "); got != "cpu@ovc-c3 ovc-r1 temperature@ovc-c4 ovc-r1 fans@ovc-c5 ovc-r1 power@ovc-c6 ovc-r1 port:eth0@ovc-c1 ovc-r2 port:eth1@ovc-c2 ovc-r2" {
 		t.Fatalf("grid starts %q", got)
 	}
-	if !strings.Contains(body, `data-key="ov-errors-drops"`) || !strings.Contains(body, `ovc-c1 ovc-r3" data-key="ov-errors-drops"`) {
-		t.Error("Interfaces & LAN does not start its own row")
+	if !strings.Contains(body, `ovc-c1 ovc-r4" data-key="ov-wan-link"`) {
+		t.Error("the vitals do not start below the two port rows")
+	}
+	if !strings.Contains(body, `ovc-c1 ovc-r6" data-key="ov-errors-drops"`) {
+		t.Error("Interfaces & LAN does not start its own row when it does not fit on the last one")
 	}
 	if !strings.Contains(body, `data-store="local"`) {
 		t.Error("an anonymous view must keep its layout in the browser")

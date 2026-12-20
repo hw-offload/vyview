@@ -2,10 +2,12 @@ const { test, expect } = require('@playwright/test')
 
 test('flat square surfaces and active indicators are consistent across views', async ({ page }) => {
   await page.goto('/')
-  for (const selector of ['.vital', '.demo-badge', '.rail nav a', '.overview-verdict']) {
+  for (const selector of ['.vital', '.demo-badge', '.rail nav a', '.ov-verdict']) {
     await expect(page.locator(selector).first()).toHaveCSS('border-radius', '0px')
   }
-  await expect(page.locator('.vital').first()).toHaveCSS('box-shadow', 'none')
+  await expect(page.locator('.ov-card').first()).toHaveCSS('box-shadow', 'none')
+  // The fixed verdict card is the one sunken surface: it cannot be moved.
+  await expect(page.locator('.ov-verdict')).toHaveCSS('box-shadow', /inset/)
   await expect(page.locator('.rail nav .nav-active')).toHaveCSS('border-left-color', 'rgb(34, 211, 238)')
   await page.evaluate(() => document.fonts.ready)
   const expanded = await page.locator('.rail').evaluate(rail => getComputedStyle(rail).width)

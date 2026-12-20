@@ -5,8 +5,13 @@
 ;(() => {
   const MIN = 5
   const MAX = 10
-  const DEFAULT = { cols: 6, rows: 8, dock: 'side' }
+  // Version 2 layouts know the health and port cards; an older one gives way
+  // to the default layout once.
+  const VERSION = 2
+  const DEFAULT = { version: VERSION, cols: 6, rows: 8, dock: 'side' }
   const LOCAL_KEY = 'vyview.overview'
+  // The router verdict is fixed on the first two boxes of row 1 (overview_layout.go).
+  const FIXED_CELLS = ['0,0', '1,0']
   const SAVE_IDLE = 2000 // write after 2 s without a change
   const SAVE_GAP = 6000 // and at most 10 writes a minute
 
@@ -36,11 +41,11 @@
   const locked = card => card.classList.contains('is-locked')
   const title = card => card.querySelector('h3')?.textContent.trim() || card.dataset.id
 
-  const validLayout = l => l && Number.isInteger(l.cols) && Number.isInteger(l.rows) &&
+  const validLayout = l => l && l.version === VERSION && Number.isInteger(l.cols) && Number.isInteger(l.rows) &&
     l.cols >= MIN && l.cols <= MAX && l.rows >= MIN && l.rows <= MAX &&
     (l.dock === 'side' || l.dock === 'bottom') && l.cards && typeof l.cards === 'object' && l.parked && typeof l.parked === 'object'
 
-  const copy = l => ({ cols: l.cols, rows: l.rows, dock: l.dock, cards: { ...l.cards }, parked: { ...l.parked } })
+  const copy = l => ({ version: VERSION, cols: l.cols, rows: l.rows, dock: l.dock, cards: { ...l.cards }, parked: { ...l.parked } })
 
   const cellsOf = (id, at) => {
     const card = cardOf(id)
@@ -51,7 +56,7 @@
   }
 
   const occupied = (except, lay = state.cards) => {
-    const used = new Set()
+    const used = new Set(FIXED_CELLS)
     for (const [id, at] of Object.entries(lay)) {
       if (id !== except) for (const cell of cellsOf(id, at)) used.add(cell)
     }
@@ -71,7 +76,7 @@
   // reconcile places a stored layout on the cards this page has readings for,
   // the way the server does for a signed-in user.
   const reconcile = saved => {
-    const next = { cols: saved.cols, rows: saved.rows, dock: saved.dock, cards: {}, parked: {} }
+    const next = { version: VERSION, cols: saved.cols, rows: saved.rows, dock: saved.dock, cards: {}, parked: {} }
     const ids = new Set(cards().map(c => c.dataset.id))
     const usable = id => ids.has(id) && !locked(cardOf(id))
     for (const id of Object.keys(saved.cards).sort((a, b) => a.localeCompare(b))) {
@@ -88,28 +93,58 @@
     return next
   }
 
-  // defaultLayout starts each cluster on a new row, in catalogue order.
+  // defaultLayout builds the server's default layout (overview_grid.go): the
+  // health row, two rows of ports, then the clusters. A cluster continues on
+  // the last row of the one before it when all its cards fit there, otherwise
+  // it starts a new row. Cards that do not fit stay in the stack.
   const defaultLayout = () => {
     const next = { ...DEFAULT, cards: {}, parked: {} }
-    const clusters = qa('[data-ov-group]').map(g => g.dataset.ovGroup)
-    let start = 0
-    for (const cluster of clusters) {
-      let rowEnd = start
-      const group = cards().filter(c => c.dataset.cluster === cluster && !locked(c))
-        .sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order))
-      for (const card of group) {
-        const id = card.dataset.id
-        search: for (let r = start; r < next.rows; r++) {
-          for (let c = 0; c < next.cols; c++) {
-            if (fitsIn(id, [c, r], occupied(null, next.cards), next.cols, next.rows)) {
-              next.cards[id] = [c, r]
-              rowEnd = Math.max(rowEnd, r + spanOf(card)[1])
-              break search
-            }
+    const firstFit = (id, from, to) => {
+      for (let r = from; r < Math.min(to, next.rows); r++) {
+        for (let c = 0; c < next.cols; c++) {
+          if (fitsIn(id, [c, r], occupied(null, next.cards), next.cols, next.rows)) {
+            next.cards[id] = [c, r]
+            return r
           }
         }
       }
-      start = rowEnd
+      return -1
+    }
+    let start = 0
+    let lastRow = -1
+    for (const group of qa('[data-ov-group]')) {
+      const band = Number(group.dataset.ovBand) || 0
+      const members = cards().filter(c => c.dataset.cluster === group.dataset.ovGroup && !locked(c))
+        .sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order))
+      if (band) {
+        for (const card of members) firstFit(card.dataset.id, start, start + band)
+        start += band
+        lastRow = -1
+        continue
+      }
+      if (!members.length) continue
+      let end = start
+      let joined = lastRow >= 0
+      if (joined) {
+        const done = []
+        for (const card of members) {
+          if (firstFit(card.dataset.id, lastRow, lastRow + 1) < 0) { joined = false; break }
+          done.push(card.dataset.id)
+          end = Math.max(end, lastRow + spanOf(card)[1])
+        }
+        if (!joined) {
+          for (const id of done) delete next.cards[id]
+          end = start
+        }
+      }
+      if (!joined) {
+        for (const card of members) {
+          const r = firstFit(card.dataset.id, start, Infinity)
+          if (r >= 0) end = Math.max(end, r + spanOf(card)[1])
+        }
+      }
+      start = end
+      lastRow = end - 1
     }
     for (const card of cards().filter(locked)) {
       if (state?.parked[card.dataset.id]) next.parked[card.dataset.id] = state.parked[card.dataset.id]
@@ -211,6 +246,7 @@
         slots.appendChild(b)
       }
     }
+    for (const a of qa('[data-fixed] a')) a.tabIndex = -1
     for (const card of cards()) {
       const onGrid = card.parentElement === grid
       card.tabIndex = locked(card) ? -1 : 0
@@ -235,6 +271,7 @@
 
   const undecorate = () => {
     q('[data-ov-slots]')?.remove()
+    for (const a of qa('[data-fixed] a')) a.removeAttribute('tabindex')
     for (const card of cards()) {
       card.removeAttribute('tabindex')
       card.removeAttribute('aria-label')
@@ -436,6 +473,7 @@
       hint('Default layout restored.')
       return
     }
+    if (t.closest('[data-fixed]')) { hint('The router verdict always stays in the first two boxes.'); return }
     const x = t.closest('.ov-x')
     if (x) { remove(x.closest('.ov-card').dataset.id); return }
     const slot = t.closest('.ov-slot')

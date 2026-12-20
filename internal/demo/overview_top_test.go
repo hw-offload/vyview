@@ -43,26 +43,35 @@ func TestOverviewTopSections(t *testing.T) {
 	}
 	body := get("warning")
 	last := -1
-	for _, marker := range []string{`class="verdict-state"`, `id="attention-title"`, `id="health-title"`, `id="ports-title"`, `data-ov-grid`} {
+	for _, marker := range []string{`id="attention-title"`, `data-ov-grid`, `class="verdict-state"`, `data-key="ov-cpu"`} {
 		i := strings.Index(body, marker)
 		if i <= last {
 			t.Fatalf("%s is missing or out of order", marker)
 		}
 		last = i
 	}
-	for _, title := range []string{"CPU", "Temperature", "Fans", "Power"} {
-		if !regexp.MustCompile(`<h3><a href="/system[^"]*">` + title + `</a></h3>`).MatchString(body) {
-			t.Errorf("health card %q does not link to System", title)
+	// Health and ports are grid cards now, not sections of their own.
+	for _, marker := range []string{`id="health-title"`, `id="ports-title"`, `class="port-strip"`} {
+		if strings.Contains(body, marker) {
+			t.Errorf("%s still appears above the grid", marker)
 		}
 	}
-	if !regexp.MustCompile(`class="port-tile port-up port-fault" href="/interfaces/eth3`).MatchString(body) {
+	for _, title := range []string{"CPU", "Temperature", "Fans", "Power"} {
+		if !regexp.MustCompile(`ov-health[^"]*" data-key="ov-[a-z]+"[^>]*>(?s:.)*?<a class="vital-link" href="/system[^"]*">` + title + `</a>`).MatchString(body) {
+			t.Errorf("health card %q is not a grid card linking to System", title)
+		}
+	}
+	if !regexp.MustCompile(`<span class="status-label">(?s:.)*?Healthy</span>`).MatchString(body) {
+		t.Error("a healthy health card must say Healthy")
+	}
+	if !regexp.MustCompile(`ov-port port-up port-fault [^"]*" data-key="ov-port:eth3"(?s:.)*?href="/interfaces/eth3`).MatchString(body) {
 		t.Error("a port with errors must be marked and link to its details")
 	}
 	if strings.Contains(get("normal"), `id="attention-title"`) {
 		t.Error("a healthy router needs no attention section")
 	}
 	missing := get("unavailable")
-	for _, marker := range []string{`id="attention-title"`, `id="health-title"`, `id="ports-title"`} {
+	for _, marker := range []string{`id="attention-title"`, `data-key="ov-port:`} {
 		if strings.Contains(missing, marker) {
 			t.Errorf("%s must be hidden without a current sample", marker)
 		}

@@ -23,34 +23,11 @@
           </div>
         </section>
 
-        <section class="overview-verdict verdict-{{.Verdict.Status}}" aria-labelledby="verdict-title">
-          <div><h2 id="verdict-title"><a href="{{index .EvidenceLinks `/health`}}">Router verdict</a></h2>
-            {{template "status-icon" .Verdict.Status}} <strong class="verdict-state">{{.Verdict.State}}</strong></div>
-          <div><p>{{.Verdict.Detail}}</p><small>Derived from the available checks · no single CLI equivalent</small>{{range .Verdict.Reasons}}
-            <p><a href="{{index $.EvidenceLinks .Path}}">{{.Object}}</a>{{if ne .Text $.Verdict.Detail}} · {{.Text}}{{end}} {{with .Observed}}<small>Observed {{.}}</small>{{end}}</p>{{end}}</div>
-        </section>
-
         {{if .Attention}}<section aria-labelledby="attention-title">
           <h2 id="attention-title" class="overview-section-title">Needs attention</h2>
           <ul class="overview-attention" role="list">{{range .Attention}}<li class="attention-card status-{{.Status}}">
             <span class="attention-object">{{template "status-icon" .Status}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}<strong>{{.Title}}</strong>{{end}}</span>
             <span>{{.Text}}</span></li>{{end}}</ul>
-        </section>{{end}}
-        {{if .Health}}<section aria-labelledby="health-title">
-          <h2 id="health-title" class="sr-only">Router health</h2>
-          <div class="kpi-grid overview-health">{{range .Health}}<article class="card kpi status-{{.Status}}">
-            <h3>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3><p class="kpi-value">{{.Value}}</p>{{with .Detail}}<p class="muted">{{.}}</p>{{end}}
-            {{if ne .Status `info`}}<span class="status-label">{{template "status-icon" .Status}}{{if eq .Status `ok`}}Healthy{{else if eq .Status `warning`}}Warning{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>{{end}}
-          </article>{{end}}</div>
-        </section>{{end}}
-        {{if .Ports}}<section aria-labelledby="ports-title">
-          <h2 id="ports-title" class="overview-section-title">Ports</h2>
-          <ul class="port-strip" role="list">{{range .Ports}}<li><a class="port-tile {{if eq .Status `Up`}}port-up{{else}}port-idle{{end}}{{if .Fault}} port-fault{{end}}" href="{{index $.EvidenceLinks (printf `iface:%s` .Name)}}">
-            <span class="port-top"><strong class="mono">{{.Name}}</strong>{{with .Connector}}<span class="port-connector">{{.}}</span>{{end}}</span>
-            <span class="port-status">{{if eq .Status `Up`}}{{template "status-icon" `ok`}}{{.Speed}}{{else}}{{if eq .SL `A/D`}}Disabled{{else}}No carrier{{end}}{{end}} · {{.SL}}</span>
-            {{with .Fault}}<span class="overview-fault port-desc">{{.}}</span>{{end}}{{with .Drops}}<span class="port-desc">{{.}}</span>{{end}}{{with .Description}}<span class="port-desc">{{.}}</span>{{end}}
-            {{if .Children}}<span class="port-children">{{range .Children}}<span class="child-pill mono">{{.}}</span>{{end}}</span>{{end}}
-          </a></li>{{end}}</ul>
         </section>{{end}}
         <section class="ov" id="vitals" aria-labelledby="ov-title" data-ov data-store="{{.GridStore}}" data-layout="{{.Grid.LayoutJSON}}" data-csrf="{{.Shell.LogoutCSRF}}">
           <div class="ov-head">
@@ -68,16 +45,18 @@
               <button type="button" class="ov-btn ov-primary" data-ov-edit aria-pressed="false">Edit layout</button>
             </div>
           </div>
-          <div class="ov-board"><ul class="ov-grid ov-cols-{{.Grid.Cols}} ov-rows-{{.Grid.Rows}}" role="list" data-ov-grid aria-label="Vital cards">{{range .Grid.Cards}}
-            <li class="vital vital-{{.Status}} ov-card {{.Classes}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}">{{template "ov-vital" .Vital}}</li>{{end}}
+          <div class="ov-board"><ul class="ov-grid ov-cols-{{.Grid.Cols}} ov-rows-{{.Grid.Rows}}" role="list" data-ov-grid aria-label="Vital cards">
+            <li class="vital vital-{{.Verdict.Status}} ov-verdict ovc-c1 ovc-r1 ovc-w2" data-key="ov-verdict" data-fixed><div class="vital-head">{{template "status-icon" .Verdict.Status}}<h3><a class="vital-link" href="{{.VerdictHref}}">Router verdict</a></h3><span class="ov-fixed-tag">Fixed</span></div>
+              <p class="vital-value"><strong class="verdict-state">{{.Verdict.State}}</strong>{{with .Verdict.Detail}} <span class="verdict-detail" title="{{.}}">{{.}}</span>{{end}}</p></li>{{range .Grid.Cards}}
+            <li class="vital vital-{{.Status}} ov-card {{.Classes}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}">{{if .Port}}{{template "ov-port" .}}{{else}}{{template "ov-vital" .Vital}}{{if .Health}}{{template "ov-health" .Status}}{{end}}{{end}}</li>{{end}}
           </ul></div>
           <aside class="ov-stack ov-dock-{{.Grid.Dock}}" data-ov-stack aria-labelledby="ov-stack-title">
             <h3 id="ov-stack-title">Card stack</h3>
             <p class="muted" data-ov-stack-note>Drag a card onto free boxes, or select it and then a box. Drag a card here to remove it.</p>{{range .Grid.Stack}}
-            <section class="ov-stack-group" data-ov-group="{{.ID}}"><h4>{{.Title}}</h4>
+            <section class="ov-stack-group" data-ov-group="{{.ID}}"{{if .Band}} data-ov-band="{{.Band}}"{{end}}><h4>{{.Title}}</h4>
               <ul role="list" data-ov-stack-list>{{range .Cards}}
-                <li class="vital vital-{{.Status}} ov-card{{if .Locked}} is-locked{{end}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}"{{if .Locked}} aria-disabled="true"{{end}}>{{if .Locked}}<div class="vital-head"><svg class="vital-icon" aria-hidden="true" focusable="false"><use href="#{{.Icon}}"></use></svg><h3>{{.Title}}</h3></div>
-                  <p class="vital-value ov-locked">{{.Locked}}</p>{{else}}{{template "ov-vital" .Vital}}{{end}}{{if or (gt .W 1) (gt .H 1)}}<span class="ov-span">{{.W}}×{{.H}}</span>{{end}}</li>{{end}}
+                <li class="vital vital-{{.Status}} ov-card{{with .Kind}} {{.}}{{end}}{{if .Locked}} is-locked{{end}}" data-key="ov-{{.ID}}" data-id="{{.ID}}" data-w="{{.W}}" data-h="{{.H}}" data-cluster="{{.Cluster}}" data-order="{{.Order}}"{{if .Locked}} aria-disabled="true"{{end}}>{{if .Locked}}<div class="vital-head"><svg class="vital-icon" aria-hidden="true" focusable="false"><use href="#{{.Icon}}"></use></svg><h3>{{.Title}}</h3></div>
+                  <p class="vital-value ov-locked">{{.Locked}}</p>{{else if .Port}}{{template "ov-port" .}}{{else}}{{template "ov-vital" .Vital}}{{end}}{{if or (gt .W 1) (gt .H 1)}}<span class="ov-span">{{.W}}×{{.H}}</span>{{end}}</li>{{end}}
               </ul>
             </section>{{end}}
           </aside>
@@ -95,3 +74,7 @@
                   {{if ne .Status "ok"}}<span class="vital-status">{{template "status-icon" .Status}}<span class="sr-only">{{.Status}}</span></span>{{end}}</div>
                 <p class="vital-value">{{.Value}}</p>
                 {{with .Detail}}<p class="vital-detail">{{.}}</p>{{end}}{{end}}
+{{define "ov-health"}}{{if ne . "info"}}<span class="status-label">{{template "status-icon" .}}{{if eq . "ok"}}Healthy{{else if eq . "warning"}}Warning{{else if eq . "critical"}}Critical{{else}}Unknown{{end}}</span>{{end}}{{end}}
+{{define "ov-port"}}<div class="vital-head"><h3>{{if .Href}}<a class="vital-link mono" href="{{.Href}}">{{.Port.Name}}</a>{{else}}<span class="mono">{{.Port.Name}}</span>{{end}}</h3>{{with .Port.Connector}}<span class="port-connector">{{.}}</span>{{end}}</div>
+                <p class="vital-value">{{if eq .Port.Status "Up"}}{{template "status-icon" "ok"}}{{.Port.Speed}}{{else if eq .Port.SL "A/D"}}Disabled{{else}}No carrier{{end}} · {{.Port.SL}}</p>
+                {{with .Port.Fault}}<p class="vital-detail overview-fault">{{.}}</p>{{end}}{{with .Port.Drops}}<p class="vital-detail">{{.}}</p>{{end}}{{with .Port.Description}}<p class="vital-detail">{{.}}</p>{{end}}{{if .Port.Children}}<p class="vital-detail port-children">{{range .Port.Children}}<span class="child-pill mono">{{.}}</span>{{end}}</p>{{end}}{{end}}

@@ -82,7 +82,7 @@ type Overview struct {
 	WANLatency, WANLoss, WANLease                       string
 	Links                                               []Link
 	Clusters                                            []VitalGroup
-	Health                                              []Vital // CPU, temperature, fans and power, shown larger above the clusters
+	Health                                              []Vital // CPU, temperature, fans and power: grid cards that always state their health
 	Ports                                               []PhysicalPort
 	Talkers                                             []Talker
 	Events                                              []Event
@@ -108,6 +108,9 @@ type OverviewView struct {
 	EvidenceLinks map[string]string
 	Attention     []AttentionItem
 	Grid          OverviewGrid
+	// VerdictHref is where the verdict card leads: the evidence of its first
+	// reason, otherwise Health & Alerts.
+	VerdictHref string
 	// GridStore is "server" when the signed-in user's layout is saved in
 	// settings.json, otherwise "local" (kept in this browser).
 	GridStore string
@@ -123,9 +126,18 @@ const (
 	ClusterSystem   = "system"
 )
 
+// Overview grid groups that are not vital clusters: the router health cards and
+// one card per physical port. They come first in the default grid and the card
+// stack (docs/ui/pages/01-overview.md §6).
+const (
+	ClusterHealth = "health"
+	ClusterPorts  = "ports"
+)
+
 var clusterTitles = map[string]string{
 	ClusterWAN: "WAN & internet", ClusterLAN: "Interfaces & LAN", ClusterServices: "Network services",
 	ClusterSecurity: "Security & firewall", ClusterTunnels: "Tunnels & routing", ClusterSystem: "System & hardware",
+	ClusterHealth: "Router health", ClusterPorts: "Ports",
 }
 
 var clusterOrder = []string{ClusterWAN, ClusterLAN, ClusterServices, ClusterSecurity, ClusterTunnels, ClusterSystem}

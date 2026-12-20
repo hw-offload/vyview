@@ -9,7 +9,7 @@ import (
 	"github.com/hw-offload/vyview/internal/settings"
 )
 
-const validLayout = `{"cols":6,"rows":8,"dock":"side","cards":{"wan-link":[0,0],"wan-identity":[1,0]},"parked":{"containers":[3,2]}}`
+const validLayout = `{"version":2,"cols":6,"rows":8,"dock":"side","cards":{"wan-link":[0,1],"wan-identity":[1,1]},"parked":{"containers":[3,2]}}`
 
 func prefsRequest(body string, edit func(*http.Request)) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, "http://router.lan"+PreferencesPath, strings.NewReader(body))
@@ -35,7 +35,7 @@ func TestPreferencesSavesOnlyTheSignedInUsersLayout(t *testing.T) {
 		t.Fatalf("save: got %d %s", rec.Code, rec.Body)
 	}
 	got, err := ParseOverviewLayout(store.UserPref("vyos", "overview"))
-	if err != nil || got.Cols != 6 || got.Cards[CardWANIdentity] != [2]int{1, 0} || got.Parked[CardContainers] != [2]int{3, 2} {
+	if err != nil || got.Cols != 6 || got.Cards[CardWANIdentity] != [2]int{1, 1} || got.Parked[CardContainers] != [2]int{3, 2} {
 		t.Fatalf("stored layout = %+v, %v (%s)", got, err, store.UserPref("vyos", "overview"))
 	}
 	if store.UserPref("alice", "overview") != nil {
@@ -69,9 +69,9 @@ func TestPreferencesRejects(t *testing.T) {
 		"trailing data":     {`{"overview":null}{}`, nil, "vyos", http.StatusBadRequest},
 		"unknown key":       {`{"theme":"dark"}`, nil, "vyos", http.StatusBadRequest},
 		"names a user":      {`{"user":"alice","overview":` + validLayout + `}`, nil, "vyos", http.StatusBadRequest},
-		"out-of-range grid": {`{"overview":{"cols":11,"rows":8,"dock":"side","cards":{},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
-		"overlapping cards": {`{"overview":{"cols":6,"rows":8,"dock":"side","cards":{"wan-identity":[0,0],"dns":[1,0]},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
-		"free text in dock": {`{"overview":{"cols":6,"rows":8,"dock":"<b>","cards":{},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
+		"out-of-range grid": {`{"overview":{"version":2,"cols":11,"rows":8,"dock":"side","cards":{},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
+		"overlapping cards": {`{"overview":{"version":2,"cols":6,"rows":8,"dock":"side","cards":{"wan-identity":[0,0],"dns":[1,0]},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
+		"free text in dock": {`{"overview":{"version":2,"cols":6,"rows":8,"dock":"<b>","cards":{},"parked":{}}}`, nil, "vyos", http.StatusBadRequest},
 	} {
 		store := settings.Memory()
 		rec := httptest.NewRecorder()
