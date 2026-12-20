@@ -207,8 +207,15 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 	}
 	page.Path = path
 	if path == "/clients" {
-		page.NetMap = BuildNetMap(exampleNetMapInput())
-		page.NetMapTab = "talkers"
+		in := exampleNetMapInput()
+		flows := fixtureHostFlows()
+		for _, f := range flows {
+			in.Flows = append(in.Flows, NetMapFlow{Src: f.Src, Dst: f.Dst, Bytes: f.Bytes})
+		}
+		page.NetMap = BuildNetMap(in)
+		page.NetMapTab = "map"
+		page.Traffic = BuildHostTraffic(flows, len(flows), 4210)
+		page.TrafficTab = "talkers"
 	}
 	if path == "/interfaces" {
 		page.PhysicalPorts = physicalPorts()
@@ -224,6 +231,7 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.Series = nil
 		page.ContainerMap = nil
 		page.NetMap = nil
+		page.Traffic = nil
 		if path == ContainersPath || strings.HasPrefix(path, ContainersPath+"/") {
 			page.Summaries = nil
 		}
@@ -381,6 +389,7 @@ func fixturePages() map[string]Page {
 				row("tv", "tv-livingroom", "Wired", "Identity from a DHCP hostname.", "/conntrack", "192.0.2.41", "IoT", "DHCP hostname", "18.7 GB", "0.2 GB", "Now"),
 				row("phone", "phone", "Wi-Fi", "Randomized MAC address hidden; identity from a mock lease.", "", "192.0.2.12", "LAN", "Private MAC", "2.4 GB", "0.4 GB", "2 min ago"),
 			}},
+			{ID: "map", Title: "Host map"},
 			{ID: "paths", Title: "Traffic paths", Columns: []string{"From", "To", "Volume"}, Records: []Record{
 				row("wan-lan", "Internet to LAN", "Observed", "Aggregate downstream path through the primary WAN.", "/interfaces/eth0", "eth0", "br0", "72 GB"),
 				row("lan-wan", "LAN to Internet", "Observed", "Aggregate upstream path through the primary WAN.", "/topology", "br0", "eth0", "9 GB"),
@@ -531,4 +540,23 @@ func fixturePages() map[string]Page {
 func inGroup(group string, r Record) Record {
 	r.Group = group
 	return r
+}
+
+// fixtureHostFlows are conntrack entries between the example map's hosts.
+func fixtureHostFlows() []TrafficFlow {
+	const mb = 1 << 20
+	f := func(talker, name, src, dst, dstName, proto string, bytes uint64) TrafficFlow {
+		return TrafficFlow{Talker: talker, TalkerName: name, Src: src, Dst: dst, DstName: dstName, Proto: proto, State: "ESTABLISHED", Bytes: bytes}
+	}
+	return []TrafficFlow{
+		f("10.10.0.21", "laptop-01", "10.10.0.21:51544", "203.0.113.80:443", "", "tcp", 48*mb),
+		f("10.10.0.21", "laptop-01", "10.10.0.21:51562", "198.51.100.30:443", "", "tcp", 31*mb),
+		f("10.10.0.21", "laptop-01", "10.10.0.21:49822", "10.10.0.5:445", "nas-01", "tcp", 22*mb),
+		f("10.10.0.5", "nas-01", "10.10.0.5:40112", "10.21.0.31:8007", "desk-3-01", "tcp", 40*mb),
+		f("10.10.0.5", "nas-01", "10.10.0.5:5353", "224.0.0.251:5353", "", "udp", 40_000),
+		f("10.10.0.21", "laptop-01", "10.10.0.21:53122", "10.10.0.1:53", "", "udp", 90_000),
+		f("10.40.0.20", "pos-01", "10.40.0.20:41022", "10.10.0.5:443", "nas-01", "tcp", 6*mb),
+		f("10.99.0.10", "wg-roam-01", "10.99.0.10:60110", "10.10.0.21:22", "laptop-01", "tcp", 3*mb),
+		{Talker: "10.10.0.5", TalkerName: "nas-01", Src: "198.51.100.77:61000", Dst: "10.10.0.5:443", DstName: "nas-01", Proto: "tcp", State: "ESTABLISHED", Bytes: 2 * mb, Inbound: true},
+	}
 }

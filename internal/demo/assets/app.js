@@ -548,6 +548,22 @@ function initNetMaps() {
       if (node) node.classList.add('selected')
       else st.pinned = null
     }
+    markNetMap(box, st.pinned)
+  }
+}
+
+// A pinned node lights up its flows and the nodes at their other end.
+function markNetMap(box, id) {
+  const svg = box.querySelector('svg.netmap')
+  if (!svg) return
+  svg.classList.toggle('focus', Boolean(id))
+  svg.querySelectorAll('.netmap-flow.hi, .netmap-node.near').forEach(el => el.classList.remove('hi', 'near'))
+  if (!id) return
+  for (const flow of svg.querySelectorAll('.netmap-flow')) {
+    const { from, to } = flow.dataset
+    if (from !== id && to !== id) continue
+    flow.classList.add('hi')
+    svg.querySelector(`[data-node="${CSS.escape(from === id ? to : from)}"]`)?.classList.add('near')
   }
 }
 
@@ -619,11 +635,13 @@ function bindNetMap(card, box, detail, st) {
     box.querySelectorAll('.netmap-node.selected').forEach(n => n.classList.remove('selected'))
     if (!node) {
       st.pinned = null
+      markNetMap(box, null)
       detail.replaceChildren(...Array.from(st.hint, n => n.cloneNode(true)))
       return
     }
     st.pinned = node.dataset.node
     node.classList.add('selected')
+    markNetMap(box, st.pinned)
     show(node)
   }
   box.addEventListener('mouseover', event => {

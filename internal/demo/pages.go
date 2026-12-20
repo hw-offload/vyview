@@ -129,8 +129,10 @@ type Page struct {
 	Vitals                           *WANVitals        // placeholder rendered on the "vitals" tab, filled by /fragments/wan/vitals
 	TabNotes                         map[string]string // tab ID -> status line shown above that tab's records
 	ContainerMap                     *ContainerMap
-	NetMap                           *NetMap // drawn above the records of the NetMapTab tab
+	NetMap                           *NetMap // drawn instead of records on the NetMapTab tab
 	NetMapTab                        string
+	Traffic                          *HostTraffic // live Sankey and biggest flows above the records of the TrafficTab tab
+	TrafficTab                       string
 	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
 	LogSummary                       *LogSummary
 }
@@ -456,7 +458,8 @@ type InterfaceSectionView struct {
 type PageView struct {
 	Shell
 	Page
-	ShowNetMap                     bool
+	ShowNetMap, MapTab             bool
+	ShowTraffic                    bool
 	CLI                            cliView
 	TabID, Query, Sort, SelectedID string
 	TabNote                        string
@@ -823,7 +826,9 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	if v.SelectedID != "" && v.Selected == nil {
 		return v, ErrNotFound
 	}
-	v.ShowNetMap = page.NetMap != nil && page.NetMapTab == v.TabID
+	v.MapTab = page.NetMapTab != "" && page.NetMapTab == v.TabID
+	v.ShowNetMap = page.NetMap != nil && v.MapTab
+	v.ShowTraffic = page.Traffic != nil && page.TrafficTab == v.TabID
 	if page.ContainerMap != nil {
 		m := *page.ContainerMap
 		m.Nodes = slices.Clone(m.Nodes)

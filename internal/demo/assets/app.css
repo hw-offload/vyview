@@ -4032,21 +4032,65 @@ body[data-ov-editing] .overview .ov-grid > .ov-verdict { pointer-events: auto; c
 
 .netmap text {
   pointer-events: none;
+  text-anchor: middle;
 }
 
-.netmap-ring {
-  fill: none;
+.netmap-seg {
+  fill: var(--surface);
   stroke: var(--border);
   stroke-width: 1;
 }
 
-.netmap-ring-beyond {
-  stroke-dasharray: 6 6;
+.netmap .netmap-seg-label {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: start;
 }
 
-.netmap-ring-label {
+.netmap .netmap-seg-detail {
   fill: var(--text-muted);
   font-size: 12px;
+  text-anchor: end;
+}
+
+.netmap-flow {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-opacity: 0.6;
+  marker-end: url(#netmap-arrow);
+}
+
+.netmap-arrowhead {
+  fill: var(--text-muted);
+}
+
+.netmap-arrowhead-hi {
+  fill: var(--accent);
+}
+
+.netmap.focus .netmap-flow {
+  stroke-opacity: 0.12;
+}
+
+.netmap.focus .netmap-flow.hi {
+  stroke: var(--accent);
+  stroke-opacity: 0.95;
+  marker-end: url(#netmap-arrow-hi);
+}
+
+.netmap.focus .netmap-node:not(.near, .selected) {
+  opacity: 0.35;
+}
+
+.netmap-multicast .netmap-shape,
+.netmap-key-multicast {
+  stroke: var(--chart-2);
+  stroke-dasharray: 4 3;
+}
+
+.netmap-legend .netmap-flow {
+  marker-end: none;
 }
 
 .netmap-edge {
@@ -4175,6 +4219,72 @@ body[data-ov-editing] .overview .ov-grid > .ov-verdict { pointer-events: auto; c
 .netmap-detail dd {
   margin: 0;
   font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.traffic-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+}
+
+.sankey {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sankey text {
+  fill: var(--text);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.sankey-right text {
+  text-anchor: end;
+}
+
+.sankey-link {
+  fill-opacity: 0.32;
+}
+
+.sankey-link:hover {
+  fill-opacity: 0.6;
+}
+
+.sankey-c1 { fill: var(--chart-1); }
+.sankey-c2 { fill: var(--chart-2); }
+.sankey-c3 { fill: var(--chart-3); }
+.sankey-c4 { fill: var(--chart-4); }
+.sankey-c5 { fill: var(--chart-5); }
+.sankey-c6 { fill: var(--chart-6); }
+.sankey-other { fill: var(--chart-other); }
+.sankey-local { fill: var(--text-muted); }
+.sankey-remote { fill: var(--info); }
+
+.traffic-note {
+  margin: 8px 0 0;
+  font-size: var(--type-small, 12px);
+}
+
+.traffic-flows small {
+  display: block;
+  color: var(--text-muted);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 11px;
+}
+
+.traffic-flows .num {
+  text-align: right;
+}
+
+@media (max-width: 1100px) {
+  .traffic-band {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .datastore-facts {

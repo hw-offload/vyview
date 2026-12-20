@@ -56,7 +56,7 @@ func netMapNodeByName(m *NetMap, name string) *NetMapNode {
 	return nil
 }
 
-func TestBuildNetMapRings(t *testing.T) {
+func TestBuildNetMapHops(t *testing.T) {
 	m := BuildNetMap(exampleNetMapInput())
 	ring := func(name string) int {
 		t.Helper()
@@ -69,7 +69,7 @@ func TestBuildNetMapRings(t *testing.T) {
 	cases := map[string]int{
 		"vyos": 0, "laptop-01": 1, "nas-01": 1, "isp-modem": 1, "10.255.0.2": 1,
 		"wg-branch": 1, "wg-roam-01": 1, "198.51.100.1": 1,
-		"10.255.0.4": 2, "pos-01": 2, "desk-3-01": 3,
+		"10.255.0.4": 2, "pos-01": 2, "desk-3-01": 3, "AS64496": 2, "10.255.0.7": 1,
 	}
 	for name, want := range cases {
 		if got := ring(name); got != want {
@@ -82,13 +82,10 @@ func TestBuildNetMapRings(t *testing.T) {
 	if netMapNodeByName(m, "203.0.113.80") != nil {
 		t.Error("internet endpoints are counted on the gateway, not drawn")
 	}
-	if m.Beyond != 4 {
-		t.Fatalf("beyond ring = %d, want 4 (one past the deepest known ring)", m.Beyond)
-	}
 	for _, name := range []string{"AS64496", "AS64500", "10.255.0.7"} {
 		n := netMapNodeByName(m, name)
-		if n == nil || n.Ring != m.Beyond || n.Edge != "unknown" {
-			t.Errorf("%s should sit on the beyond ring with a dashed edge: %+v", name, n)
+		if n == nil || n.Edge != "unknown" {
+			t.Errorf("%s should be marked hop count unknown: %+v", name, n)
 		}
 	}
 	if n := netMapNodeByName(m, "AS64496"); n.Addr != groupDigits(812440)+" prefixes" || n.Kind != "group" {
@@ -133,29 +130,135 @@ func netMapNames(m *NetMap) []string {
 	return out
 }
 
-func TestNetMapLayoutKeepsNodesApartAndInView(t *testing.T) {
+func TestNetMapSegmentLayout(t *testing.T) {
 	in := exampleNetMapInput()
-	for i := 0; i < 120; i++ { // a busy LAN
-		in.Clients = append(in.Clients, NetMapClient{Name: "host", IP: "10.10.0." + strconv.Itoa(30+i), Iface: "eth1", OnLink: true})
+	for i := 0; i < 30; i++ { // a busy LAN
+		in.Clients = append(in.Clients, NetMapClient{Name: "host-" + strconv.Itoa(i), IP: "10.10.0." + strconv.Itoa(30+i), Iface: "eth1", OnLink: true})
 	}
 	m := BuildNetMap(in)
+	box := func(label string) *NetMapBox {
+		t.Helper()
+		for i := range m.Boxes {
+			if m.Boxes[i].Label == label {
+				return &m.Boxes[i]
+			}
+		}
+		var have []string
+		for _, b := range m.Boxes {
+			have = append(have, b.Label)
+		}
+		t.Fatalf("box %q missing; have %v", label, have)
+		return nil
+	}
+	inside := func(b *NetMapBox, name string) {
+		t.Helper()
+		n := netMapNodeByName(m, name)
+		if n == nil || n.X < b.X || n.X > b.X+b.W || n.Y < b.Y || n.Y > b.Y+b.H {
+			t.Errorf("%s not inside box %q: %+v", name, b.Label, n)
+		}
+	}
+	eth1 := box("eth1")
+	if !strings.Contains(eth1.Detail, "10.10.0.0/24") || !strings.Contains(eth1.Detail, "32 hosts") {
+		t.Errorf("eth1 box detail = %q", eth1.Detail)
+	}
+	inside(eth1, "laptop-01")
+	inside(eth1, "nas-01") // on a connected subnet but missing from the neighbor cache
+	inside(eth1, "host-29")
+	inside(box("wg0"), "wg-roam-01")
+	inside(box("via wg-branch"), "pos-01")
+	inside(box("via 10.255.0.4"), "desk-3-01")
+
+	self := netMapNodeByName(m, "vyos")
+	gw := netMapNodeByName(m, "isp-modem")
+	for _, b := range m.Boxes {
+		if self.X >= b.X || gw.X <= b.X+b.W {
+			t.Fatalf("router must sit left and the gateway right of every box: self %v, gw %v, box %+v", self.X, gw.X, b)
+		}
+	}
+	// Right column: gateway first, peers and tunnels below it; a router behind
+	// a router sits directly under its parent, one step further right.
+	for _, name := range []string{"10.255.0.2", "wg-branch", "198.51.100.1"} {
+		n := netMapNodeByName(m, name)
+		if n.X != gw.X || n.Y <= gw.Y {
+			t.Errorf("%s should be in the right column under the gateway: %+v", name, n)
+		}
+	}
+	parent, child := netMapNodeByName(m, "198.51.100.1"), netMapNodeByName(m, "AS64496")
+	if child.X <= parent.X || child.Y <= parent.Y {
+		t.Errorf("AS64496 should sit under and right of its peer: peer %+v, group %+v", parent, child)
+	}
+	if !strings.Contains(box("wg0").Detail, "1 host") || strings.Contains(box("wg0").Detail, "10.40.0.0/24") {
+		t.Errorf("a box lists only connected subnets: %q", box("wg0").Detail)
+	}
 	for i := range m.Nodes {
 		a := m.Nodes[i]
 		if a.X < m.ViewX || a.X > m.ViewX+m.ViewW || a.Y < m.ViewY || a.Y > m.ViewY+m.ViewH {
-			t.Fatalf("%s at (%v,%v) outside viewBox %v %v %v %v", a.Name, a.X, a.Y, m.ViewX, m.ViewY, m.ViewW, m.ViewH)
-		}
-		if got := math.Hypot(a.X, a.Y); a.Ring > 0 && math.Abs(got-float64(a.Ring)*m.Gap) > 0.6 {
-			t.Fatalf("%s is %.1f from the centre, want ring %d × %.1f", a.Name, got, a.Ring, m.Gap)
+			t.Fatalf("%s at (%v,%v) outside viewBox %v", a.Name, a.X, a.Y, m.ViewBox())
 		}
 		for j := i + 1; j < len(m.Nodes); j++ {
 			b := m.Nodes[j]
-			if math.Hypot(a.X-b.X, a.Y-b.Y) < 20 {
+			if math.Hypot(a.X-b.X, a.Y-b.Y) < 40 {
 				t.Fatalf("%s and %s overlap", a.Name, b.Name)
 			}
 		}
 	}
-	if len(m.Rings) != m.Beyond {
-		t.Fatalf("rings = %d, want %d", len(m.Rings), m.Beyond)
+	for i, a := range m.Boxes {
+		for _, b := range m.Boxes[i+1:] {
+			if a.Y < b.Y+b.H && b.Y < a.Y+a.H && a.X < b.X+b.W && b.X < a.X+a.W {
+				t.Fatalf("boxes %q and %q overlap", a.Label, b.Label)
+			}
+		}
+	}
+}
+
+func TestNetMapDrawsFlowsBetweenNodes(t *testing.T) {
+	in := exampleNetMapInput()
+	in.Flows = []NetMapFlow{
+		{Src: "10.10.0.21", Dst: "203.0.113.80", Bytes: 9000}, // internet: drawn to the gateway
+		{Src: "10.10.0.21", Dst: "203.0.113.81", Bytes: 1000},
+		{Src: "10.10.0.21", Dst: "10.10.0.5", Bytes: 4000},
+		{Src: "10.10.0.5", Dst: "224.0.0.251", Bytes: 50}, // one multicast node
+		{Src: "10.10.0.21", Dst: "10.10.0.1", Bytes: 80},  // to the router itself
+		{Src: "10.10.0.21", Dst: "10.10.0.21", Bytes: 1},  // a loop is not an arrow
+	}
+	m := BuildNetMap(in)
+	id := func(name string) string {
+		t.Helper()
+		n := netMapNodeByName(m, name)
+		if n == nil {
+			t.Fatalf("node %q missing; have %v", name, netMapNames(m))
+		}
+		return n.ID
+	}
+	edge := func(from, to string) NetMapFlowEdge {
+		t.Helper()
+		for _, f := range m.Flows {
+			if f.From == id(from) && f.To == id(to) {
+				return f
+			}
+		}
+		t.Fatalf("no arrow %s → %s in %+v", from, to, m.Flows)
+		return NetMapFlowEdge{}
+	}
+	toGW := edge("laptop-01", "isp-modem")
+	if !strings.Contains(toGW.Title, "9.8 KiB") || !strings.Contains(toGW.Title, "2 flows") {
+		t.Errorf("internet flows merge on the gateway arrow: %q", toGW.Title)
+	}
+	toNAS := edge("laptop-01", "nas-01")
+	if toGW.Width <= toNAS.Width || toNAS.Width <= edge("nas-01", "multicast").Width {
+		t.Errorf("arrow width must follow bytes: gw %v nas %v mcast %v", toGW.Width, toNAS.Width, edge("nas-01", "multicast").Width)
+	}
+	edge("laptop-01", "vyos")
+	if len(m.Flows) != 4 {
+		t.Errorf("want 4 arrows, got %d: %+v", len(m.Flows), m.Flows)
+	}
+	if n := netMapNodeByName(m, "multicast"); n == nil || n.Kind != "multicast" || !strings.Contains(n.Addr, "224.0.0.251") {
+		t.Errorf("multicast node = %+v", n)
+	}
+	for _, f := range m.Flows {
+		if !strings.HasPrefix(f.D, "M") {
+			t.Errorf("arrow path = %q", f.D)
+		}
 	}
 }
 

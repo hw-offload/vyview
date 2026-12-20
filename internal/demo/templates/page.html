@@ -436,6 +436,33 @@
           </svg>
         </div>
       </section>{{end}}
+      {{if .ShowTraffic}}{{with .Traffic}}<div class="traffic-band">
+        <section class="card analytics" aria-labelledby="sankey-title">
+          <div class="card-heading">
+            <h2 id="sankey-title">Top talkers → top destinations</h2><span class="source">Live</span>
+          </div>
+          <svg class="sankey" viewBox="0 0 {{.Sankey.W}} {{.Sankey.H}}" role="img" aria-labelledby="sankey-title" aria-describedby="sankey-desc">
+            <desc id="sankey-desc">{{.Sankey.Description}}</desc>
+            {{range .Sankey.Links}}<path class="sankey-link {{.Class}}" d="{{.D}}"><title>{{.Title}}</title></path>{{end}}
+            {{range .Sankey.Left}}<g class="sankey-node"><title>{{.Title}}</title><rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="10" height="{{.H}}"></rect><text
+                x="{{.LabelX}}" y="{{.LabelY}}">{{.Label}}</text></g>{{end}}
+            {{range .Sankey.Right}}<g class="sankey-node sankey-right"><title>{{.Title}}</title><rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="10" height="{{.H}}"></rect><text
+                class="mono" x="{{.LabelX}}" y="{{.LabelY}}">{{.Label}}</text></g>{{end}}
+          </svg>
+          <p class="muted traffic-note">{{.Sample}} · grey bar: local host, blue: remote; remote ends are IP and port only.</p>
+        </section>
+        <section class="card analytics" aria-labelledby="flows-title">
+          <div class="card-heading">
+            <h2 id="flows-title">Biggest active flows</h2><span class="source">{{len .Biggest}} shown</span>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Biggest active flows">
+          <table class="traffic-flows">
+            <thead><tr><th scope="col">Source</th><th scope="col" class="num">Src port</th><th scope="col">Destination</th><th scope="col" class="num">Dst port</th><th scope="col">L4</th><th scope="col">State</th><th scope="col" class="num">Bytes</th></tr></thead>
+            <tbody>{{range .Biggest}}<tr><td class="mono">{{.Src}}{{with .SrcName}}<small>{{.}}</small>{{end}}</td><td class="num mono">{{.SrcPort}}</td><td class="mono">{{.Dst}}{{with .DstName}}<small>{{.}}</small>{{end}}</td><td class="num mono">{{.DstPort}}</td><td>{{.Proto}}</td><td>{{.State}}</td><td class="num mono">{{.Bytes}}</td></tr>{{end}}</tbody>
+          </table>
+          </div>
+        </section>
+      </div>{{end}}{{end}}
       {{if .ShowNetMap}}{{with .NetMap}}<section class="card analytics netmap-card" aria-labelledby="netmap-title" data-netmap>
         <div class="card-heading">
           <h2 id="netmap-title">{{.Title}}</h2><span class="source">{{.Summary}}</span>
@@ -445,28 +472,32 @@
         <div class="netmap-box">
           <svg class="netmap" viewBox="{{.ViewBox}}" data-home="{{.ViewBox}}" role="group" aria-labelledby="netmap-title" aria-describedby="netmap-desc">
             <desc id="netmap-desc">{{.Description}}</desc>
-            <g class="netmap-rings">{{range .Rings}}<circle class="netmap-ring{{if .Beyond}} netmap-ring-beyond{{end}}" r="{{.R}}"></circle><text
-                class="netmap-ring-label" x="6" y="{{.LabelY}}">{{.Label}}</text>{{end}}</g>
+            <defs><marker id="netmap-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto"><path class="netmap-arrowhead" d="M0 0L10 5L0 10z"></path></marker><marker
+                id="netmap-arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto"><path class="netmap-arrowhead-hi" d="M0 0L10 5L0 10z"></path></marker></defs>
+            <g class="netmap-boxes">{{range .Boxes}}<rect class="netmap-seg" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"></rect><text
+                class="netmap-seg-label" x="{{.LabelX}}" y="{{.TextY}}">{{.Label}}</text><text class="netmap-seg-detail mono" x="{{.DetailX}}" y="{{.TextY}}">{{.Detail}}</text>{{end}}</g>
             <g class="netmap-edges">{{range .Edges}}<line class="netmap-edge netmap-edge-{{.Kind}}" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}"></line>{{end}}</g>
+            <g class="netmap-flows">{{range .Flows}}<path class="netmap-flow" d="{{.D}}" stroke-width="{{.Width}}" data-from="{{.From}}" data-to="{{.To}}"><title>{{.Title}}</title></path>{{end}}</g>
             {{range .Nodes}}<g class="netmap-node netmap-{{.Kind}} netmap-via-{{.Edge}}" data-node="{{.ID}}" data-facts="{{.Tooltip}}"{{if .Href}} data-href="{{.Href}}"{{end}} tabindex="0" role="button" aria-label="{{.Name}} {{.Addr}}">
               <title>{{.Tooltip}}</title>
               {{if eq .Kind "host"}}<circle class="netmap-shape" cx="{{.X}}" cy="{{.Y}}" r="{{.Size}}"></circle>{{else}}<rect class="netmap-shape" x="{{.ShapeX}}" y="{{.ShapeY}}" width="{{.ShapeW}}" height="{{.ShapeH}}"{{if .ShapeRX}} rx="{{.ShapeRX}}"{{end}}></rect>{{end}}
-              {{if .Label.Radial}}<g transform="{{.Label.Transform}}"><text class="netmap-name" x="{{.Label.X}}" y="{{.Label.Y1}}" text-anchor="{{.Label.Anchor}}">{{.Name}}</text> <text
-                  class="netmap-addr mono" x="{{.Label.X}}" y="{{.Label.Y2}}" text-anchor="{{.Label.Anchor}}">{{.Addr}}</text></g>{{else}}<text
-                class="netmap-name" x="{{.Label.X}}" y="{{.Label.Y1}}" text-anchor="{{.Label.Anchor}}">{{.Name}}</text> <text
-                class="netmap-addr mono" x="{{.Label.X}}" y="{{.Label.Y2}}" text-anchor="{{.Label.Anchor}}">{{.Addr}}</text>{{end}}
+              <text class="netmap-name" x="{{.Label.X}}" y="{{.Label.Y1}}">{{.Name}}</text> <text class="netmap-addr mono" x="{{.Label.X}}" y="{{.Label.Y2}}">{{.Addr}}</text>
             </g>{{end}}
           </svg>
         </div>
         <ul class="netmap-legend">
           <li><svg aria-hidden="true" width="14" height="14"><rect class="netmap-key-shape" x="2" y="2" width="10" height="10"></rect></svg>router or gateway</li>
           <li><svg aria-hidden="true" width="14" height="14"><circle class="netmap-key-shape" cx="7" cy="7" r="5"></circle></svg>host</li>
-          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-known" x1="1" y1="7" x2="27" y2="7"></line></svg>known hop</li>
-          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-tunnel" x1="1" y1="7" x2="27" y2="7"></line></svg>tunnel (WireGuard, IPsec)</li>
+          <li><svg aria-hidden="true" width="22" height="14"><rect class="netmap-key-shape netmap-key-multicast" x="1" y="2" width="20" height="10" rx="5"></rect></svg>multicast and broadcast (one node)</li>
+          <li><svg aria-hidden="true" width="30" height="14"><path class="netmap-flow" d="M1 7H22" stroke-width="3"></path></svg>flows: width is bytes, the arrow points away from the side that opened them</li>
+          <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-tunnel" x1="1" y1="7" x2="27" y2="7"></line></svg>behind a tunnel (WireGuard, IPsec)</li>
           <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-unknown" x1="1" y1="7" x2="27" y2="7"></line></svg>hop count unknown (BGP, unreachable OSPF)</li>
         </ul>
-        <div class="netmap-detail" data-netmap-detail aria-live="polite"><p class="netmap-hint">Hover a node for details. Click, tap or press Enter to keep them here.</p></div>
-      </section>{{end}}{{end}}
+        <div class="netmap-detail" data-netmap-detail aria-live="polite"><p class="netmap-hint">Hover a node for details. Click, tap or press Enter to keep them here and highlight its flows.</p></div>
+      </section>{{end}}{{else if .MapTab}}<section class="card analytics" aria-labelledby="netmap-title">
+        <div class="card-heading"><h2 id="netmap-title">Host map</h2></div>
+        <p class="empty">No hosts to draw: the connection-tracking source is not available.</p>
+      </section>{{end}}
       {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
@@ -499,7 +530,7 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else if .LogCards}}Journal entries{{else}}Records{{end}}</h2>

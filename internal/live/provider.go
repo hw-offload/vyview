@@ -2329,12 +2329,27 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 				Facts: []demo.NetMapFact{{Key: "Flows", Value: fmt.Sprintf("%d", tk.Flows)}, {Key: "Received", Value: recvStr}, {Key: "Sent", Value: sentStr}},
 			})
 		}
-		page.NetMap = demo.BuildNetMap(p.netMapInput(ctx, snap, hasSnap, mapClients))
-		page.NetMapTab = "talkers"
+		in := p.netMapInput(ctx, snap, hasSnap, mapClients)
+		traffic := hostTrafficFlows(ct.Flows, routerAddrs(snap, hasSnap), func(ip string) string {
+			mac := ""
+			if n, ok := neighByIP[ip]; ok {
+				mac = n.MAC
+			}
+			name, _ := names.Lookup(ip, mac)
+			return name
+		})
+		for _, f := range traffic {
+			in.Flows = append(in.Flows, demo.NetMapFlow{Src: f.Src, Dst: f.Dst, Bytes: f.Bytes})
+		}
+		page.NetMap = demo.BuildNetMap(in)
+		page.NetMapTab = "map"
+		page.Traffic = demo.BuildHostTraffic(traffic, len(ct.Flows), ct.Total)
+		page.TrafficTab = "talkers"
 	}
 
-	// Tab 2: Live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.
-	if hasSnap {
+	// Neighbors tab: live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.
+	neighbors := slices.IndexFunc(page.Sections, func(s demo.Section) bool { return s.ID == "neighbors" })
+	if hasSnap && neighbors >= 0 {
 		for i, n := range snap.Interfaces.Neighbors {
 			identity := "Hardware MAC"
 			if n.RandomizedMAC {
@@ -2355,7 +2370,7 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 			if host != "" {
 				det = fmt.Sprintf("%s (%s) on %s (%s, %s).", host, hostSrc, n.IfName, n.MAC, identity)
 			}
-			page.Sections[1].Records = append(page.Sections[1].Records, demo.Record{
+			page.Sections[neighbors].Records = append(page.Sections[neighbors].Records, demo.Record{
 				ID:      fmt.Sprintf("neigh-%d", i),
 				Name:    n.IP,
 				Status:  n.State,
@@ -2367,6 +2382,59 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		}
 	}
 	return page
+}
+
+// routerAddrs are the router's own addresses; their flows are not client traffic.
+func routerAddrs(snap ring.Snapshot, hasSnap bool) map[netip.Addr]bool {
+	own := map[netip.Addr]bool{}
+	if !hasSnap {
+		return own
+	}
+	for _, iface := range snap.Interfaces.Interfaces {
+		for _, a := range iface.Addresses {
+			if p, err := netip.ParsePrefix(a.CIDR); err == nil {
+				own[p.Addr().WithZone("").Unmap()] = true
+			}
+		}
+	}
+	return own
+}
+
+// hostTrafficFlows turns probe flows into the Hosts tab's flows: the local end
+// is the talker, the router's own connections are left out, names are local only.
+func hostTrafficFlows(flows []probe.ConntrackFlow, own map[netip.Addr]bool, name func(ip string) string) []demo.TrafficFlow {
+	host := func(s string) (string, netip.Addr) {
+		h := s
+		if ap, err := netip.ParseAddrPort(s); err == nil {
+			h = ap.Addr().String()
+		}
+		a, _ := netip.ParseAddr(h)
+		return h, a.WithZone("").Unmap()
+	}
+	local := func(a netip.Addr) bool {
+		return a.IsPrivate() || a.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+	}
+	var out []demo.TrafficFlow
+	for _, f := range flows {
+		sh, sa := host(f.Src)
+		dh, da := host(f.Dst)
+		if !sa.IsValid() || !da.IsValid() || own[sa] || own[da] && !local(sa) {
+			continue
+		}
+		tf := demo.TrafficFlow{Talker: sh, Src: f.Src, Dst: f.Dst, Proto: f.Protocol, State: f.State, Bytes: f.Bytes}
+		if !local(sa) && local(da) {
+			tf.Talker, tf.Inbound = dh, true
+		}
+		tf.TalkerName = name(tf.Talker)
+		if local(sa) {
+			tf.SrcName = name(sh)
+		}
+		if local(da) && !own[da] {
+			tf.DstName = name(dh)
+		}
+		out = append(out, tf)
+	}
+	return out
 }
 
 func (p *Provider) topologyPage(ctx context.Context, snap ring.Snapshot, hasSnap bool) demo.Page {
@@ -2648,12 +2716,19 @@ func (p *Provider) loadNftCached(ctx context.Context) (probe.NftSnapshot, bool) 
 	return cachedFetch(p, "probe:nft", 5*time.Second, &p.nftCache, &p.nftCachedAt, &p.hasNftCache, p.Probe.Nft, ctx)
 }
 
+// conntrackSample is how many flows the probe returns for the Hosts Sankey,
+// flow table and map; the conntrack and NAT pages still list conntrackRows.
+const (
+	conntrackSample = 1000
+	conntrackRows   = 200
+)
+
 func (p *Provider) loadConntrackCached(ctx context.Context) (probe.ConntrackSnapshot, bool) {
 	if p.Probe == nil {
 		return probe.ConntrackSnapshot{}, false
 	}
 	return cachedFetch(p, "probe:conntrack", 3*time.Second, &p.ctCache, &p.ctCachedAt, &p.hasCTCache,
-		func(c context.Context) (probe.ConntrackSnapshot, error) { return p.Probe.Conntrack(c, 200) }, ctx)
+		func(c context.Context) (probe.ConntrackSnapshot, error) { return p.Probe.Conntrack(c, conntrackSample) }, ctx)
 }
 
 func (p *Provider) loadQdiscsCached(ctx context.Context) ([]probe.Qdisc, bool) {
@@ -2738,6 +2813,7 @@ func (p *Provider) conntrackPage(ctx context.Context) demo.Page {
 }
 
 func conntrackView(ct probe.ConntrackSnapshot, ok bool) demo.Page {
+	ct.Flows = ct.Flows[:min(len(ct.Flows), conntrackRows)]
 	page := demo.Page{
 		Path:        "/conntrack",
 		Title:       "conntrack",
@@ -2832,6 +2908,7 @@ func natRuleSection(rules []vyosconfig.NATRule) demo.Section {
 }
 
 func natTranslationSection(ct probe.ConntrackSnapshot) demo.Section {
+	ct.Flows = ct.Flows[:min(len(ct.Flows), conntrackRows)]
 	sec := demo.Section{ID: "translations", Title: "Translations", Columns: []string{"Type", "Protocol", "Source", "Destination", "Translation", "Path"}}
 	for i, fl := range ct.Flows {
 		if fl.NAT == "" {

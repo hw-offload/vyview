@@ -1,8 +1,10 @@
 package demo
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"net"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -19,6 +21,13 @@ type NetMapInput struct {
 	BGPPeers []NetMapBGPPeer
 	Tunnels  []NetMapTunnel
 	OSPF     NetMapOSPF
+	Flows    []NetMapFlow // conntrack entries; Src opened the connection
+}
+
+// NetMapFlow is one connection between two addresses, Src being the side that opened it.
+type NetMapFlow struct {
+	Src, Dst string
+	Bytes    uint64
 }
 
 type NetMapSelf struct {
@@ -63,19 +72,33 @@ type NetMapOSPFRouter struct {
 
 type NetMapFact struct{ Key, Value string }
 
-// NetMap is a server-laid-out radial map: this router in the centre, one ring per hop.
+// NetMap is laid out by the server: this router on the left, a box of hosts per
+// interface (or per router they sit behind) in the middle, and gateways, peers
+// and tunnels on the right. Arrows are the flows between them.
 type NetMap struct {
 	Title, Summary, Description string
 	Nodes                       []NetMapNode
 	Edges                       []NetMapEdge
-	Rings                       []NetMapRing
-	Beyond                      int     // ring holding everything whose hop count is unknown
-	Gap                         float64 // distance between rings
+	Boxes                       []NetMapBox
+	Flows                       []NetMapFlowEdge
 	ViewX, ViewY, ViewW, ViewH  float64
 }
 
+// NetMapBox holds the hosts of one interface, or of the router they sit behind.
+type NetMapBox struct {
+	Label, Detail          string
+	X, Y, W, H             float64
+	TextY, LabelX, DetailX float64
+}
+
+// NetMapFlowEdge is every flow between two nodes merged into one arrow.
+type NetMapFlowEdge struct {
+	From, To, D, Title string
+	Width              float64
+}
+
 type NetMapNode struct {
-	ID, Kind, Edge, Name, Addr string // Kind: self, router, host or group; Edge: known, tunnel or unknown
+	ID, Kind, Edge, Name, Addr string // Kind: self, router, host, group or multicast; Edge: known, tunnel or unknown
 	Ring                       int
 	X, Y, Size                 float64
 	Facts                      []NetMapFact
@@ -86,12 +109,9 @@ type NetMapNode struct {
 	Tooltip                                 string
 }
 
-// NetMapLabel places the two label lines: radial for leaves, below the shape otherwise.
+// NetMapLabel places the two label lines below the shape.
 type NetMapLabel struct {
-	Transform string
 	X, Y1, Y2 float64
-	Anchor    string
-	Radial    bool
 }
 
 type NetMapEdge struct {
@@ -99,33 +119,38 @@ type NetMapEdge struct {
 	Kind           string
 }
 
-type NetMapRing struct {
-	R, LabelY float64
-	Label     string
-	Beyond    bool
-}
-
 const (
-	netMapGap   = 150.0 // minimum ring spacing
-	netMapSpace = 56.0  // minimum arc between neighbouring nodes on a ring
+	nmSelfX   = 80.0  // this router
+	nmBoxX    = 230.0 // left edge of the host boxes
+	nmCol     = 135.0 // host spacing inside a box
+	nmRow     = 78.0
+	nmPerRow  = 4
+	nmPad     = 10.0
+	nmHead    = 40.0 // box heading above the first row
+	nmBoxGap  = 26.0
+	nmRightDX = 140.0 // right column, from the boxes' right edge
+	nmRightDY = 64.0
+	nmDepthDX = 150.0 // a router behind a router sits one step further right
 )
 
 type nmNode struct {
 	NetMapNode
 	parent  *nmNode
 	kids    []*nmNode
-	need    float64
-	angle   float64
+	iface   string
 	remote  int
 	unknown bool
 }
 
 type netMapBuilder struct {
-	nodes  []*nmNode
-	byID   map[string]*nmNode
-	byAddr map[netip.Addr]*nmNode
-	self   *nmNode
-	routes []parsedRoute
+	nodes     []*nmNode
+	byID      map[string]*nmNode
+	byAddr    map[netip.Addr]*nmNode
+	self      *nmNode
+	routes    []parsedRoute
+	selfAddrs map[netip.Addr]bool
+	tunnels   map[string][]tunnelPrefix
+	mcast     *nmNode
 }
 
 type parsedRoute struct {
@@ -151,15 +176,17 @@ func BuildNetMap(in NetMapInput) *NetMap {
 	}
 
 	b.addOSPF(in.OSPF)
-	tunnels := b.addTunnels(in.Tunnels)
+	b.selfAddrs = selfAddrs
+	b.tunnels = b.addTunnels(in.Tunnels)
 	b.addGateways()
 	b.addBGP(in.BGPPeers)
-	b.addClients(in.Clients, selfAddrs, tunnels, in.OSPF)
+	b.addClients(in.Clients, selfAddrs, b.tunnels, in.OSPF)
 
 	if len(b.nodes) == 1 {
 		return nil
 	}
-	return b.finish()
+	flows := b.flows(in.Flows)
+	return b.finish(flows)
 }
 
 func parseIP(s string) (netip.Addr, bool) {
@@ -277,6 +304,7 @@ func (b *netMapBuilder) addTunnels(list []NetMapTunnel) map[string][]tunnelPrefi
 			addr = prefixes[0].String()
 		}
 		n := b.add(b.self, "tun:"+t.ID, kind, "tunnel", t.Name, addr)
+		n.iface = t.Iface
 		n.fact("Tunnel", strings.TrimSpace(t.Kind+" on "+t.Iface))
 		n.Facts = append(n.Facts, t.Facts...)
 		for _, p := range prefixes {
@@ -372,9 +400,13 @@ func (b *netMapBuilder) addClients(clients []NetMapClient, selfAddrs map[netip.A
 		var parent *nmNode
 		edge := "known"
 		note := ""
+		iface := c.Iface
 		if c.OnLink {
 			parent = b.self
 		} else if r, found := b.lookup(ip); found {
+			if iface == "" || iface == "routed" {
+				iface = r.Iface
+			}
 			tp := tunnelFor(tunnels[r.Iface], ip)
 			switch {
 			case tp != nil:
@@ -405,6 +437,7 @@ func (b *netMapBuilder) addClients(clients []NetMapClient, selfAddrs map[netip.A
 			continue
 		}
 		n := b.add(parent, "host:"+strconv.Itoa(i)+":"+c.IP, "host", edge, c.Name, c.IP)
+		n.iface = iface
 		if parent.Kind == "host" { // a host behind a host is drawn as a router
 			parent.Kind = "router"
 		}
@@ -435,52 +468,105 @@ func tunnelFor(list []tunnelPrefix, ip netip.Addr) *nmNode {
 	return best
 }
 
-func (b *netMapBuilder) finish() *NetMap {
-	m := &NetMap{Title: "Network map", Gap: netMapGap}
-	deepest := 0
-	for _, n := range b.nodes {
-		if !n.unknown && n.Ring > deepest {
-			deepest = n.Ring
+// flows merges conntrack entries into one arrow per pair of drawn nodes.
+func (b *netMapBuilder) flows(list []NetMapFlow) []*nmFlow {
+	byPair := map[[2]*nmNode]*nmFlow{}
+	var out []*nmFlow
+	for _, f := range list {
+		from, to := b.endpoint(f.Src), b.endpoint(f.Dst)
+		if from == nil || to == nil || from == to {
+			continue
 		}
+		key := [2]*nmNode{from, to}
+		e := byPair[key]
+		if e == nil {
+			e = &nmFlow{from: from, to: to}
+			byPair[key] = e
+			out = append(out, e)
+		}
+		e.bytes += f.Bytes
+		e.count++
 	}
-	m.Beyond = deepest + 1
-	hasUnknown := false
-	for _, n := range b.nodes {
-		if n.unknown {
-			n.Ring = m.Beyond
-			hasUnknown = true
+	return out
+}
+
+type nmFlow struct {
+	from, to *nmNode
+	bytes    uint64
+	count    int
+}
+
+// endpoint finds the drawn node an address belongs to: the node itself, the
+// router, one multicast node, or whatever the route to it leads to.
+func (b *netMapBuilder) endpoint(s string) *nmNode {
+	ip, ok := parseIP(hostOnly(s))
+	if !ok {
+		return nil
+	}
+	switch {
+	case b.selfAddrs[ip]:
+		return b.self
+	case b.byAddr[ip] != nil:
+		return b.byAddr[ip]
+	case ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
+		if b.mcast == nil {
+			b.mcast = &nmNode{NetMapNode: NetMapNode{ID: "multicast", Kind: "multicast", Edge: "known", Name: "multicast"}, parent: b.self}
+			b.nodes = append(b.nodes, b.mcast)
 		}
+		if !strings.Contains(b.mcast.Addr, ip.String()) && strings.Count(b.mcast.Addr, "·") < 2 {
+			b.mcast.Addr = strings.TrimPrefix(b.mcast.Addr+" · "+ip.String(), " · ")
+		}
+		return b.mcast
+	}
+	r, found := b.lookup(ip)
+	if !found {
+		return nil
+	}
+	if tp := tunnelFor(b.tunnels[r.Iface], ip); tp != nil {
+		return tp
+	}
+	if nh, ok := parseIP(r.NextHop); ok {
+		return b.byAddr[nh]
+	}
+	return nil
+}
+
+func hostOnly(s string) string {
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return h
+	}
+	return s
+}
+
+func (b *netMapBuilder) finish(flows []*nmFlow) *NetMap {
+	m := &NetMap{Title: "Host map"}
+	for _, n := range b.nodes {
 		if n.remote > 0 {
 			n.fact("Remote endpoints", strconv.Itoa(n.remote))
-		}
-	}
-	if !hasUnknown {
-		m.Beyond = deepest
-	}
-	b.layout(m)
-
-	hosts, routers, beyond := 0, 0, 0
-	for _, n := range b.nodes {
-		switch {
-		case n.unknown:
-			beyond++
-		case n.Kind == "host":
-			hosts++
-		case n.Kind == "router":
-			routers++
 		}
 		switch n.Kind {
 		case "self":
 			n.Size = 24
-		case "group":
+		case "group", "multicast":
 			n.Size = 11
 		case "router":
 			n.Size = 9
 		default:
 			n.Size = 8
 		}
+	}
+	b.layout(m)
+
+	hosts, routers := 0, 0
+	for _, n := range b.nodes {
+		switch n.Kind {
+		case "host":
+			hosts++
+		case "router":
+			routers++
+		}
 		w := 2 * n.Size
-		if n.Kind == "group" {
+		if n.Kind == "group" || n.Kind == "multicast" {
 			w = 3.2 * n.Size
 			n.ShapeRX = n.Size
 		}
@@ -490,108 +576,189 @@ func (b *netMapBuilder) finish() *NetMap {
 			lines = append(lines, f.Key+": "+f.Value)
 		}
 		n.Tooltip = strings.Join(lines, "\n")
-		b.label(n)
+		n.Label = NetMapLabel{X: n.X, Y1: round1(n.Y + n.Size + 14), Y2: round1(n.Y + n.Size + 27)}
 		m.Nodes = append(m.Nodes, n.NetMapNode)
-		if n.parent != nil {
-			m.Edges = append(m.Edges, NetMapEdge{n.parent.X, n.parent.Y, n.X, n.Y, n.Edge})
-		}
 	}
+	b.drawFlows(m, flows)
 	m.Summary = CountNoun(hosts, "host", "hosts") + " · " + CountNoun(routers, "router", "routers")
-	if beyond > 0 {
-		m.Summary += fmt.Sprintf(" · %d beyond", beyond)
+	if len(m.Flows) > 0 {
+		m.Summary += " · " + CountNoun(len(m.Flows), "arrow", "arrows")
 	}
-	m.Description = "This router in the centre; each ring is one hop further out. Dashed lines lead to what the router cannot count hops to."
-	for i := 1; i <= m.Beyond; i++ {
-		label := strconv.Itoa(i) + " hops"
-		if i == 1 {
-			label = "1 hop"
-		}
-		isBeyond := hasUnknown && i == m.Beyond
-		if isBeyond {
-			label = "beyond · hops unknown"
-		}
-		r := round1(float64(i) * m.Gap)
-		m.Rings = append(m.Rings, NetMapRing{R: r, LabelY: -r - 6, Label: label, Beyond: isBeyond})
-	}
+	m.Description = "This router on the left; hosts in a box per interface, or per router they sit behind; gateways, peers and tunnels on the right. Each arrow points from the side that opened the connections; its width is bytes."
 	b.viewBox(m)
 	return m
 }
 
+// layout places the router left, the host boxes in the middle and every
+// router, peer, tunnel and the multicast node in the right column.
 func (b *netMapBuilder) layout(m *NetMap) {
-	var need func(n *nmNode) float64
-	need = func(n *nmNode) float64 {
-		sum := 0.0
-		for _, k := range n.kids {
-			sum += need(k)
-		}
-		own := 0.0
-		if n.Ring > 0 {
-			own = netMapSpace / (float64(n.Ring) * m.Gap)
-		}
-		n.need = math.Max(own, sum)
-		return n.need
+	type group struct {
+		label, detail string
+		parent        *nmNode
+		hosts         []*nmNode
 	}
-	if total := need(b.self); total > 2*math.Pi {
-		m.Gap = math.Ceil(m.Gap * total / (2 * math.Pi))
-		need(b.self)
-	}
-	var place func(n *nmNode, a0, a1 float64)
-	place = func(n *nmNode, a0, a1 float64) {
-		n.angle = (a0 + a1) / 2
-		r := float64(n.Ring) * m.Gap
-		n.X, n.Y = round1(r*math.Cos(n.angle)), round1(r*math.Sin(n.angle))
-		sum := 0.0
-		for _, k := range n.kids {
-			sum += k.need
+	var groups []*group
+	byKey := map[string]*group{}
+	var right []*nmNode
+	for _, n := range b.nodes {
+		switch {
+		case n == b.self:
+			continue
+		case n.Kind != "host":
+			right = append(right, n)
+			continue
 		}
-		a := a0
-		for _, k := range n.kids {
-			span := (a1 - a0) * k.need / sum
-			place(k, a, a+span)
-			a += span
+		key, label := "if:"+n.iface, cmp.Or(n.iface, "on-link")
+		if n.parent != b.self {
+			key, label = "via:"+n.parent.ID, "via "+n.parent.Name
+		}
+		g := byKey[key]
+		if g == nil {
+			g = &group{label: label}
+			if n.parent != b.self {
+				g.parent = n.parent
+			}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		g.hosts = append(g.hosts, n)
+	}
+	// The right column is a tree walk: gateways first, each router directly
+	// under the one it sits behind and one step further right, multicast last.
+	isRight := map[*nmNode]bool{}
+	for _, n := range right {
+		isRight[n] = true
+	}
+	gatewayFirst := func(list []*nmNode) []*nmNode {
+		out := slices.Clone(list)
+		slices.SortStableFunc(out, func(a, c *nmNode) int {
+			role := func(n *nmNode) int {
+				if slices.ContainsFunc(n.Facts, func(f NetMapFact) bool { return f.Key == "Role" }) {
+					return 0
+				}
+				return 1
+			}
+			return role(a) - role(c)
+		})
+		return out
+	}
+	depth := map[*nmNode]int{}
+	var ordered []*nmNode
+	var walk func(n *nmNode, d int)
+	walk = func(n *nmNode, d int) {
+		for _, k := range gatewayFirst(n.kids) {
+			if isRight[k] {
+				depth[k] = d
+				ordered = append(ordered, k)
+				walk(k, d+1)
+			} else {
+				walk(k, d)
+			}
 		}
 	}
-	place(b.self, -math.Pi/2, 1.5*math.Pi)
-	b.self.X, b.self.Y = 0, 0
+	walk(b.self, 0)
+	if b.mcast != nil {
+		ordered = append(ordered, b.mcast)
+	}
+	right = ordered
+
+	boxW := nmPerRow*nmCol + 2*nmPad
+	y := 0.0
+	for _, g := range groups {
+		rows := (len(g.hosts) + nmPerRow - 1) / nmPerRow
+		h := nmHead + float64(rows)*nmRow
+		box := NetMapBox{Label: g.label, X: nmBoxX, Y: y, W: boxW, H: h, TextY: y + 18, LabelX: nmBoxX + 10, DetailX: nmBoxX + boxW - 10}
+		var subnets []string
+		for _, r := range b.routes {
+			if g.parent == nil && r.Iface == g.label && r.Protocol == "CONNECTED" && r.prefix.Bits() > 0 {
+				subnets = append(subnets, r.Prefix)
+			}
+		}
+		box.Detail = strings.TrimPrefix(strings.Join(subnets, ", ")+" · "+CountNoun(len(g.hosts), "host", "hosts"), " · ")
+		for i, n := range g.hosts {
+			n.X = round1(nmBoxX + nmPad + nmCol/2 + float64(i%nmPerRow)*nmCol)
+			n.Y = round1(y + nmHead + 12 + float64(i/nmPerRow)*nmRow)
+		}
+		m.Boxes = append(m.Boxes, box)
+		y += h + nmBoxGap
+	}
+	boxesH := max(y-nmBoxGap, 0)
+	rightX := nmBoxX + boxW + nmRightDX
+	rightH := float64(max(len(right)-1, 0)) * nmRightDY
+	top := max((boxesH-rightH)/2, 20)
+	for i, n := range right {
+		n.X, n.Y = rightX+float64(depth[n])*nmDepthDX, round1(top+float64(i)*nmRightDY)
+	}
+	b.self.X, b.self.Y = nmSelfX, round1(max(boxesH, rightH+2*top)/2)
+	// Lines only where a box or node hangs behind something other than this router.
+	for _, n := range right {
+		if n.parent != nil && n.parent != b.self && n.parent.Kind != "host" {
+			m.Edges = append(m.Edges, NetMapEdge{n.parent.X, n.parent.Y, n.X, n.Y, n.Edge})
+		}
+	}
+	for i, g := range groups {
+		if g.parent != nil {
+			bx := m.Boxes[i]
+			m.Edges = append(m.Edges, NetMapEdge{g.parent.X, g.parent.Y, bx.X + bx.W, round1(bx.Y + bx.H/2), g.hosts[0].Edge})
+		}
+	}
 }
 
-func (b *netMapBuilder) label(n *nmNode) {
-	switch {
-	case n.Kind == "self":
-		n.Label = NetMapLabel{X: 0, Y1: -2, Y2: 13, Anchor: "middle"}
-	case len(n.kids) == 0:
-		deg := n.angle * 180 / math.Pi
-		off, anchor := n.Size+7, "start"
-		if n.Kind == "group" {
-			off = n.Size*1.7 + 7
-		}
-		if math.Cos(n.angle) < 0 {
-			deg += 180
-			off, anchor = -off, "end"
-		}
-		n.Label = NetMapLabel{Radial: true, Transform: fmt.Sprintf("translate(%g %g) rotate(%g)", n.X, n.Y, round1(deg)),
-			X: round1(off), Y1: -2, Y2: 11, Anchor: anchor}
-	default:
-		n.Label = NetMapLabel{X: n.X, Y1: round1(n.Y + n.Size + 14), Y2: round1(n.Y + n.Size + 27), Anchor: "middle"}
+func (b *netMapBuilder) drawFlows(m *NetMap, flows []*nmFlow) {
+	var most uint64
+	for _, f := range flows {
+		most = max(most, f.bytes)
 	}
+	slices.SortStableFunc(flows, func(a, c *nmFlow) int { return cmp.Compare(a.bytes, c.bytes) }) // biggest drawn last, on top
+	for _, f := range flows {
+		width := 1.5
+		if most > 0 {
+			width = round1(1.2 + 4.8*math.Log1p(float64(f.bytes))/math.Log1p(float64(most)))
+		}
+		dx, dy := f.to.X-f.from.X, f.to.Y-f.from.Y
+		d := math.Hypot(dx, dy)
+		if d == 0 {
+			continue
+		}
+		ux, uy := dx/d, dy/d
+		r1, r2 := f.from.Size+3, f.to.Size+6
+		if f.to.Kind == "group" || f.to.Kind == "multicast" {
+			r2 = 1.6*f.to.Size + 6
+		}
+		x1, y1 := f.from.X+ux*r1, f.from.Y+uy*r1
+		x2, y2 := f.to.X-ux*r2, f.to.Y-uy*r2
+		cx, cy := (x1+x2)/2-dy*0.12, (y1+y2)/2+dx*0.12
+		title := f.from.Name + " → " + flowTarget(f.to) + ": "
+		if f.bytes > 0 {
+			title += trafficBytes(f.bytes) + " in "
+		}
+		title += CountNoun(f.count, "flow", "flows")
+		m.Flows = append(m.Flows, NetMapFlowEdge{From: f.from.ID, To: f.to.ID, Width: width, Title: title,
+			D: fmt.Sprintf("M%g %g Q%g %g %g %g", round1(x1), round1(y1), round1(cx), round1(cy), round1(x2), round1(y2))})
+	}
+}
+
+func flowTarget(n *nmNode) string {
+	if slices.ContainsFunc(n.Facts, func(f NetMapFact) bool { return f.Key == "Role" && f.Value == "default gateway" }) {
+		return n.Name + " (Internet)"
+	}
+	return n.Name
 }
 
 func (b *netMapBuilder) viewBox(m *NetMap) {
-	minX, minY, maxX, maxY := -40.0, -40.0, 40.0, 40.0
+	minX, minY, maxX, maxY := 0.0, 0.0, 0.0, 0.0
 	grow := func(x, y float64) {
 		minX, maxX = math.Min(minX, x), math.Max(maxX, x)
 		minY, maxY = math.Min(minY, y), math.Max(maxY, y)
 	}
 	for _, n := range b.nodes {
 		text := float64(max(len(n.Name), len(n.Addr))) * 7.5
-		if n.Label.Radial {
-			ext := n.Size + 10 + text
-			grow(n.X+ext*math.Cos(n.angle), n.Y+ext*math.Sin(n.angle))
-		} else {
-			grow(n.X-text/2, n.Y-n.Size)
-			grow(n.X+text/2, n.Label.Y2+4)
-		}
-		grow(n.X, n.Y)
+		grow(n.X-text/2, n.Y-n.Size)
+		grow(n.X+text/2, n.Label.Y2+4)
+	}
+	for _, bx := range m.Boxes {
+		grow(bx.X, bx.Y)
+		grow(bx.X+bx.W, bx.Y+bx.H)
 	}
 	const pad = 24
 	m.ViewX, m.ViewY = round1(minX-pad), round1(minY-pad)

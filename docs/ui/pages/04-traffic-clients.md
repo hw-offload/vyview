@@ -18,19 +18,25 @@
 - **Usage History:** Per-device daily byte totals for `30 d` and the billing cycle.
 - Report `Wi-Fi` only when a local Wi-Fi or AP integration is the source. Wi-Fi management and device pausing are out of scope.
 
-### Network Map (Top talkers)
+### Top talkers tab
 
-A radial map sits between the summary cards and the records on the Top talkers tab. It answers *"where is each client, seen from this router?"*. The layered L2 view of links, bridges and VLANs stays on [Topology](16-topology.md).
+The tab answers *"who is using bandwidth right now, and with whom?"*, from the live conntrack table only: vyview keeps no flow history, so there is no time-window switch.
 
-- **Rings by hop:** the router in the centre; each ring is one router hop further out.
-  - Ring 1: clients on a connected subnet (neighbor cache, or a connected route when the cache has no entry), the default gateway, on-link BGP peers, OSPF neighbors in `Full` state, and WireGuard/IPsec peers.
-  - Ring 2 and up: OSPF routers at their hop count in the router-LSA graph (OSPFv2 and OSPFv3 merged by router-ID), with the clients of their stub networks behind them. Clients routed into a tunnel sit behind that peer.
-  - Beyond: what the router cannot count hops to — BGP, grouped one node per peer with its AS and prefix count (never one node per prefix), and OSPF routers present in the LSDB but not reachable. A BGP peer that is also an OSPF router (iBGP over loopbacks) is one node carrying both.
-- **Left out:** the router's own addresses, here and in the Top talkers records and client count. Endpoints reached through the default route or BGP are counted on the gateway or peer (`Remote endpoints`), not drawn.
-- **Shapes and lines:** squares are routers or gateways, circles hosts, rounded boxes BGP groups; anything beyond is drawn dashed. Solid = known hop, dotted violet = tunnel, dashed blue = hop count unknown.
-- **Labels:** name and address (router-ID for routers); leaf labels run along their ray so they do not collide. Hover shows every fact as a tooltip; click, tap or Enter pins them in the panel under the map, with a link to the record.
-- **View:** the server sends a viewBox that fits the whole map. Fit, zoom (buttons, wheel, pinch) and pan change only the browser's view; live updates keep the zoom and the pinned node. Without JavaScript the fitted map still renders.
-- **Layout:** each node gets an angle in proportion to the space its subtree needs at a minimum arc per node; when the circle is too small the rings move out. Written for vyview; Zenmap's RadialNet was an inspiration only.
+- **Order:** summary cards, then a band with the Sankey and the biggest active flows, then the talker records.
+- **Sankey (`Top talkers → top destinations`):** server-rendered SVG. Left: the top `6` local talkers plus `other (N)`; right: the top `8` destinations plus `other (N)`; band width is bytes. A destination is `IP:port` for what a talker opened, and `IP (inbound)` for a connection a remote end opened (port forward). Remote ends are never named: no DPI, no reverse DNS, no DNS logging.
+- **Biggest active flows:** the `20` largest flows by bytes with source, source port, destination, destination port, L4, state and bytes; local ends carry their DHCP or hosts name. Conntrack has no start time, so no "first seen" column.
+- **Sample:** built from up to `1000` flows (`Built from N of M active flows`); talker records and counts still cover the whole table. The router's own connections are left out of the Sankey, the flows and the map, as they are of the records.
+- Without byte accounting (`nf_conntrack_acct=0`) the band is omitted rather than drawn from zeros.
+
+### Host map tab
+
+A tab of its own (`/clients?tab=map`) that answers *"who talks to whom, and where are they?"*. It replaces the radial map; the layered L2 view stays on [Topology](16-topology.md).
+
+- **Layout:** this router on the left; a box per interface (with its connected subnets and host count) holding the hosts on it, four per row; hosts behind a tunnel or an OSPF router in a box `via <router>`. Gateways first, then OSPF routers, BGP peers and groups, site tunnels, and one multicast/broadcast node, in a column on the right. Positions are stable between refreshes.
+- **Arrows:** every flow between two drawn nodes merged into one arrow, pointing away from the side that opened the connections; width is bytes. Internet endpoints are drawn to the gateway (or the peer or tunnel their route leads to), multicast and broadcast to the one multicast node.
+- **Lines and shapes:** squares are routers or gateways, circles hosts, rounded boxes BGP groups and multicast. Lines only join a node or box to the router it sits behind: dotted violet through a tunnel, dashed blue where the hop count is unknown (BGP, unreachable OSPF). Hop counts and the other facts are in each node's details.
+- **Interaction:** hover shows every fact; click, tap or Enter pins them under the map and highlights the node's arrows and the nodes at their other end; Escape clears. Fit, zoom (buttons, wheel, pinch) and pan change only the browser's view; live updates keep the zoom and the pinned node. Without JavaScript the fitted map still renders.
+- **Left out:** the router's own addresses as clients; endpoints counted on a gateway or peer are listed as its `Remote endpoints`.
 
 ### Traffic and Conntrack Views
 
@@ -47,7 +53,8 @@ Uses **one rich inventory table plus purpose-built visualizations** — never re
 ## Data Sources & Cadence
 
 - **Two-Plane Per-Client Accounting (`10 s`):** Aggregates `CTNETLINK` `NEW`/`DESTROY` events and periodic stats, reconciled with the ASK2 hardware flow table (`ynl --family ask`) by client IP so hardware-offloaded flows are never under-reported.
-- **Network map (`5 s` cache):** the FRR routing table, `show bgp summary json`, and for OSPF `show ip ospf neighbor json`, `show ip ospf database router json`, `show ipv6 ospf6 neighbor json`, `show ipv6 ospf6 database router detail json` and `show ipv6 ospf6 json`, run one at a time and only when that OSPF version has neighbors; WireGuard peers from `vyview-probe`; IPsec peers from the saved configuration. Without `vtysh` access the map falls back to connected subnets and the kernel default route.
+- **Top talkers band and Host map (`3 s` conntrack cache):** up to `1000` flows from `vyview-probe` (the conntrack and NAT pages list the first `200`).
+- **Host map routing (`5 s` cache):** the FRR routing table, `show bgp summary json`, and for OSPF `show ip ospf neighbor json`, `show ip ospf database router json`, `show ipv6 ospf6 neighbor json`, `show ipv6 ospf6 database router detail json` and `show ipv6 ospf6 json`, run one at a time and only when that OSPF version has neighbors; WireGuard peers from `vyview-probe`; IPsec peers from the saved configuration. Without `vtysh` access the map falls back to connected subnets and the kernel default route.
 - **Bounded Cardinality:** Tracks top `50` clients + `other` via a constant-RAM **Space-Saving / Heavy-Hitter Top-K sketch**.
 - **Identity Enrichment (`5–10 s` for the device index, `30–60 s` for LLDP):** Kea control socket leases and reservations, `RTM_GETNEIGH`, lldpd, and the OUI database.
 - **Persisted stores:** first-seen MACs and per-host daily byte totals, within the `vyview.ring` retention budget.

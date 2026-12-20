@@ -929,10 +929,16 @@ func TestLiveTopTalkersAndDiagnostics(t *testing.T) {
 	}{
 		{"/", []string{"workstation", "192.168.1.101", "500.0 KiB", "62.5 KiB"}, nil},
 		{"/clients", []string{"workstation", "192.168.1.101", "500.0 KiB", "1/1 offloaded",
-			// Network map: the client on-link, the default gateway from netlink, the router's own address left out.
-			`data-netmap`, `aria-label="workstation 192.168.1.101"`, `data-node="gw:192.168.1.1"`, "1 host · 1 router<"},
-			// The router's own address is not a client, in the records or the count.
-			[]string{"host-192.168.1.185", ">192.168.1.185<"}},
+			// Live Sankey and biggest flows above the records; remote ends as IP and port only.
+			`class="sankey"`, ">1.1.1.1:443<", "Biggest active flows", ">50000<", "Built from 2 of 2 active flows"},
+			// The router's own address is not a client, in the records, the count, the Sankey or the flows;
+			// the map has its own tab.
+			[]string{"host-192.168.1.185", ">192.168.1.185<", ">9.9.9.9", "data-netmap"}},
+		{"/clients?tab=map", []string{
+			// Host map: the client in its interface box, the default gateway, one arrow to the Internet.
+			`data-netmap`, `aria-label="workstation 192.168.1.101"`, `data-node="gw:192.168.1.1"`, ">eth0<",
+			`data-from="host:0:192.168.1.101" data-to="gw:192.168.1.1"`, "1 host · 1 router · 1 arrow<"},
+			[]string{"host-192.168.1.185", `data-from="self"`, `id="firewall-rules"`}},
 		{"/clients?tab=neighbors", []string{"workstation", "aa:bb:cc:dd:ee:01"}, nil},
 		{"/diagnostics", []string{"1. Physical WAN link", "3. Default gateway", "0.7 ms", "4.5 ms", "9.2 ms", `data-metric="diag:rtt"`}, nil},
 		{"/diagnostics?tab=targets", []string{"Default gateway", "DNS resolver", "Upstream internet", "ICMP"}, nil},

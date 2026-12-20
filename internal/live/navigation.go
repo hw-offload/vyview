@@ -17,6 +17,7 @@ var (
 	}
 	hostSections = []demo.Section{
 		{ID: "talkers", Title: "Top talkers", Columns: []string{"Address", "Interface", "Flows", "Received", "Sent", "Offload"}},
+		{ID: "map", Title: "Host map"},
 		{ID: "neighbors", Title: "Neighbors & clients", Columns: []string{"Hostname", "Interface", "MAC", "Identity", "Family"}},
 	}
 	probeSections = []demo.Section{
