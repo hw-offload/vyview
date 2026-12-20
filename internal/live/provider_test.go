@@ -1271,25 +1271,25 @@ func TestLiveLogsReadAnArchivedImageJournal(t *testing.T) {
 	if want := "Newest 0 entries from all sources in the last 1 h of image y, which ended 2026-10-27 20:48:37 UTC."; page.LogSummary.Scope != want {
 		t.Fatalf("scope = %q\nwant    %q", page.LogSummary.Scope, want)
 	}
+	// Both scans run in the background: wait for them rather than assume they finished.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		counts, _, pending := prov.countsFor("y", "1h")
-		if !pending {
+		mu.Lock()
+		scanned := slices.Contains(counted, "y|1h") && slices.Contains(counted, "|1h")
+		seen := slices.Clone(counted)
+		mu.Unlock()
+		if !pending && scanned {
 			if len(counts.Sources) != 1 || counts.Sources[0].Levels[6] != 1 {
 				t.Fatalf("archived counts = %+v, want the image's own scan", counts)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("archived counts are still pending")
+			t.Fatalf("after 2 s: archived counts pending = %v, count scans = %v, want one per image", pending, seen)
 		}
 		time.Sleep(time.Millisecond)
 	}
-	mu.Lock()
-	if !slices.Contains(counted, "y|1h") || !slices.Contains(counted, "|1h") {
-		t.Fatalf("count scans = %v, want one per image", counted)
-	}
-	mu.Unlock()
 	if _, err := prov.LogsPage(context.Background(), logs.PageQuery{Window: "1h", Priority: 7, Image: "gone"}, ""); !errors.Is(err, demo.ErrNotFound) {
 		t.Fatalf("unknown image err = %v, want not found", err)
 	}
