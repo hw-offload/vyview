@@ -280,7 +280,9 @@ func drainDirection(ctx context.Context, channel <-chan spec.Measurement, name s
 		select {
 		case measurement, ok := <-channel:
 			if !ok {
-				return nil
+				// The producer also closes the channel when the run is cancelled;
+				// a cancelled run must report that, not success.
+				return ctx.Err()
 			}
 			samples.add(measurement)
 			instrumentation.measurement(name, measurement)
