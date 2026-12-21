@@ -41,6 +41,29 @@ func KeaLeaseFiles(root fs.FS, family int) []string {
 	return out
 }
 
+// LeasesReadable reports whether vyview can read the DHCP server's leases: the
+// Kea folder and every lease file in it, or one of the older lease files. A
+// readable source with no leases is a measured zero; an unreadable one is not.
+func LeasesReadable(root fs.FS) bool {
+	for _, legacy := range []string{"run/kea/dhcp4-leases.csv", "var/lib/kea/dhcp4-leases.csv", "config/dhcpd.leases", "var/lib/dhcp/dhcpd.leases"} {
+		if f, err := root.Open(legacy); err == nil {
+			_ = f.Close()
+			return true
+		}
+	}
+	if _, err := fs.ReadDir(root, "config/dhcp"); err != nil {
+		return false
+	}
+	for _, name := range KeaLeaseFiles(root, 4) {
+		f, err := root.Open(name)
+		if err != nil {
+			return false
+		}
+		_ = f.Close()
+	}
+	return true
+}
+
 // ReadKeaLeases replays VyOS's Kea memfile lease logs. Kea appends every change;
 // a row with valid lifetime 0 records a deleted (released) lease.
 func ReadKeaLeases(root fs.FS, now time.Time) (v4, v6 []KeaLease) {

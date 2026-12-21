@@ -96,6 +96,7 @@ type Provider struct {
 	poolConfig       string
 	poolCachedAt     time.Time
 	poolReadings     []services.DHCPPool
+	poolReadable     bool
 	leasesConfig     string
 	leasesCachedAt   time.Time
 	leasesReading    *demo.HostLeases
@@ -545,9 +546,10 @@ func (p *Provider) overviewServices(ctx context.Context, o *demo.Overview, cfg v
 		}
 	}
 	if dhcp != nil && overviewChild(dhcp, "disable") == nil {
-		pools, at := p.overviewPools(cfg, dhcp)
-		if len(pools) == 0 {
+		pools, readable, at := p.overviewPools(cfg, dhcp)
+		if !readable || len(pools) == 0 {
 			missing = true
+			pools = nil
 		}
 		for _, pool := range pools {
 			label := fmt.Sprintf("%s DHCP pool %.1f%% (%d / %d)", pool.Network, pool.UtilizationPct, pool.ActiveLeases, pool.Capacity)
@@ -567,12 +569,14 @@ func (p *Provider) overviewServices(ctx context.Context, o *demo.Overview, cfg v
 
 // CollectDHCPPools also estimates capacity from subnet size and cannot distinguish
 // an empty lease database from a missing one. Neither is measured pool occupancy.
-func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node) ([]services.DHCPPool, time.Time) {
+// overviewPools returns every configured pool with a valid range, with no
+// clients too, and whether the leases could be read at all.
+func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node) ([]services.DHCPPool, bool, time.Time) {
 	p.cacheMu.Lock()
 	if cfg.SetBlock == p.poolConfig && time.Since(p.poolCachedAt) < 30*time.Second {
-		pools, at := p.poolReadings, p.poolCachedAt
+		pools, readable, at := p.poolReadings, p.poolReadable, p.poolCachedAt
 		p.cacheMu.Unlock()
-		return pools, at
+		return pools, readable, at
 	}
 	p.cacheMu.Unlock()
 	measured := map[string]bool{}
@@ -606,14 +610,15 @@ func (p *Provider) overviewPools(cfg vyosconfig.Snapshot, dhcp *vyosconfig.Node)
 	now := time.Now()
 	var result []services.DHCPPool
 	for _, pool := range services.CollectDHCPPools(p.ConfigRoot, cfg.Root, now.Unix()) {
-		if measured[pool.Network+" "+pool.Subnet] && pool.ActiveLeases > 0 && pool.Capacity > 0 {
+		if measured[pool.Network+" "+pool.Subnet] && pool.Capacity > 0 {
 			result = append(result, pool)
 		}
 	}
+	readable := p.ConfigRoot != nil && clients.LeasesReadable(p.ConfigRoot)
 	p.cacheMu.Lock()
-	p.poolReadings, p.poolConfig, p.poolCachedAt = result, cfg.SetBlock, now
+	p.poolReadings, p.poolReadable, p.poolConfig, p.poolCachedAt = result, readable, cfg.SetBlock, now
 	p.cacheMu.Unlock()
-	return result, now
+	return result, readable, now
 }
 
 func overviewVerdict(o *demo.Overview, snap ring.Snapshot, d diag.Snapshot, now time.Time) {

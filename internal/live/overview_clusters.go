@@ -57,6 +57,7 @@ type clusterInputs struct {
 	optics []probe.ModuleInfo
 
 	dhcpConfigured bool
+	leasesReadable bool
 	leases         *demo.HostLeases // IPv6 and EUI-64 counts for the DHCP pools card
 	pools          []services.DHCPPool
 	svc            *services.Snapshot
@@ -209,7 +210,7 @@ func (p *Provider) overviewClusters(ctx context.Context, o *demo.Overview, snap 
 	in.firewallConfigured = fw != nil
 	if dhcp := overviewChild(svc, "dhcp-server"); dhcp != nil && overviewChild(dhcp, "disable") == nil {
 		in.dhcpConfigured = true
-		in.pools, _ = p.overviewPools(cfg, dhcp)
+		in.pools, in.leasesReadable, _ = p.overviewPools(cfg, dhcp)
 		in.leases = p.overviewLeases(cfg, snap, live)
 	}
 	if p.ServicesFn != nil {
@@ -819,6 +820,13 @@ func poolsVital(in clusterInputs) (demo.Vital, bool) {
 			full = p
 		}
 	}
+	v := demo.Vital{ID: demo.CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Path: "/clients?tab=leases", Fallback: "/services"}
+	if !in.leasesReadable {
+		// Configured but unmeasured: say so rather than draw a zero.
+		v.Value, v.Status = "—", "unknown"
+		v.Detail = fmt.Sprintf("%s %s · %d addresses · leases not readable", full.Network, full.Subnet, full.Capacity)
+		return v, true
+	}
 	detail := fmt.Sprintf("%s %s · %d / %d leases", full.Network, full.Subnet, full.ActiveLeases, full.Capacity)
 	if len(in.pools) > 1 {
 		detail += fmt.Sprintf(" · fullest of %d pools", len(in.pools))
@@ -831,8 +839,8 @@ func poolsVital(in clusterInputs) (demo.Vital, bool) {
 		}
 		detail += fmt.Sprintf(" · IPv6 %d · %d EUI-64", l.IPv6Leases, l.EUI64Devices)
 	}
-	return demo.Vital{ID: demo.CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Path: "/clients?tab=leases", Fallback: "/services", Detail: detail,
-		Value: fmt.Sprintf("%.0f\u00a0%%", full.UtilizationPct), Status: threshold(full.UtilizationPct, 85, 95)}, true
+	v.Detail, v.Value, v.Status = detail, fmt.Sprintf("%.0f\u00a0%%", full.UtilizationPct), threshold(full.UtilizationPct, 85, 95)
+	return v, true
 }
 
 func ntpVital(c *services.ChronyStatus) (demo.Vital, bool) {

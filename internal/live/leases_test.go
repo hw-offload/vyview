@@ -207,3 +207,52 @@ func TestLiveLeasesTabAndOverviewCard(t *testing.T) {
 		t.Fatalf("DHCP pools card = %+v", card)
 	}
 }
+
+// A configured DHCP server has a card from the start: 0 % with no clients, and
+// "leases not readable" (not a made-up 0 %) when vyview cannot read Kea's files.
+func TestDHCPPoolsCardShowsAConfiguredServerWithoutClients(t *testing.T) {
+	cfg := `service {
+  dhcp-server {
+    shared-network-name LAB {
+      subnet 10.16.10.0/24 {
+        range 0 {
+          start "10.16.10.100"
+          stop "10.16.10.199"
+        }
+        subnet-id "1"
+      }
+    }
+  }
+}`
+	header := "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context,pool_id\n"
+	for _, tc := range []struct {
+		name                  string
+		fsys                  fstest.MapFS
+		value, status, detail string
+	}{
+		{"no clients yet", fstest.MapFS{"config/config.boot": {Data: []byte(cfg)}, "config/dhcp/dhcp4-leases.csv": {Data: []byte(header)}},
+			"0\u00a0%", "ok", "LAB 10.16.10.0/24 · 0 / 100 leases"},
+		{"lease files not readable", fstest.MapFS{"config/config.boot": {Data: []byte(cfg)}},
+			"—", "unknown", "LAB 10.16.10.0/24 · 100 addresses · leases not readable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prov := NewProvider(ring.NewStore(4))
+			prov.ConfigRoot = tc.fsys
+			o, err := prov.Overview(context.Background(), "live", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var card *demo.Vital
+			for _, g := range o.Clusters {
+				for i := range g.Vitals {
+					if g.Vitals[i].ID == demo.CardDHCPPools {
+						card = &g.Vitals[i]
+					}
+				}
+			}
+			if card == nil || card.Value != tc.value || card.Status != tc.status || card.Detail != tc.detail {
+				t.Fatalf("DHCP pools card = %+v", card)
+			}
+		})
+	}
+}

@@ -46,7 +46,7 @@ func TestOverviewClusterCardsFlagOnlyBreaches(t *testing.T) {
 	}
 	cards := buildClusterCards(clusterInputs{
 		now: time.Now(), snap: snap, live: true, wan: &wan,
-		dhcpConfigured: true, pools: []services.DHCPPool{{Network: "LAN", Subnet: "192.0.2.0/24", UtilizationPct: 88, ActiveLeases: 44, Capacity: 50}},
+		dhcpConfigured: true, leasesReadable: true, pools: []services.DHCPPool{{Network: "LAN", Subnet: "192.0.2.0/24", UtilizationPct: 88, ActiveLeases: 44, Capacity: 50}},
 		svc: &services.Snapshot{Units: []services.UnitStatus{{Unit: "kea-dhcp4-server.service", Active: "failed"}, {Unit: "frr.service", Active: "active"}}},
 		wg:  &probe.WGSnapshot{Peers: []probe.WGPeer{{Interface: "wg0", LatestHandshake: 1, HandshakeAgeSec: 30}, {Interface: "wg0", LatestHandshake: 1, HandshakeAgeSec: 600}}},
 	})
