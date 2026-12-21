@@ -2,6 +2,9 @@ package demo
 
 import (
 	"fmt"
+	"maps"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -208,14 +211,30 @@ func resolveVitalLinks(groups []VitalGroup, hidden map[string]bool, link func(st
 			case v.Link != "":
 				v.Href = evidence[v.Link]
 			case v.Path == "":
-			case !hidden[v.Path]:
-				v.Href = link(v.Path)
-			case v.Fallback != "" && !hidden[v.Fallback]:
-				v.Href = link(v.Fallback)
+			case !hidden[vitalPath(v.Path)]:
+				v.Href = vitalLink(link, v.Path)
+			case v.Fallback != "" && !hidden[vitalPath(v.Fallback)]:
+				v.Href = vitalLink(link, v.Fallback)
 			}
 		}
 	}
 	return out
+}
+
+func vitalPath(p string) string {
+	path, _, _ := strings.Cut(p, "?")
+	return path
+}
+
+// vitalLink keeps a card's own query, such as a tab, next to the view state link adds.
+func vitalLink(link func(string, ...string) string, p string) string {
+	path, raw, _ := strings.Cut(p, "?")
+	q, _ := url.ParseQuery(raw)
+	var pairs []string
+	for _, k := range slices.Sorted(maps.Keys(q)) {
+		pairs = append(pairs, k, q.Get(k))
+	}
+	return link(path, pairs...)
 }
 
 func TimelineRecords(events []Event) []Record {

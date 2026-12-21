@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hw-offload/vyview/internal/clients"
 	"github.com/hw-offload/vyview/internal/collect"
 	"github.com/hw-offload/vyview/internal/containers"
 	"github.com/hw-offload/vyview/internal/vyosconfig"
@@ -119,12 +120,15 @@ func CollectDHCPPools(root fs.FS, cfgRoot *vyosconfig.Node, nowUnix int64) []DHC
 	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 	activeIPs := make(map[netip.Addr]struct{})
 	if root != nil {
-		for _, path := range []string{
+		paths := []string{
 			"run/kea/dhcp4-leases.csv",
 			"var/lib/kea/dhcp4-leases.csv",
 			"config/dhcpd.leases",
 			"var/lib/dhcp/dhcpd.leases",
-		} {
+		}
+		// VyOS writes Kea's memfile to /config/dhcp; replay it after the older paths.
+		paths = append(paths, clients.KeaLeaseFiles(root, 4)...)
+		for _, path := range paths {
 			f, err := root.Open(path)
 			if err != nil {
 				continue

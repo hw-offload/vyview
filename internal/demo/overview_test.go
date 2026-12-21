@@ -44,7 +44,7 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 	for title, path := range map[string]string{
 		"WAN link": "/internet", "WAN identity": "/internet", "DHCP lease": "/interfaces/eth0", "Default route": "/routing", "Reachability": "/diagnostics", "WAN load": "/internet", "Speed test": "/internet",
 		"Errors &amp; drops": "/interfaces", "LAN hosts": "/clients", "Top talker": "/clients",
-		"DNS": "/internet", "DHCP pools": "/services", "NTP": "/services", "Daemons": "/services", "Containers": "/containers",
+		"DNS": "/internet", "DHCP pools": "/clients", "NTP": "/services", "Daemons": "/services", "Containers": "/containers",
 		"Firewall": "/firewall", "Firewall drops": "/firewall", "Conntrack": "/conntrack", "Offload": "/dataplane", "Firewall logs": "/logs",
 		"WireGuard": "/vpn/wireguard", "Routing peers": "/routing", "QoS": "/qos",
 		"Memory": "/system", "Disk": "/system",
@@ -53,6 +53,9 @@ func TestOverviewClustersLinkToDeepDives(t *testing.T) {
 		if !re.MatchString(body) {
 			t.Errorf("vital %q does not link to %s", title, path)
 		}
+	}
+	if !regexp.MustCompile(`<a class="vital-link" href="/clients\?[^"]*tab=leases[^"]*">DHCP pools`).MatchString(body) {
+		t.Error("DHCP pools vital does not open the Leases tab")
 	}
 	if !regexp.MustCompile(`<a class="vital-link" href="/logs\?[^"]*sources=kernel-firewall`).MatchString(body) {
 		t.Error("firewall-log vital does not open the kernel-firewall log filter")

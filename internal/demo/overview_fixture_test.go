@@ -121,10 +121,10 @@ func fixtureClusters(o Overview) []VitalGroup {
 		return Clusters(map[string][]Vital{ClusterWAN: {{ID: CardWANLink, Title: "WAN link", Icon: "icon-internet", Value: "Unknown", Status: "unknown",
 			Detail: "No current default route identifies the WAN.", Path: "/internet"}}})
 	}
-	dhcp := Vital{ID: CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Value: "78\u00a0%", Detail: "LAN 200 / 256 leases · fullest of 2 pools", Status: "ok", Path: "/services"}
+	dhcp := Vital{ID: CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Value: "78\u00a0%", Detail: "LAN 200 / 256 · fullest of 2 · IPv6 3 · 6 EUI-64", Status: "ok", Path: "/clients?tab=leases", Fallback: "/services"}
 	wg := Vital{ID: CardWireGuard, Title: "WireGuard", Icon: "icon-vpn", Value: "6 / 6", Detail: "peers with a handshake in the last 3\u00a0min", Status: "ok", Path: "/vpn/wireguard", Fallback: "/interfaces"}
 	if o.Scenario == "warning" {
-		dhcp.Value, dhcp.Detail, dhcp.Status = "91\u00a0%", "LAN 233 / 256 leases · fullest of 2 pools", "warning"
+		dhcp.Value, dhcp.Detail, dhcp.Status = "91\u00a0%", "LAN 233 / 256 · fullest of 2 · IPv6 3 · 6 EUI-64", "warning"
 		wg.Value, wg.Detail, wg.Status = "5 / 6", "1 peer stale · no handshake for 3\u00a0min", "warning"
 	}
 	security := []Vital{

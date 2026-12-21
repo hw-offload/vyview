@@ -57,6 +57,7 @@ type clusterInputs struct {
 	optics []probe.ModuleInfo
 
 	dhcpConfigured bool
+	leases         *demo.HostLeases // IPv6 and EUI-64 counts for the DHCP pools card
 	pools          []services.DHCPPool
 	svc            *services.Snapshot
 	pods           *containers.Snapshot
@@ -209,6 +210,7 @@ func (p *Provider) overviewClusters(ctx context.Context, o *demo.Overview, snap 
 	if dhcp := overviewChild(svc, "dhcp-server"); dhcp != nil && overviewChild(dhcp, "disable") == nil {
 		in.dhcpConfigured = true
 		in.pools, _ = p.overviewPools(cfg, dhcp)
+		in.leases = p.overviewLeases(cfg, snap, live)
 	}
 	if p.ServicesFn != nil {
 		s := p.loadServicesCached(ctx)
@@ -821,7 +823,15 @@ func poolsVital(in clusterInputs) (demo.Vital, bool) {
 	if len(in.pools) > 1 {
 		detail += fmt.Sprintf(" · fullest of %d pools", len(in.pools))
 	}
-	return demo.Vital{ID: demo.CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Path: "/services", Detail: detail,
+	// With IPv6 served too, the subnet makes way for the IPv6 lease and EUI-64 counts.
+	if l := in.leases; l != nil && (len(l.RA) > 0 || slices.ContainsFunc(l.Pools, func(p demo.LeasePoolView) bool { return p.Family == 6 })) {
+		detail = fmt.Sprintf("%s %d / %d", full.Network, full.ActiveLeases, full.Capacity)
+		if len(in.pools) > 1 {
+			detail += fmt.Sprintf(" · fullest of %d", len(in.pools))
+		}
+		detail += fmt.Sprintf(" · IPv6 %d · %d EUI-64", l.IPv6Leases, l.EUI64Devices)
+	}
+	return demo.Vital{ID: demo.CardDHCPPools, Title: "DHCP pools", Icon: "icon-records", Path: "/clients?tab=leases", Fallback: "/services", Detail: detail,
 		Value: fmt.Sprintf("%.0f\u00a0%%", full.UtilizationPct), Status: threshold(full.UtilizationPct, 85, 95)}, true
 }
 

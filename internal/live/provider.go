@@ -96,6 +96,9 @@ type Provider struct {
 	poolConfig       string
 	poolCachedAt     time.Time
 	poolReadings     []services.DHCPPool
+	leasesConfig     string
+	leasesCachedAt   time.Time
+	leasesReading    *demo.HostLeases
 }
 
 type cachedModule struct {
@@ -244,7 +247,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		Config:     config,
 		Interfaces: ifaces,
 		RootSections: map[string][]demo.Section{
-			"/config": configSections, "/logs": logSections, "/clients": hostSections,
+			"/config": configSections, "/logs": logSections, "/clients": hostSectionsFor(config),
 			"/internet": wanSections(probeSections, hasSnap && pickWAN(snap.Interfaces) != nil),
 			"/firewall": firewallSections(len(zones) > 0, len(flowtables) > 0, false),
 			"/routing":  routingSections, "/services": serviceSections,
@@ -2242,8 +2245,12 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		Title:       "Traffic & Clients",
 		Description: "Live per-client conntrack traffic accounting, DHCP/hosts name resolution, and ARP/NDP neighbor cache.",
 		Source:      "nf_conntrack via vyview-probe & Netlink RTM_GETNEIGH",
-		Sections:    slices.Clone(hostSections),
 	}
+	var cfgRoot *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		cfgRoot = cfg.Root
+	}
+	page.Sections = slices.Clone(hostSectionsFor(cfgRoot))
 
 	names := p.loadClientNamesCached()
 	neighByIP := make(map[string]collect.Neighbor)
@@ -2253,8 +2260,13 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		}
 	}
 
+	var talking map[string]bool
 	// Tab 1: Top talkers from conntrack aggregation.
 	if ct, ok := p.loadConntrackCached(ctx); ok {
+		talking = map[string]bool{}
+		for _, tk := range ct.Talkers {
+			talking[tk.IP] = true
+		}
 		acctLabel := "Enabled"
 		acctDetail := "nf_conntrack_acct=1"
 		acctStatus := "ok"
@@ -2345,6 +2357,16 @@ func (p *Provider) clientsPage(ctx context.Context, snap ring.Snapshot, hasSnap 
 		page.NetMapTab = "map"
 		page.Traffic = demo.BuildHostTraffic(traffic, len(ct.Flows), ct.Total)
 		page.TrafficTab = "talkers"
+	}
+
+	if l := p.hostLeases(cfgRoot, snap, hasSnap, talking); l != nil {
+		page.Leases, page.LeasesTab = l, "leases"
+		if page.Summaries == nil {
+			page.Summaries = map[string][]demo.KPI{}
+		}
+		page.Summaries["leases"] = l.KPIs
+	} else if slices.ContainsFunc(page.Sections, func(s demo.Section) bool { return s.ID == "leases" }) {
+		page.LeasesTab = "leases"
 	}
 
 	// Neighbors tab: live ARP/NDP neighbor cache enriched with DHCP / /etc/hosts names.

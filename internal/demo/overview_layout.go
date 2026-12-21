@@ -109,7 +109,7 @@ var overviewCards = []overviewCard{
 	{CardTopTalker, "Top talker", "icon-clients", ClusterLAN, [2]int{2, 1}, false, false, "/clients", nil},
 	{CardOptics, "Optics", "icon-link", ClusterLAN, [2]int{1, 1}, false, true, "/interfaces", nil},
 	{CardDNS, "DNS", "icon-tree", ClusterServices, [2]int{1, 1}, false, false, "/diagnostics", nil},
-	{CardDHCPPools, "DHCP pools", "icon-records", ClusterServices, [2]int{1, 1}, false, true, "/services", nil},
+	{CardDHCPPools, "DHCP pools", "icon-records", ClusterServices, [2]int{1, 1}, false, true, "/clients", nil},
 	{CardNTP, "NTP", "icon-clock", ClusterServices, [2]int{1, 1}, false, false, "/services", nil},
 	{CardDaemons, "Daemons", "icon-services", ClusterServices, [2]int{1, 1}, false, false, "/services", nil},
 	{CardContainers, "Containers", "icon-container", ClusterServices, [2]int{1, 1}, false, true, ContainersPath, nil},

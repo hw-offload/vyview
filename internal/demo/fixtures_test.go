@@ -216,6 +216,8 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.NetMapTab = "map"
 		page.Traffic = BuildHostTraffic(flows, len(flows), 4210)
 		page.TrafficTab = "talkers"
+		page.Leases = BuildHostLeases(fixtureLeaseInput())
+		page.LeasesTab = "leases"
 	}
 	if path == "/interfaces" {
 		page.PhysicalPorts = physicalPorts()
@@ -232,6 +234,7 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 		page.ContainerMap = nil
 		page.NetMap = nil
 		page.Traffic = nil
+		page.Leases = nil
 		if path == ContainersPath || strings.HasPrefix(path, ContainersPath+"/") {
 			page.Summaries = nil
 		}
@@ -241,6 +244,12 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 	}
 	if scenario != "unavailable" {
 		enhancePage(&page, path, rangeID)
+		if page.Leases != nil {
+			if page.Summaries == nil {
+				page.Summaries = map[string][]KPI{}
+			}
+			page.Summaries["leases"] = page.Leases.KPIs
+		}
 		switch {
 		case path == "/config":
 			page.ConfigTree = ConfigNodes(fixtureTree.Children, "")
@@ -390,6 +399,7 @@ func fixturePages() map[string]Page {
 				row("phone", "phone", "Wi-Fi", "Randomized MAC address hidden; identity from a mock lease.", "", "192.0.2.12", "LAN", "Private MAC", "2.4 GB", "0.4 GB", "2 min ago"),
 			}},
 			{ID: "map", Title: "Host map"},
+			{ID: "leases", Title: "Leases"},
 			{ID: "paths", Title: "Traffic paths", Columns: []string{"From", "To", "Volume"}, Records: []Record{
 				row("wan-lan", "Internet to LAN", "Observed", "Aggregate downstream path through the primary WAN.", "/interfaces/eth0", "eth0", "br0", "72 GB"),
 				row("lan-wan", "LAN to Internet", "Observed", "Aggregate upstream path through the primary WAN.", "/topology", "br0", "eth0", "9 GB"),

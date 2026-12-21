@@ -133,6 +133,8 @@ type Page struct {
 	NetMapTab                        string
 	Traffic                          *HostTraffic // live Sankey and biggest flows above the records of the TrafficTab tab
 	TrafficTab                       string
+	Leases                           *HostLeases // devices, pools and router advertisements drawn instead of records on the LeasesTab tab
+	LeasesTab                        string
 	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
 	LogSummary                       *LogSummary
 }
@@ -460,6 +462,8 @@ type PageView struct {
 	Page
 	ShowNetMap, MapTab             bool
 	ShowTraffic                    bool
+	LeasesTab                      bool
+	LeasesView                     *LeasesView
 	CLI                            cliView
 	TabID, Query, Sort, SelectedID string
 	TabNote                        string
@@ -829,6 +833,12 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	v.MapTab = page.NetMapTab != "" && page.NetMapTab == v.TabID
 	v.ShowNetMap = page.NetMap != nil && v.MapTab
 	v.ShowTraffic = page.Traffic != nil && page.TrafficTab == v.TabID
+	v.LeasesTab = page.LeasesTab != "" && page.LeasesTab == v.TabID
+	if v.LeasesTab && page.Leases != nil {
+		v.LeasesView = leasesView(page.Leases, query, func(pairs ...string) string {
+			return link(page.Path, append([]string{"tab", v.TabID}, pairs...)...)
+		})
+	}
 	if page.ContainerMap != nil {
 		m := *page.ContainerMap
 		m.Nodes = slices.Clone(m.Nodes)

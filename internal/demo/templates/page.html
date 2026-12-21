@@ -498,6 +498,109 @@
         <div class="card-heading"><h2 id="netmap-title">Host map</h2></div>
         <p class="empty">No hosts to draw: the connection-tracking source is not available.</p>
       </section>{{end}}
+      {{if .LeasesTab}}{{with .LeasesView}}<section class="card analytics" aria-labelledby="leases-title">
+        <div class="card-heading">
+          <h2 id="leases-title">Devices</h2><span class="source">{{len .Devices}} of {{.Total}} shown</span>
+        </div>
+        <form class="filters" action="{{$.Path}}" method="get">
+          {{template "state-inputs" $.Shell}}<input type="hidden" name="tab" value="{{$.TabID}}">{{if .EUI}}<input type="hidden" name="eui" value="1">{{end}}
+          <label>Find a device <input type="search" name="q" value="{{.Query}}" placeholder="IP, hostname, MAC or DUID"></label>
+          <label>Address <select name="fam"><option value="">IPv4 and IPv6</option><option value="v4" {{if eq .Family `v4`}}selected{{end}}>IPv4</option><option value="v6" {{if eq .Family `v6`}}selected{{end}}>IPv6</option></select></label>
+          <label>Status <select name="st"><option value="">Any</option><option value="online" {{if eq .Status `online`}}selected{{end}}>Online</option><option value="idle" {{if eq .Status `idle`}}selected{{end}}>Idle</option><option value="offline" {{if eq .Status `offline`}}selected{{end}}>Offline</option></select></label>
+          {{if .PoolNames}}<label>Pool <select name="pool"><option value="">All</option>{{range .PoolNames}}<option value="{{.}}" {{if eq . $.LeasesView.Pool}}selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+          <label class="lease-check"><input type="checkbox" name="all" value="1" {{if .All}}checked{{end}}> Include ended leases</label>
+          <button type="submit">Apply</button>
+        </form>
+        {{if .EUI}}<p class="zone-filter">Showing devices with a MAC-based IPv6 address · <a href="{{.ClearEUI}}">Show all devices</a></p>{{else if .Leases.EUI64Devices}}<p class="muted lease-eui-hint">{{.Leases.EUI64Devices}} device{{if gt .Leases.EUI64Devices 1}}s{{end}} use{{if eq .Leases.EUI64Devices 1}}s{{end}} a MAC-based IPv6 address · <a href="{{.EUIHref}}">Show them</a></p>{{end}}
+        {{if .Devices}}<div class="table-wrap" tabindex="0" role="region" aria-label="Devices with leases">
+          <table class="lease-table">
+            <thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">IPv4</th><th scope="col">IPv6</th><th scope="col">MAC</th><th scope="col">Pool</th><th scope="col">Granted</th><th scope="col">Expires</th></tr></thead>
+            <tbody>{{range .Devices}}<tr{{if .Current}} class="lease-current" aria-current="true"{{end}}>
+              <th scope="row"><a href="{{.Href}}">{{if .Name}}{{.Name}}{{else}}(no hostname){{end}}</a>{{with .Iface}}<small class="mono">{{.}}</small>{{end}}</th>
+              <td><span class="lease-status">{{template "status-icon" .StatusIcon}}{{.StatusLabel}}</span><small>{{.Neighbor}}</small></td>
+              <td>{{if .IPv4}}<span class="mono">{{.IPv4}}</span>{{if .Static}} <span class="lease-tag lease-tag-static">static</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
+              <td>{{if .IPv6}}<ul class="lease-v6">{{range .IPv6}}<li><span class="mono">{{.Addr}}</span> <span class="lease-tag lease-tag-{{.Class}}">{{.Source}}</span>{{if .EUI64}} <span class="lease-tag lease-tag-eui">EUI-64</span>{{end}}</li>{{end}}</ul>{{else}}<span class="muted">—</span>{{end}}</td>
+              <td class="mono">{{if .MAC}}{{.MAC}}{{else}}<span class="muted">—</span>{{end}}</td>
+              <td>{{if .Pool}}{{.Pool}}{{else}}<span class="muted">—</span>{{end}}</td>
+              <td>{{if .Granted}}{{.GrantedAgo}}<small>{{.Granted}}</small>{{else}}<span class="muted">—</span>{{end}}</td>
+              <td>{{if eq .State `reserved`}}<span class="lease-tag">reservation</span>{{else if .Ended}}<span class="lease-tag lease-tag-ended">{{.State}}</span><small>{{.ExpiresIn}}</small>{{else if .ExpiresIn}}{{.ExpiresIn}}<small>{{.Expires}}</small>{{else}}<span class="muted">—</span>{{end}}</td>
+            </tr>{{end}}</tbody>
+          </table>
+        </div>{{else}}<p class="empty">No device matches. Leases, static mappings and the ARP/NDP table were searched.</p>{{end}}
+        {{with .Selected}}<section class="lease-detail" id="lease-details" aria-labelledby="lease-detail-title">
+          <div class="card-heading"><h3 id="lease-detail-title">{{if .Name}}{{.Name}}{{else}}(no hostname){{end}}</h3><a href="{{$.LeasesView.Close}}">Close</a></div>
+          <p class="lease-status">{{template "status-icon" .StatusIcon}}{{.StatusLabel}} · {{.Neighbor}}</p>
+          <dl class="lease-facts">
+            <div><dt>MAC address</dt><dd class="mono">{{if .MAC}}{{.MAC}}{{else}}—{{end}}</dd></div>
+            <div><dt>Interface</dt><dd class="mono">{{if .Iface}}{{.Iface}}{{else}}—{{end}}</dd></div>
+            {{with .ClientID}}<div><dt>Client ID</dt><dd class="mono">{{.}}</dd></div>{{end}}
+          </dl>
+          {{if .IPv4}}<h4>IPv4 {{if eq .State `reserved`}}reservation{{else}}lease{{end}}</h4>
+          <dl class="lease-facts">
+            <div><dt>Address</dt><dd><span class="mono">{{.IPv4}}</span>{{if .Static}} <span class="lease-tag lease-tag-static">static mapping</span>{{end}}</dd></div>
+            <div><dt>State</dt><dd>{{.State}}</dd></div>
+            {{with .Granted}}<div><dt>Granted</dt><dd>{{.}} <span class="muted">({{$.LeasesView.Selected.GrantedAgo}})</span></dd></div>{{end}}
+            {{with .Expires}}<div><dt>{{if $.LeasesView.Selected.Ended}}Ended{{else}}Expires{{end}}</dt><dd>{{.}} <span class="muted">({{$.LeasesView.Selected.ExpiresIn}})</span></dd></div>{{end}}
+            {{with .Pool}}<div><dt>Pool</dt><dd>{{.}} · <span class="mono">{{$.LeasesView.Selected.Subnet}}</span></dd></div>{{end}}
+            {{with .LeaseTime}}<div><dt>Lease time</dt><dd>{{.}}</dd></div>{{end}}
+          </dl>{{end}}
+          {{if .IPv6}}<h4>IPv6</h4>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="IPv6 addresses of this device">
+            <table class="lease-table">
+              <thead><tr><th scope="col">Address</th><th scope="col">Source</th><th scope="col">Last communication</th><th scope="col">Expires</th><th scope="col">DUID</th></tr></thead>
+              <tbody>{{range .IPv6}}<tr><td class="mono">{{.Addr}}</td><td><span class="lease-tag lease-tag-{{.Class}}">{{.Source}}</span>{{if .EUI64}} <span class="lease-tag lease-tag-eui">EUI-64</span>{{end}}{{if .Static}} <span class="lease-tag lease-tag-static">static</span>{{end}}</td>
+                <td>{{if .Leased}}{{.Last}}{{else}}<span class="muted">not tracked</span>{{end}}</td><td>{{if .Expires}}{{.Expires}}{{else}}<span class="muted">—</span>{{end}}</td><td class="mono">{{if .DUID}}{{.DUID}}{{else}}<span class="muted">from NDP</span>{{end}}</td></tr>{{end}}</tbody>
+            </table>
+          </div>
+          <p class="muted lease-note">SLAAC addresses have no lease: they come from the NDP table, so only their existence is known.</p>{{end}}
+          {{if .EUI64}}<div class="lease-warn" role="note">{{template "status-icon" `warning`}}<p><strong>MAC-based IPv6 address (EUI-64).</strong> The interface ID of a global address is built from this device's MAC, so the device can be followed across networks.
+            <a href="https://www.rfc-editor.org/rfc/rfc8064">RFC 8064</a> advises against it. On the device, prefer stable opaque addresses (<a href="https://www.rfc-editor.org/rfc/rfc7217">RFC 7217</a>) and temporary addresses (<a href="https://www.rfc-editor.org/rfc/rfc8981">RFC 8981</a>).</p></div>{{end}}
+        </section>{{end}}
+      </section>
+      {{if or .Leases.Pools .Leases.RA}}<div class="leases-band">
+        {{if .Leases.Pools}}<section class="card analytics" aria-labelledby="pools-title">
+          <div class="card-heading"><h2 id="pools-title">DHCP pools</h2><span class="source">Configuration and leases</span></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="DHCP pools">
+            <table class="lease-table">
+              <thead><tr><th scope="col">Pool</th><th scope="col">Subnet</th><th scope="col">Usage</th><th scope="col" class="num">Leases</th><th scope="col" class="num">Free</th><th scope="col">Lease time</th></tr></thead>
+              <tbody>{{range .Leases.Pools}}<tr><th scope="row">{{.Name}}<small>{{with .Iface}}<span class="mono">{{.}}</span> · {{end}}{{if .Delegation}}DHCPv6 prefixes{{else}}DHCPv{{.Family}}{{end}}</small></th>
+                <td class="mono">{{.Subnet}}{{with .Range}}<small>{{.}}</small>{{end}}</td>
+                <td>{{if .Usage}}<meter min="0" max="{{.Size}}" value="{{.Used}}" aria-label="{{.Name}} usage"></meter> {{.Usage}}{{else}}<span class="muted">—</span>{{end}}</td>
+                <td class="num mono">{{.Used}}</td><td class="num mono">{{if .Free}}{{.Free}}{{else}}—{{end}}</td><td>{{.LeaseTime}}</td></tr>{{end}}</tbody>
+            </table>
+          </div>
+          <h3 class="lease-subhead">Options handed out</h3>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="DHCP options per pool">
+            <table class="lease-table">
+              <thead><tr><th scope="col">Pool</th><th scope="col">Router</th><th scope="col">DNS</th><th scope="col">Domain</th></tr></thead>
+              <tbody>{{range .Leases.Pools}}<tr><th scope="row">{{.Name}}</th><td class="mono">{{if .Router}}{{.Router}}{{else if eq .Family 6}}via router advertisement{{else}}—{{end}}</td><td class="mono">{{if .DNS}}{{.DNS}}{{else}}—{{end}}</td><td>{{if .Domain}}{{.Domain}}{{else}}—{{end}}</td></tr>{{end}}</tbody>
+            </table>
+          </div>
+          <p class="muted lease-note">{{if .Leases.HA}}High availability: {{.Leases.HA}}.{{else}}High availability is not configured.{{end}}</p>
+        </section>{{end}}
+        {{if .Leases.RA}}<section class="card analytics" aria-labelledby="ra-title">
+          <div class="card-heading"><h2 id="ra-title">IPv6 router advertisements</h2><span class="source">Configuration</span></div>
+          {{range .Leases.RA}}<div class="lease-ra">
+            <h3><span class="mono">{{.Name}}</span>{{with .Description}} · {{.}}{{end}} → {{.Mode}}</h3>
+            <p class="lease-flags">M managed: <strong>{{if .Managed}}on{{else}}off{{end}}</strong> · O other config: <strong>{{if .Other}}on{{else}}off{{end}}</strong></p>
+            {{if .Prefixes}}<div class="table-wrap" tabindex="0" role="region" aria-label="Prefixes advertised on {{.Name}}">
+              <table class="lease-table">
+                <thead><tr><th scope="col">Prefix</th><th scope="col">SLAAC (A)</th><th scope="col">On-link (L)</th><th scope="col">Valid</th><th scope="col">Preferred</th></tr></thead>
+                <tbody>{{range .Prefixes}}<tr><td class="mono">{{.Prefix}}{{with .Note}}<small>{{.}}</small>{{end}}</td><td>{{if .Autonomous}}Yes{{else}}No{{end}}</td><td>{{if .OnLink}}Yes{{else}}No{{end}}</td><td>{{.Valid}}</td><td>{{.Preferred}}</td></tr>{{end}}</tbody>
+              </table>
+            </div>{{end}}
+            <dl class="lease-facts">
+              <div><dt>DNS (RDNSS)</dt><dd class="mono">{{range $i, $d := .DNS}}{{if $i}}, {{end}}{{$d}}{{else}}—{{end}}</dd></div>
+              <div><dt>Search (DNSSL)</dt><dd>{{range $i, $d := .Search}}{{if $i}}, {{end}}{{$d}}{{else}}—{{end}}</dd></div>
+              <div><dt>Router lifetime · preference</dt><dd>{{.Lifetime}} · {{.Preference}}</dd></div>
+              <div><dt>MTU · interval</dt><dd>{{.MTU}} · {{.Interval}}</dd></div>
+            </dl>
+          </div>{{end}}
+        </section>{{end}}
+      </div>{{end}}{{else}}<section class="card analytics" aria-labelledby="leases-title">
+        <div class="card-heading"><h2 id="leases-title">Devices</h2></div>
+        <p class="empty">No lease data: the DHCP lease files and the neighbor table could not be read.</p>
+      </section>{{end}}{{end}}
       {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
       <section class="card analytics" aria-labelledby="config-tree-title">
         <div class="card-heading">
@@ -530,7 +633,7 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab .LeasesTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else if .LogCards}}Journal entries{{else}}Records{{end}}</h2>

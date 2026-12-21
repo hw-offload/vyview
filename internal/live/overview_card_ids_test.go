@@ -181,6 +181,7 @@ func TestCardLinksMatchTheCatalogue(t *testing.T) {
 			if id == "" || path == "" {
 				return true // cards without a fixed Path link to an object; their page is checked in demo
 			}
+			path, _, _ = strings.Cut(path, "?") // a card may open a tab of its page
 			if want := demo.OverviewCardPage(cardConst[id]); want != path {
 				t.Errorf("%s: %s links %s, the catalogue says %s", fset.Position(lit.Pos()), id, path, want)
 			}

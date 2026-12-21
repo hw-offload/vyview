@@ -36,12 +36,15 @@ func Resolve(root fs.FS, cfgRoot *vyosconfig.Node) NameMap {
 			parseEtcHosts(f, &nm)
 			_ = f.Close()
 		}
-		for _, path := range []string{
+		paths := []string{
 			"run/kea/dhcp4-leases.csv",
 			"var/lib/kea/dhcp4-leases.csv",
 			"config/dhcpd.leases",
 			"var/lib/dhcp/dhcpd.leases",
-		} {
+		}
+		// VyOS writes Kea's memfile to /config/dhcp; replay it after the older paths.
+		paths = append(paths, KeaLeaseFiles(root, 4)...)
+		for _, path := range paths {
 			f, err := root.Open(path)
 			if err != nil {
 				continue

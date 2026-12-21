@@ -109,7 +109,7 @@ A card appears only when its source produced a valid reading; there is no `Unava
 | Card | Source | Breach rule | Deep dive |
 | --- | --- | --- | --- |
 | `DNS` | Scheduled DNS probe | Not answering: critical | Diagnostics |
-| `DHCP pools` | Kea leases against configured ranges; fullest pool | `85 %` warn / `95 %` critical | [Services](08-services.md) |
+| `DHCP pools` | Kea leases against configured ranges; fullest pool. With DHCPv6 or router advertisements the detail adds IPv6 leases and MAC-based (EUI-64) devices | `85 %` warn / `95 %` critical | [Hosts › Leases](04-traffic-clients.md#leases-tab) |
 | `NTP` | chrony tracking: stratum, offset, reference | Unsynced or offset above `100 ms`: warning | Services |
 | `Daemons` | Tracked systemd units | Any failed unit: critical, naming the unit | Services |
 | `Containers` | Podman: running/total | Non-zero exit or unhealthy: warning | [Containers](21-containers.md) |

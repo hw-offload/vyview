@@ -38,6 +38,19 @@ A tab of its own (`/clients?tab=map`) that answers *"who talks to whom, and wher
 - **Interaction:** hover shows every fact; click, tap or Enter pins them under the map and highlights the node's arrows and the nodes at their other end; Escape clears. Fit, zoom (buttons, wheel, pinch) and pan change only the browser's view; live updates keep the zoom and the pinned node. Without JavaScript the fitted map still renders.
 - **Left out:** the router's own addresses as clients; endpoints counted on a gateway or peer are listed as its `Remote endpoints`.
 
+### Leases tab
+
+A tab of its own (`/clients?tab=leases`), shown only when `service dhcp-server`, `service dhcpv6-server` or `service router-advert` is configured. It answers *"what is the address of this device, what do we know about this address, and since when?"*.
+
+- **One row per device:** keyed by MAC (from the DHCPv4 lease, the DHCPv6 lease's hardware address, or an Ethernet DUID-LL/DUID-LLT), else by DUID. Columns: name, status, IPv4 with a `static` tag, every IPv6 address with its source, MAC, pool, granted and expires. A static mapping without a lease is listed as a `reservation`. Ended leases (expired, released, declined) are hidden until `Include ended leases`.
+- **Status:** `Online` when the ARP/NDP entry is reachable, delay or probe or the device has a live conntrack flow; `Idle` when the entry is stale; `Offline` otherwise. A lease alone never makes a device online.
+- **IPv6 sources:** `DHCPv6` and `delegated prefix` from Kea; `SLAAC` for a global or ULA address in the NDP table on an interface whose router advertisement allows SLAAC (`NDP` otherwise). Link-local addresses are left out. SLAAC addresses have no lease, so their last communication and expiry read `not tracked`. Kea keeps no grant time for DHCPv6, only the last communication.
+- **EUI-64:** a global (not ULA) SLAAC address whose interface ID is the modified EUI-64 of the neighbor's MAC gets an `EUI-64` tag; the device detail explains why ([RFC 8064](https://www.rfc-editor.org/rfc/rfc8064)) and what to use instead ([RFC 7217](https://www.rfc-editor.org/rfc/rfc7217), [RFC 8981](https://www.rfc-editor.org/rfc/rfc8981)). The router cannot tell a stable opaque address from a temporary one, so neither is labelled.
+- **Find and filter (server-side GET form):** `q` searches name, IP, MAC, client ID and DUID; a search with one match opens that device. `fam` (`v4`, `v6`), `st` (`online`, `idle`, `offline`), `pool`, `all=1` and `eui=1` narrow the list; `dev` selects a device and `dev=-` keeps the details closed.
+- **Cards:** DHCPv4 pool use, IPv6 leases (with delegated prefixes and SLAAC devices), online now, expiring within `1 h`, and MAC-based IPv6 devices (warning above `0`). The IPv6 cards appear only with DHCPv6 or router advertisements.
+- **DHCP pools:** per subnet, usage against the configured ranges (warn `85 %`, critical `95 %`), leases, free, lease time, and the router, DNS and domain options handed out; high availability mode and peer when configured. Prefix-delegation pools count delegated prefixes.
+- **IPv6 router advertisements (configuration only, radvd has no status source):** per interface, the M and O flags in plain words (for example `SLAAC and DHCPv6 addresses`), each prefix with its A and L flags and lifetimes, RDNSS, DNSSL, router lifetime, preference, MTU and interval, with VyOS's defaults where unset.
+
 ### Traffic and Conntrack Views
 
 Uses **one rich inventory table plus purpose-built visualizations** — never repeating client data 3× across separate "Client identity evidence", "At a glance", and "Records" blocks:
@@ -56,6 +69,7 @@ Uses **one rich inventory table plus purpose-built visualizations** — never re
 - **Top talkers band and Host map (`3 s` conntrack cache):** up to `1000` flows from `vyview-probe` (the conntrack and NAT pages list the first `200`).
 - **Host map routing (`5 s` cache):** the FRR routing table, `show bgp summary json`, and for OSPF `show ip ospf neighbor json`, `show ip ospf database router json`, `show ipv6 ospf6 neighbor json`, `show ipv6 ospf6 database router detail json` and `show ipv6 ospf6 json`, run one at a time and only when that OSPF version has neighbors; WireGuard peers from `vyview-probe`; IPsec peers from the saved configuration. Without `vtysh` access the map falls back to connected subnets and the kernel default route.
 - **Bounded Cardinality:** Tracks top `50` clients + `other` via a constant-RAM **Space-Saving / Heavy-Hitter Top-K sketch**.
+- **Leases tab (on request; Overview counts cached `30 s`):** Kea memfile leases replayed from `/config/dhcp/dhcp{4,6}[-<vrf>]-leases.csv.2` then `.csv`, static mappings, pools and router advertisements from the saved configuration, and `RTM_GETNEIGH`.
 - **Identity Enrichment (`5–10 s` for the device index, `30–60 s` for LLDP):** Kea control socket leases and reservations, `RTM_GETNEIGH`, lldpd, and the OUI database.
 - **Persisted stores:** first-seen MACs and per-host daily byte totals, within the `vyview.ring` retention budget.
 - **Cost:** `nf_conntrack_acct=1` and per-host aggregation must be profiled on the LS1046A `A72` before the `1–2 s` Overview top-talker cadence is committed.

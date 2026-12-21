@@ -112,3 +112,27 @@ vpn {
 		t.Fatalf("unexpected host-network container: %+v", liveConts[1])
 	}
 }
+
+func TestCollectDHCPPoolsCountsVyOSKeaLeases(t *testing.T) {
+	cfg := vyosconfig.Parse(`service {
+  dhcp-server {
+    shared-network-name LAN {
+      subnet 192.0.2.0/24 {
+        range 0 {
+          start "192.0.2.100"
+          stop "192.0.2.199"
+        }
+      }
+    }
+  }
+}`)
+	header := "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context,pool_id\n"
+	fsys := fstest.MapFS{
+		"config/dhcp/dhcp4-leases.csv.2": {Data: []byte(header + "192.0.2.100,aa:bb:cc:00:00:01,,86400,4102444800,1,0,0,a,0,,0\n")},
+		"config/dhcp/dhcp4-leases.csv":   {Data: []byte(header + "192.0.2.101,aa:bb:cc:00:00:02,,86400,4102444800,1,0,0,b,0,,0\n")},
+	}
+	pools := CollectDHCPPools(fsys, cfg, 1_800_000_000)
+	if len(pools) != 1 || pools[0].ActiveLeases != 2 {
+		t.Fatalf("pools = %+v; VyOS keeps Kea leases in /config/dhcp", pools)
+	}
+}

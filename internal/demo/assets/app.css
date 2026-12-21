@@ -4287,6 +4287,63 @@ body[data-ov-editing] .overview .ov-grid > .ov-verdict { pointer-events: auto; c
   }
 }
 
+.lease-table th[scope="row"] { font-weight: 600; }
+.lease-table small {
+  display: block;
+  color: var(--text-muted);
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+}
+.lease-table td, .lease-table th { vertical-align: top; }
+.lease-table .num { text-align: right; }
+.lease-table tr.lease-current > * { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.lease-status { display: inline-flex; align-items: center; gap: 6px; }
+.lease-v6 { margin: 0; padding: 0; list-style: none; }
+.lease-v6 li + li { margin-top: 2px; }
+.lease-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.lease-tag-static { border-color: var(--info); color: var(--info); }
+.lease-tag-dhcp6 { border-color: var(--accent); color: var(--accent); }
+.lease-tag-slaac { border-color: var(--chart-2); color: var(--chart-2); }
+.lease-tag-pd { border-color: var(--ok); color: var(--ok); }
+.lease-tag-ended { border-color: var(--crit); color: var(--crit); }
+.lease-tag-eui { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+.filters label.lease-check { display: flex; align-items: center; gap: 6px; min-height: 44px; white-space: nowrap; }
+.lease-eui-hint, .lease-note { margin: 8px 0 0; font-size: var(--type-small, 12px); }
+.lease-detail { margin-top: 16px; padding: 16px; background: var(--surface-2); border: 1px solid var(--border); }
+.lease-detail h3 { margin: 0; font-size: 17px; }
+.lease-detail h4, .lease-subhead { margin: 16px 0 6px; color: var(--text-muted); font-size: 13px; font-weight: 600; }
+.lease-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: 8px 24px;
+  margin: 8px 0 0;
+}
+.lease-facts dt { color: var(--text-muted); font-size: 12px; }
+.lease-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lease-warn {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+.lease-warn p { margin: 0; }
+.leases-band { display: grid; gap: 16px; margin-top: 16px; grid-template-columns: minmax(0, 1fr); }
+.leases-band meter { width: 80px; vertical-align: middle; accent-color: var(--accent); }
+.lease-ra + .lease-ra { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.lease-ra h3 { margin: 0 0 4px; font-size: 14px; }
+.lease-flags { margin: 0 0 8px; font-size: 13px; }
+
 .datastore-facts {
   margin: 0 0 12px;
 }
