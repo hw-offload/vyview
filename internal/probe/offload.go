@@ -1022,11 +1022,15 @@ func ParseSoftnetStat(raw string) []SoftnetCPU {
 			return v
 		}
 		cpu := row
+		row++
 		if len(f) >= 13 {
-			cpu = int(col(12)) //nolint:gosec // G115: CPU index
+			index, err := strconv.ParseInt(f[12], 16, strconv.IntSize)
+			if err != nil || index < 0 {
+				continue
+			}
+			cpu = int(index)
 		}
 		out = append(out, SoftnetCPU{CPU: cpu, Processed: col(0), Dropped: col(1), TimeSqueeze: col(2), ReceivedRPS: col(9), FlowLimit: col(10)})
-		row++
 	}
 	return out
 }

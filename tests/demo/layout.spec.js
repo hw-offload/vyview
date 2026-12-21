@@ -62,6 +62,13 @@ test('Storage packs uneven evidence cards and puts Largest files last', async ({
     ])
     expect(filesBox.y).toBeGreaterThanOrEqual(readingsBox.y + readingsBox.height)
     expect(filesBox.width).toBeCloseTo(readingsBox.width, 0)
+    const table = main.getByRole('table', { name: 'Largest files found' })
+    const tableFits = await table.evaluate(element => {
+      const card = element.closest('.storage-files')
+      return element.getBoundingClientRect().right <= card.getBoundingClientRect().right &&
+        Array.from(element.rows).every(row => Array.from(row.cells).every(cell => cell.scrollWidth <= cell.clientWidth))
+    })
+    expect(tableFits, `all Largest files columns fit at ${width}px`).toBe(true)
 
     const cards = readings.getByRole('region')
     await expect(cards).toHaveCount(5)

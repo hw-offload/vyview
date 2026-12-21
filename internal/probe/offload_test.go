@@ -152,6 +152,15 @@ func TestParseSoftnetCryptoAndFeatures(t *testing.T) {
 	}
 }
 
+func TestParseSoftnetStatSkipsInvalidCPUIndex(t *testing.T) {
+	const counters = "00000010 00000000 00000001 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 "
+	got := ParseSoftnetStat(counters + "00000002\n" + counters + "ffffffffffffffff\n" + counters + "bad-index\n" + "00000008 00000000 00000000\n")
+	want := []SoftnetCPU{{CPU: 2, Processed: 16, TimeSqueeze: 1}, {CPU: 3, Processed: 8}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("softnet = %+v, want %+v", got, want)
+	}
+}
+
 func TestOffloadCollectorReadsOnlyAllowlistedSources(t *testing.T) {
 	root := t.TempDir()
 	sys, proc, debug := filepath.Join(root, "sys"), filepath.Join(root, "proc"), filepath.Join(root, "debug")

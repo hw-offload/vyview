@@ -299,12 +299,16 @@ func (n *nativeConn) download(ctx context.Context, size int64, progress func(int
 	}
 	n.state = stateDownload
 	var deadlineErr error
+	remaining := size
 	read, err := n.stream.readRawExact(size, 32<<10, func(count int64) {
 		if progress != nil {
 			progress(count)
 		}
-		// Each successful body read restarts only the inactivity timer.
-		n.refreshDeadline(ctx, &deadlineErr)
+		remaining -= count
+		if remaining > 0 {
+			// A peer may close immediately after delivering the last byte.
+			n.refreshDeadline(ctx, &deadlineErr)
+		}
 	})
 	if deadlineErr != nil && err == nil {
 		err = deadlineErr

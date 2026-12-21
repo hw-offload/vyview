@@ -1361,11 +1361,9 @@ h3 {
   text-align: right;
 }
 
-.storage-files table {
-  min-width: 640px;
-}
-
-.storage-files th:first-child {
+.storage-files th,
+.storage-files td {
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 

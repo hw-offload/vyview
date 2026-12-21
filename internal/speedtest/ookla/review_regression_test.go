@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hw-offload/vyview/internal/speedtest/output"
@@ -28,44 +29,51 @@ func plaintextTestConn(ctx context.Context, conn net.Conn, timeout time.Duration
 }
 
 func TestDownloadRefreshesInactivityDeadline(t *testing.T) {
-	client, server := net.Pipe()
-	native := plaintextTestConn(context.Background(), client, 80*time.Millisecond)
-	defer native.Close()
-	serverDone := make(chan error, 1)
-	go func() {
-		defer server.Close()
-		reader := bufio.NewReader(server)
-		command, err := reader.ReadString('\n')
-		if err != nil {
-			serverDone <- err
-			return
-		}
-		if command != "DOWNLOAD 6\n" {
-			serverDone <- fmt.Errorf("command %q", command)
-			return
-		}
-		for i := 0; i < 6; i++ {
-			time.Sleep(40 * time.Millisecond)
-			if _, err := server.Write([]byte{byte(i)}); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		native := plaintextTestConn(context.Background(), client, 80*time.Millisecond)
+		defer native.Close()
+		serverDone := make(chan error, 1)
+		go func() {
+			defer server.Close()
+			reader := bufio.NewReader(server)
+			command, err := reader.ReadString('\n')
+			if err != nil {
 				serverDone <- err
 				return
 			}
+			if command != "DOWNLOAD 6\n" {
+				serverDone <- fmt.Errorf("command %q", command)
+				return
+			}
+			for i := 0; i < 6; i++ {
+				time.Sleep(40 * time.Millisecond)
+				if _, err := server.Write([]byte{byte(i)}); err != nil {
+					serverDone <- err
+					return
+				}
+			}
+			serverDone <- nil
+		}()
+		start := time.Now()
+		var bytesRead int64
+		read, err := native.download(context.Background(), 6, func(count int64) {
+			bytesRead += count
+			if bytesRead == 6 {
+				// Ensure the peer has closed before the client handles the final read.
+				synctest.Wait()
+			}
+		})
+		if err != nil || read != 6 || bytesRead != 6 {
+			t.Fatalf("progressing DOWNLOAD = %d/%d, %v", read, bytesRead, err)
 		}
-		serverDone <- nil
-	}()
-	start := time.Now()
-	var bytesRead int64
-	read, err := native.download(context.Background(), 6, func(count int64) { bytesRead += count })
-	elapsed := time.Since(start)
-	if err != nil || read != 6 || bytesRead != 6 {
-		t.Fatalf("progressing DOWNLOAD = %d/%d, %v", read, bytesRead, err)
-	}
-	if elapsed <= native.timeout {
-		t.Fatalf("regression fixture did not exceed the inactivity timeout: %v", elapsed)
-	}
-	if err := <-serverDone; err != nil {
-		t.Fatal(err)
-	}
+		if elapsed := time.Since(start); elapsed <= native.timeout {
+			t.Fatalf("regression fixture did not exceed the inactivity timeout: %v", elapsed)
+		}
+		if err := <-serverDone; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 type partialUploadConn struct {

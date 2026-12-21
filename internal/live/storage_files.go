@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -99,8 +100,11 @@ func scanLargestStorageFiles(ctx context.Context, roots []storageScanRoot, maxEn
 		result.RootsScanned++
 		var filesystemUsed uint64
 		var statfs unix.Statfs_t
-		if err := unix.Fstatfs(rootFD, &statfs); err == nil && statfs.Blocks >= statfs.Bfree {
-			filesystemUsed = (statfs.Blocks - statfs.Bfree) * uint64(statfs.Bsize)
+		if err := unix.Fstatfs(rootFD, &statfs); err == nil && statfs.Bsize > 0 && statfs.Blocks >= statfs.Bfree {
+			blocks, blockSize := statfs.Blocks-statfs.Bfree, uint64(statfs.Bsize)
+			if blocks <= math.MaxUint64/blockSize {
+				filesystemUsed = blocks * blockSize
+			}
 		}
 
 		dirs := []storageScanDir{{file: rootFile}}

@@ -4370,7 +4370,10 @@ func optionalDuration(milliseconds uint64, present bool) string {
 	if !present {
 		return "—"
 	}
-	return fmt.Sprintf("%s", time.Duration(milliseconds)*time.Millisecond)
+	if milliseconds > uint64(math.MaxInt64/time.Millisecond) {
+		return formatCount(milliseconds) + " ms"
+	}
+	return (time.Duration(milliseconds) * time.Millisecond).String()
 }
 
 func optionalRate(value float64, present bool) string {
@@ -4381,7 +4384,10 @@ func optionalRate(value float64, present bool) string {
 }
 
 func formatDurationUS(microseconds uint64) string {
-	return fmt.Sprintf("%s", time.Duration(microseconds)*time.Microsecond)
+	if microseconds > uint64(math.MaxInt64/time.Microsecond) {
+		return formatCount(microseconds) + " µs"
+	}
+	return (time.Duration(microseconds) * time.Microsecond).String()
 }
 
 func nearestThermalLimit(sensor system.ThermalSensor) (*float64, string) {

@@ -938,8 +938,8 @@
           <span class="source">{{.Status}} · {{.Inspected}} · {{.Elapsed}} · checked {{.CheckedAt}}</span>
         </div>
         <p class="muted">{{.Note}}</p>
-        {{if .Files}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="storage-files-title">
-          <table>
+        {{if .Files}}
+          <table aria-labelledby="storage-files-title">
             <thead>
               <tr><th scope="col">Location</th><th scope="col">Category</th><th scope="col">Allocated</th><th scope="col">Share of filesystem used</th></tr>
             </thead>
@@ -947,7 +947,7 @@
               <th scope="row" class="mono">{{.Path}}</th><td>{{.Category}}</td><td class="mono">{{.Allocated}}</td><td class="mono">{{.FilesystemShare}}</td>
             </tr>{{end}}</tbody>
           </table>
-        </div>{{else}}<p class="empty">{{.Empty}}</p>{{end}}
+        {{else}}<p class="empty">{{.Empty}}</p>{{end}}
       </section>{{end}}
       <footer>{{.Shell.Footer}}</footer>
     </main>

@@ -889,6 +889,15 @@ func TestSystemComponentPagesExposeMeasuredHostVitals(t *testing.T) {
 	}
 }
 
+func TestSystemDurationsKeepCountsThatExceedTimeDuration(t *testing.T) {
+	if got := optionalDuration(9_223_372_036_855, true); got != "9,223,372,036,855 ms" {
+		t.Errorf("throttle duration = %q, want original millisecond count", got)
+	}
+	if got := formatDurationUS(9_223_372_036_854_776); got != "9,223,372,036,854,776 µs" {
+		t.Errorf("idle duration = %q, want original microsecond count", got)
+	}
+}
+
 func TestLiveSSEPatchStream(t *testing.T) {
 	store := ring.NewStore(10)
 	hub := sse.NewHub()
