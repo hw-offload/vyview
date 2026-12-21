@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
@@ -67,5 +68,32 @@ func TestCollectFallsBackWhenTheRouteTableIsTooLarge(t *testing.T) {
 	}
 	if slices.Contains(asked, "ipv6-route-connected") {
 		t.Fatalf("IPv6 fit in one query and must not fall back: %v", strings.Join(asked, " "))
+	}
+}
+
+// Each vtysh takes about 8 MB on the router, inside vyview's 64 MB memory
+// limit; five at once had the OOM killer stop vyview. Collect runs them one by one.
+func TestCollectRunsOneVtyshAtATime(t *testing.T) {
+	var mu sync.Mutex
+	running, most := 0, 0
+	stub := func(_ context.Context, _ string) ([]byte, error) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return []byte(`{}`), nil
+	}
+	old := runVtysh
+	runVtysh = stub
+	t.Cleanup(func() { runVtysh = old })
+	if _, err := Collect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if most != 1 {
+		t.Fatalf("%d vtysh ran at once, want 1", most)
 	}
 }

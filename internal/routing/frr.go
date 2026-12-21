@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	vyexec "github.com/hw-offload/vyview/internal/exec"
 )
@@ -73,47 +72,20 @@ func collectRoutes(ctx context.Context, query string, family int) (routes []Rout
 	return routes, true, nil
 }
 
-// Collect queries FRR read-only JSON endpoints concurrently via the allowlisted exec runner.
+// Collect queries FRR's read-only JSON endpoints one at a time. Each vtysh
+// costs about 8 MB inside vyview's memory limit; running them side by side
+// had the OOM killer stop vyview on a 64 MB unit.
 func Collect(ctx context.Context) (Snapshot, error) {
-	var (
-		v4Routes, v6Routes []Route
-		bgpPeers, bfdPeers []Neighbor
-		v4Large, v6Large   bool
-		firstErr           error
-		wg                 sync.WaitGroup
-	)
-	wg.Add(4)
-	go func() {
-		defer wg.Done()
-		var err error
-		v4Routes, v4Large, err = collectRoutes(ctx, "ip-route", 4)
-		if err != nil {
-			firstErr = err
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		v6Routes, v6Large, _ = collectRoutes(ctx, "ipv6-route", 6)
-	}()
-	go func() {
-		defer wg.Done()
-		if raw, err := runVtysh(ctx, "bgp-summary"); err == nil {
-			bgpPeers = ParseBGPSummaryJSON(raw)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if raw, err := runVtysh(ctx, "bfd-peers"); err == nil {
-			bfdPeers = ParseBFDPeersJSON(raw)
-		}
-	}()
-	var ospf OSPFTopology
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ospf = collectOSPF(ctx)
-	}()
-	wg.Wait()
+	var bgpPeers, bfdPeers []Neighbor
+	v4Routes, v4Large, firstErr := collectRoutes(ctx, "ip-route", 4)
+	v6Routes, v6Large, _ := collectRoutes(ctx, "ipv6-route", 6)
+	if raw, err := runVtysh(ctx, "bgp-summary"); err == nil {
+		bgpPeers = ParseBGPSummaryJSON(raw)
+	}
+	if raw, err := runVtysh(ctx, "bfd-peers"); err == nil {
+		bfdPeers = ParseBFDPeersJSON(raw)
+	}
+	ospf := collectOSPF(ctx)
 
 	snap := Snapshot{
 		Routes:    append(v4Routes, v6Routes...),
@@ -133,7 +105,7 @@ func Collect(ctx context.Context) (Snapshot, error) {
 }
 
 // collectOSPF reads OSPFv2 and OSPFv3 neighbors and router-LSAs one query at a
-// time, so it adds a single concurrent vtysh to Collect. The database is read
+// time, after the other queries of Collect. The database is read
 // only when that OSPF version answers its neighbor query.
 func collectOSPF(ctx context.Context) OSPFTopology {
 	var (

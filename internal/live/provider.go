@@ -2020,28 +2020,16 @@ func journalView(jSnap logs.Snapshot, hasJournal bool, timeline logs.Snapshot, c
 	return page
 }
 
+// loadRoutingCached shares one refresh between pages that ask at the same time,
+// so a busy moment starts one set of vtysh queries, not one per page.
 func (p *Provider) loadRoutingCached(ctx context.Context) (routing.Snapshot, bool) {
 	p.cacheMu.Lock()
-	if p.hasRoutingCache && time.Since(p.routingCachedAt) < 5*time.Second {
-		snap := p.routingCache
-		p.cacheMu.Unlock()
-		return snap, true
-	}
 	fn := p.RoutingFn
 	p.cacheMu.Unlock()
 	if fn == nil {
 		return routing.Snapshot{}, false
 	}
-	snap, err := fn(ctx)
-	if err != nil {
-		return routing.Snapshot{}, false
-	}
-	p.cacheMu.Lock()
-	p.routingCache = snap
-	p.routingCachedAt = time.Now()
-	p.hasRoutingCache = true
-	p.cacheMu.Unlock()
-	return snap, true
+	return cachedFetch(p, "routing", 5*time.Second, &p.routingCache, &p.routingCachedAt, &p.hasRoutingCache, fn, ctx)
 }
 
 func (p *Provider) loadServicesCached(ctx context.Context) services.Snapshot {
