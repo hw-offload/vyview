@@ -111,7 +111,7 @@ type LeaseAddr struct {
 
 type LeasePoolView struct {
 	LeasePool
-	Used              int
+	Used              uint64
 	Free, Usage       string
 	Status, LeaseTime string
 }
@@ -419,7 +419,7 @@ func BuildHostLeases(in LeaseInput) *HostLeases {
 		}
 		if p.Size > 0 {
 			pct := float64(v.Used) / float64(p.Size) * 100
-			v.Free = fmt.Sprintf("%d", p.Size-min(p.Size, uint64(v.Used)))
+			v.Free = fmt.Sprintf("%d", p.Size-min(p.Size, v.Used))
 			v.Usage = fmt.Sprintf("%.0f %%", pct)
 			if pct > 0 && pct < 1 {
 				v.Usage = "<1 %"
@@ -500,7 +500,7 @@ func leaseKPIs(l *HostLeases, now time.Time) []KPI {
 			continue
 		}
 		v4++
-		used += uint64(p.Used)
+		used += p.Used
 		size += p.Size
 		if p.Size > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d/%d", p.Name, p.Used, p.Size))

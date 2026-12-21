@@ -2,6 +2,7 @@ package clients
 
 import (
 	"encoding/csv"
+	"errors"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -88,7 +89,7 @@ func readKeaCSV(r io.Reader, family int, now time.Time, emit func(key string, l 
 	}
 	for {
 		rec, err := cr.Read()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return
 		}
 		if err != nil {
