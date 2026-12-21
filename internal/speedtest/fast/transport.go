@@ -10,13 +10,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 )
 
 type httpTransport struct {
@@ -149,24 +150,6 @@ func readCACertificate(path string) ([]byte, error) {
 	return pem, nil
 }
 
-var deniedSpecialUsePrefixes = []netip.Prefix{
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("::ffff:0:0:0/96"),
-	netip.MustParsePrefix("fec0::/10"),
-	netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("2001::/32"),
-	netip.MustParsePrefix("2001:2::/48"),
-	netip.MustParsePrefix("2001:10::/28"),
-	netip.MustParsePrefix("2001:20::/28"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-}
-
 func allowedAddress(ip net.IP, family string, allowPrivate bool) bool {
 	if ip == nil {
 		return false
@@ -180,22 +163,7 @@ func allowedAddress(ip net.IP, family string, allowPrivate bool) bool {
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return false
 	}
-	if !allowPrivate {
-		if ip.IsLoopback() || ip.IsPrivate() || !ip.IsGlobalUnicast() {
-			return false
-		}
-		addr, ok := netip.AddrFromSlice(ip)
-		if !ok {
-			return false
-		}
-		addr = addr.Unmap()
-		for _, prefix := range deniedSpecialUsePrefixes {
-			if prefix.Contains(addr) {
-				return false
-			}
-		}
-	}
-	return true
+	return allowPrivate || netutil.AllowedRemoteIP(ip)
 }
 
 func minDuration(a, b time.Duration) time.Duration {

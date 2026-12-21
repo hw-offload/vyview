@@ -281,7 +281,7 @@ jobs:
       contents: read
       actions: read
       models: read
-    uses: ./.github/workflows/discord.yml
+    uses: $/.github/workflows/discord.yml
     with:
       status: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
       released: ${{ needs.publish.result == 'success' }}

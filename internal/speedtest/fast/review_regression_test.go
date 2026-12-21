@@ -749,6 +749,12 @@ func TestAllowedAddressRejectsSpecialUseAndTransitionPrefixes(t *testing.T) {
 		{"test_net_1_v4mapped", net.ParseIP("::ffff:192.0.2.1"), "auto"},
 		{"test_net_2", net.ParseIP("198.51.100.1"), "4"},
 		{"test_net_3", net.ParseIP("203.0.113.1"), "4"},
+		{"this_network", net.ParseIP("0.0.0.1"), "4"},
+		{"ietf_protocol_assignments", net.ParseIP("192.0.0.1"), "4"},
+		{"6to4_relay_anycast", net.ParseIP("192.88.99.1"), "4"},
+		{"reserved_class_e", net.ParseIP("240.0.0.1"), "4"},
+		{"discard_only_v6", net.ParseIP("100::1"), "6"},
+		{"ipv6_documentation", net.ParseIP("2001:db8::1"), "6"},
 	}
 
 	for _, tc := range denied {

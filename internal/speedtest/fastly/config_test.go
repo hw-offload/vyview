@@ -130,31 +130,6 @@ func TestActiveAndFailureBudgetBoundaries(t *testing.T) {
 	}
 }
 
-func TestRemoteAddressPolicy(t *testing.T) {
-	blocked := []string{
-		"127.0.0.1", "10.0.0.1", "::1", "fe80::1", "0.0.0.0", "224.0.0.1", "169.254.1.1",
-		"100.64.0.1", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "240.0.0.1",
-		"100::1", "2001:db8::1",
-		"64:ff9b::1", "64:ff9b::127.0.0.1", "64:ff9b:1::1",
-		"::127.0.0.1", "::7f00:1", "::ffff:0:127.0.0.1", "::ffff:0:7f00:1",
-		"fec0::1", "2002:7f00:1::1", "2001::1", "2001:2::1", "2001:10::1", "2001:20::1",
-	}
-	for _, value := range blocked {
-		ip := net.ParseIP(value)
-		if ip == nil {
-			t.Fatalf("net.ParseIP(%q) returned nil", value)
-		}
-		if allowedRemoteIP(ip) {
-			t.Errorf("private/non-global/special-use address %s was allowed", value)
-		}
-	}
-	for _, allowed := range []string{"93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"} {
-		if !allowedRemoteIP(net.ParseIP(allowed)) {
-			t.Fatalf("global unicast address %s was rejected", allowed)
-		}
-	}
-}
-
 func TestInterfaceConfigValidation(t *testing.T) {
 	valid := func() Config {
 		cfg := defaultConfig()

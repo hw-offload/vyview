@@ -11,11 +11,12 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 )
 
 const (
@@ -175,7 +176,7 @@ func safeDialContext(cfg Config, dialer *net.Dialer) func(context.Context, strin
 		}
 		var lastErr error
 		for _, ip := range candidates {
-			if !allowedRemoteIP(ip) || !matchingFamily(ip, ipVersion) {
+			if !netutil.AllowedRemoteIP(ip) || !matchingFamily(ip, ipVersion) {
 				continue
 			}
 			connection, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -192,48 +193,6 @@ func safeDialContext(cfg Config, dialer *net.Dialer) func(context.Context, strin
 		}
 		return nil, fmt.Errorf("no permitted address for target")
 	}
-}
-
-var specialUseNetworks = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("192.88.99.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("::ffff:0:0:0/96"),
-	netip.MustParsePrefix("fec0::/10"),
-	netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("2001::/32"),
-	netip.MustParsePrefix("2001:2::/48"),
-	netip.MustParsePrefix("2001:10::/28"),
-	netip.MustParsePrefix("2001:20::/28"),
-	netip.MustParsePrefix("2001:db8::/32"),
-}
-
-func allowedRemoteIP(ip net.IP) bool {
-	address, err := netip.ParseAddr(ip.String())
-	if err != nil {
-		return false
-	}
-	address = address.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return false
-	}
-	for _, network := range specialUseNetworks {
-		if network.Contains(address) {
-			return false
-		}
-	}
-	return true
 }
 
 func matchingFamily(ip net.IP, version string) bool {

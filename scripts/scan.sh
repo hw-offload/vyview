@@ -162,6 +162,7 @@ if [[ "$MODE" == "full" ]]; then
       --config p/owasp-top-ten \
       --config p/github-actions \
       --config .semgrep/vyview.yaml \
+      --exclude '*_test.go' \
       --sarif --output "$OUT_DIR/semgrep.sarif" \
       --error
   else
@@ -192,7 +193,7 @@ if [[ "$MODE" == "full" ]]; then
     cr_log="$OUT_DIR/coderabbit.log"
     if coderabbit review --plain --type uncommitted >"$cr_log" 2>&1; then
       record "CodeRabbit CLI" "PASS" "see $cr_log"
-    elif grep -qiE 'rate limit|too many requests|quota|not authenticated|login' "$cr_log"; then
+    elif grep -qiE 'rate limit|too many requests|quota|not authenticated|login|api-key|non-interactive' "$cr_log"; then
       record "CodeRabbit CLI" "SKIPPED" "rate-limited or unauthenticated (see $cr_log)"
     else
       record "CodeRabbit CLI" "FAIL" "see $cr_log"

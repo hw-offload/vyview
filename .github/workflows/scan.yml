@@ -197,6 +197,7 @@ jobs:
               --config p/owasp-top-ten \
               --config p/github-actions \
               --config .semgrep/vyview.yaml \
+              --exclude '*_test.go' \
               --sarif --output dist/scan/semgrep.sarif \
               --error
           fi

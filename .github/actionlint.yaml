@@ -1,0 +1,7 @@
+# actionlint does not yet parse GitHub's `$/` self-repository `uses:` syntax
+# (rhysd/actionlint#711). zizmor's self-repository audit requires it, so ignore
+# only that parse error for the release workflow's reusable-workflow call.
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      - 'reusable workflow call "\$/\.github/workflows/discord\.yml" at "uses" is not following the format'

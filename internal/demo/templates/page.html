@@ -494,8 +494,8 @@
           <li><svg aria-hidden="true" width="28" height="14"><line class="netmap-edge netmap-edge-unknown" x1="1" y1="7" x2="27" y2="7"></line></svg>hop count unknown (BGP, unreachable OSPF)</li>
         </ul>
         <div class="netmap-detail" data-netmap-detail aria-live="polite"><p class="netmap-hint">Hover a node for details. Click, tap or press Enter to keep them here and highlight its flows.</p></div>
-      </section>{{end}}{{else if .MapTab}}<section class="card analytics" aria-labelledby="netmap-title">
-        <div class="card-heading"><h2 id="netmap-title">Host map</h2></div>
+      </section>{{end}}{{else if .MapTab}}<section class="card analytics" aria-labelledby="netmap-empty-title">
+        <div class="card-heading"><h2 id="netmap-empty-title">Host map</h2></div>
         <p class="empty">No hosts to draw: the connection-tracking source is not available.</p>
       </section>{{end}}
       {{if .LeasesTab}}{{with .LeasesView}}<section class="card analytics" aria-labelledby="leases-title">
@@ -597,8 +597,8 @@
             </dl>
           </div>{{end}}
         </section>{{end}}
-      </div>{{end}}{{else}}<section class="card analytics" aria-labelledby="leases-title">
-        <div class="card-heading"><h2 id="leases-title">Devices</h2></div>
+      </div>{{end}}{{else}}<section class="card analytics" aria-labelledby="leases-empty-title">
+        <div class="card-heading"><h2 id="leases-empty-title">Devices</h2></div>
         <p class="empty">No lease data: the DHCP lease files and the neighbor table could not be read.</p>
       </section>{{end}}{{end}}
       {{$configTree := and (eq .Path `/config`) (eq .TabID `tree`)}}{{if $configTree}}
