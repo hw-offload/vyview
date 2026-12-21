@@ -338,3 +338,17 @@ func TestJournalEndReadsTheLastEntryTime(t *testing.T) {
 		t.Fatal("JournalEnd read a directory outside the image root")
 	}
 }
+
+// An entry that scrolled off the newest page is shown by reading back from it, itself included.
+func TestRunJournalPageFromStartsAtTheCursor(t *testing.T) {
+	argsFile := fakeJournalctl(t, "")
+	if _, err := RunJournalPageFrom(context.Background(), JournalScope{}, 101, "1h", 7, "s=abc;i=12", KernelAll); err != nil {
+		t.Fatal(err)
+	}
+	if args := readArgs(t, argsFile); args != "-o json --no-pager -n 101 --output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_COMM --cursor=s=abc;i=12 --reverse --since -1h" {
+		t.Fatalf("args = %q", args)
+	}
+	if _, err := RunJournalPageFrom(context.Background(), JournalScope{}, 101, "1h", 7, "--boot", KernelAll); err == nil {
+		t.Fatal("an option is not a cursor")
+	}
+}

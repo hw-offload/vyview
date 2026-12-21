@@ -40,7 +40,7 @@ var (
 // Non-empty identifiers restrict output to entries whose SYSLOG_IDENTIFIER is
 // one of them.
 func RunJournalJSON(ctx context.Context, lines int, since string, identifiers ...string) ([]byte, error) {
-	return runJournalJSON(ctx, JournalScope{}, lines, since, 7, "", false, identifiers)
+	return runJournalJSON(ctx, JournalScope{}, lines, since, 7, "", false, false, identifiers)
 }
 
 // KernelFilter splits the kernel source into VyOS firewall log lines and
@@ -56,10 +56,22 @@ const (
 // RunJournalPage bounds both the severity and the number of results before
 // reading them.
 func RunJournalPage(ctx context.Context, scope JournalScope, lines int, since string, priority int, cursor string, older bool, filter KernelFilter, identifiers ...string) ([]byte, error) {
+	return runJournalPage(ctx, scope, lines, since, priority, cursor, false, older, filter, identifiers...)
+}
+
+// RunJournalPageFrom reads back in time from cursor, the entry itself included.
+func RunJournalPageFrom(ctx context.Context, scope JournalScope, lines int, since string, priority int, cursor string, filter KernelFilter, identifiers ...string) ([]byte, error) {
+	if cursor == "" {
+		return nil, errors.New("a journal cursor is required")
+	}
+	return runJournalPage(ctx, scope, lines, since, priority, cursor, true, true, filter, identifiers...)
+}
+
+func runJournalPage(ctx context.Context, scope JournalScope, lines int, since string, priority int, cursor string, at, older bool, filter KernelFilter, identifiers ...string) ([]byte, error) {
 	extra := []string{"--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_COMM"}
 	switch filter {
 	case KernelAll:
-		return runJournalJSON(ctx, scope, lines, since, priority, cursor, older, identifiers, extra...)
+		return runJournalJSON(ctx, scope, lines, since, priority, cursor, at, older, identifiers, extra...)
 	case KernelNoFirewall:
 		// Only kernel messages start with a firewall log prefix, so the
 		// exclusion leaves the other sources untouched.
@@ -72,7 +84,7 @@ func RunJournalPage(ctx context.Context, scope JournalScope, lines int, since st
 	default:
 		return nil, fmt.Errorf("invalid kernel filter %d", filter)
 	}
-	out, err := runJournalJSON(ctx, scope, lines, since, priority, cursor, older, identifiers, extra...)
+	out, err := runJournalJSON(ctx, scope, lines, since, priority, cursor, at, older, identifiers, extra...)
 	var failure *commandFailure
 	if errors.As(err, &failure) && failure.exitCode == 1 && failure.stderr == "" && len(out) == 0 {
 		// journalctl --grep exits 1, silently, when no entry matches.
@@ -163,7 +175,8 @@ func JournalEnd(ctx context.Context, dir string) (time.Time, error) {
 	return time.UnixMicro(usec), nil
 }
 
-func runJournalJSON(ctx context.Context, scope JournalScope, lines int, since string, priority int, cursor string, older bool, identifiers []string, extra ...string) ([]byte, error) {
+// runJournalJSON pages after cursor, or from it (itself included) when at is set.
+func runJournalJSON(ctx context.Context, scope JournalScope, lines int, since string, priority int, cursor string, at, older bool, identifiers []string, extra ...string) ([]byte, error) {
 	if lines <= 0 {
 		lines = 100
 	}
@@ -181,7 +194,11 @@ func runJournalJSON(ctx context.Context, scope JournalScope, lines int, since st
 		if !IsSafeJournalCursor(cursor) {
 			return nil, errors.New("invalid journal cursor")
 		}
-		args = append(args, "--after-cursor="+cursor)
+		if at {
+			args = append(args, "--cursor="+cursor)
+		} else {
+			args = append(args, "--after-cursor="+cursor)
+		}
 	}
 	if older {
 		args = append(args, "--reverse")

@@ -39,8 +39,11 @@ const PageSize = 100
 
 type PageQuery struct {
 	Window, Older, Newer string
-	Priority             int
-	Sources              []string
+	// At reads back in time from this entry, itself included; Select names the
+	// entry the user opened, so the page can be read at it once it scrolled away.
+	At, Select string
+	Priority   int
+	Sources    []string
 	// Image reads an archived image's journal instead of the running one.
 	Image string
 }
@@ -66,7 +69,13 @@ func CollectPage(ctx context.Context, q PageQuery) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	raw, err := vyexec.RunJournalPage(ctx, scope, PageSize+1, q.Window, q.Priority, cursor, older, filter, ids...)
+	var raw []byte
+	if q.At != "" {
+		older = true
+		raw, err = vyexec.RunJournalPageFrom(ctx, scope, PageSize+1, q.Window, q.Priority, q.At, filter, ids...)
+	} else {
+		raw, err = vyexec.RunJournalPage(ctx, scope, PageSize+1, q.Window, q.Priority, cursor, older, filter, ids...)
+	}
 	if err != nil {
 		return Page{}, err
 	}
@@ -92,7 +101,7 @@ func journalPage(entries []Entry, q PageQuery) Page {
 	if len(entries) == 0 {
 		return p
 	}
-	if q.Older != "" || q.Newer != "" && more {
+	if q.Older != "" || q.At != "" || q.Newer != "" && more {
 		p.Newer = entries[0].Cursor
 	}
 	if q.Newer != "" || more {

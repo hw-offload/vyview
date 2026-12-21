@@ -775,6 +775,9 @@ func parseLogScope(q url.Values) (logs.PageQuery, string) {
 		scope.Newer != "" && !vyexec.IsSafeJournalCursor(scope.Newer) {
 		return scope, "invalid log cursor"
 	}
+	if sel, ok := strings.CutPrefix(q.Get("sel"), "j-"); ok && vyexec.IsSafeJournalCursor(sel) {
+		scope.Select = sel
+	}
 	if image := q.Get("image"); image != "" {
 		if _, ok := vyexec.ImageJournalDir(image); !ok {
 			return scope, "invalid image"

@@ -271,3 +271,16 @@ func TestGroupedPageSortsRecordsInsideGroups(t *testing.T) {
 		t.Fatalf("grouped records not sorted: got %q before %q", v.RecordGroups[0].Records[0].Name, v.RecordGroups[0].Records[1].Name)
 	}
 }
+
+func TestParseLogScopeCarriesASelectedJournalEntry(t *testing.T) {
+	q, msg := parseLogScope(url.Values{"sel": {"j-s=abc;i=12"}})
+	if msg != "" || q.Select != "s=abc;i=12" {
+		t.Fatalf("scope = %+v, %q", q, msg)
+	}
+	if q, _ := parseLogScope(url.Values{"sel": {"j---boot"}}); q.Select != "" {
+		t.Fatalf("an option is not a cursor: %+v", q)
+	}
+	if q, _ := parseLogScope(url.Values{"sel": {"commit-1"}}); q.Select != "" {
+		t.Fatalf("only journal entries: %+v", q)
+	}
+}

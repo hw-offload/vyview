@@ -1908,7 +1908,7 @@ type cachedJournalPage struct {
 }
 
 func (p *Provider) loadJournalPage(ctx context.Context, q logs.PageQuery) (logs.Page, error) {
-	key := fmt.Sprintf("%s|%d|%s|%s|%s|%s", q.Window, q.Priority, q.Older, q.Newer, strings.Join(q.Sources, ","), q.Image)
+	key := fmt.Sprintf("%s|%d|%s|%s|%s|%s|%s", q.Window, q.Priority, q.Older, q.Newer, q.At, strings.Join(q.Sources, ","), q.Image)
 	p.cacheMu.Lock()
 	c, ok := p.journalPages[key]
 	p.cacheMu.Unlock()
@@ -1944,6 +1944,16 @@ func (p *Provider) LogsPage(ctx context.Context, q logs.PageQuery, _ string) (de
 		return demo.Page{}, demo.ErrNotFound
 	}
 	jPage, journalErr := p.loadJournalPage(ctx, q)
+	// An opened entry that newer lines pushed off the newest page is shown by
+	// reading back from it, instead of answering 404.
+	if journalErr == nil && q.Select != "" && q.Older == "" && q.Newer == "" && q.At == "" &&
+		!slices.ContainsFunc(jPage.Entries, func(e logs.Entry) bool { return e.Cursor == q.Select }) {
+		at := q
+		at.At = q.Select
+		if anchored, err := p.loadJournalPage(ctx, at); err == nil {
+			jPage, q = anchored, at
+		}
+	}
 	page := journalView(logs.Snapshot{Entries: jPage.Entries}, journalErr == nil, logs.Snapshot{}, vyosconfig.Snapshot{})
 	summary := &demo.LogSummary{Query: q, Older: jPage.Older, Newer: jPage.Newer, Images: images}
 	counts, err, pending := p.countsFor(q.Image, q.Window)
@@ -1964,7 +1974,7 @@ func (p *Provider) LogsPage(ctx context.Context, q logs.PageQuery, _ string) (de
 			scope = strings.Join(q.Sources, ", ")
 		}
 		prefix := "Newest"
-		if q.Older != "" || q.Newer != "" {
+		if q.Older != "" || q.Newer != "" || q.At != "" {
 			prefix = "Showing"
 		}
 		summary.Scope = fmt.Sprintf("%s %s from %s in the last %s", prefix, demo.CountNoun(len(jPage.Entries), "entry", "entries"), scope, logWindowLabel(q.Window))

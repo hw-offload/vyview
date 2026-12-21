@@ -19,6 +19,7 @@ func TestJournalPageLookahead(t *testing.T) {
 		{"latest", PageQuery{}, "i=0", "i=99", "i=99", ""},
 		{"older", PageQuery{Older: "i=999"}, "i=0", "i=99", "i=99", "i=0"},
 		{"newer", PageQuery{Newer: "i=999"}, "i=1", "i=100", "i=100", "i=1"},
+		{"at an entry", PageQuery{At: "i=0"}, "i=0", "i=99", "i=99", "i=0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := journalPage(entries, tc.q)
