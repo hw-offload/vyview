@@ -25,7 +25,7 @@ vyview should use the vocabulary operators already know from VyOS. The configura
 - **Layout:** A divider after the `system` branch starts a section for `configuration` and `ai diagnostics`, in that order. If System is unavailable, the section follows the available operational views. Only `settings` is docked at the bottom, without a divider above it. On short windows the rest of the rail scrolls independently of Settings.
 - **Rail toggle:** An icon-only control is fixed below Settings at the bottom edge, with a 48 px hit area and the `[` keyboard shortcut. There is no branded rail header. Switching rail width preserves the open branch; expanding or closing a branch updates both layouts.
 - **Root order:** Alphabetical is the target proposed by the report; verify its behavior against the installed image before claiming CLI parity. Only configured roots appear, except runtime roots explicitly allowed by the binding principles above.
-- **Branches:** Expand saved nodes and tag values in place on the Configuration page. Use the same path in breadcrumbs, object identity, and copied configuration paths.
+- **Branches:** Expand saved nodes and tag values in place on the Configuration page. Use the same path for the selected branch label, object identity, and copied configuration paths.
 - **Desktop:** The rail lists operational sections and their available subviews, e.g. `wan › Bandwidth`. Only the selected destination is marked as the current page. Existing `?tab=` deep links continue to select the same views. Commands remain searchable through the palette.
 - **Width:** The widest root label, `configuration`, sets the expanded rail width. Root icons and labels have 16 px outer side gaps. Collapsed, the rail is one 64 px icon column plus its 1 px border; root icons keep their x position. Long child labels wrap instead of widening the rail.
 - **Icons and disclosure:** Every rail node has a named Carbon icon. Child rows are at least 40 px tall (44 px for coarse pointers) and hang from one slim branch guide 8 px from the rail's left edge, in both expanded and collapsed modes. The selected child's indicator is centred on that guide. A third level indents another 12 px. In the collapsed rail, activating a branch reveals its smaller icons centred below the root without widening the rail or leaving the page. Activating it again closes it. Leaf icons remain ordinary links.
@@ -56,13 +56,12 @@ flowchart TD
     M --> SET[settings]
 ```
 
-### Header, Breadcrumbs, and Page Actions
+### Header and Page Actions
 
 - Keep router identity (hostname, VyOS and kernel versions, uptime, last refresh) visible in the header. Show HA role only when a valid source reports it.
 - The header shows the running vyview build as a version chip; a release tag links to its release notes, and `dev` or untagged builds are plain text. When the server-side update check finds a newer release, a `vX.Y.Z available` chip with `icon-update` links to that release's notes in a new tab. Both chips only inform: the UI never downloads or installs a build. The check is described in [Deployment & Packaging](../architecture/deployment-and-packaging.md#5-build-release--upgrade-hygiene).
-- Breadcrumbs show the router, page and selected path, for example `router › Configuration › service dhcp-server`.
 - The health verdict links to its evidence on Overview and to the full [Health & Alerts](pages/14-health-alerts.md) view.
-- The page header identifies the current view; it does not repeat the sidebar as a row of tabs. A permalink, export, or copyable CLI equivalent can stay with the data. A copy control copies text only.
+- The page heading identifies the current page. Use the sidebar for parent, sibling, and subview navigation, not a horizontal breadcrumb trail or duplicate row of tabs. Keep the vertical **View:** disclosure on mobile and page-local controls next to the data they affect. A copy control copies text only.
 - Object identity is the actual configuration path or stable runtime identifier, not a display-only shorthand.
 
 ---
@@ -115,9 +114,9 @@ The lenses and tree are presentation concepts; they do not require new HTTP endp
 | `protocols` | Configured routing protocols and their supported operational views; [Routing](pages/05-routing.md) |
 | `service` | Configured services such as DNS, DHCP, NTP, and related service state; [Services](pages/08-services.md) |
 | `container` | Podman containers, their networks and published ports, shown when `container` is configured or Podman reports containers, with a page per container; [Containers](pages/21-containers.md) |
-| `firewall`, `nat`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › acceleration`; [Firewall & NAT](pages/06-firewall-nat.md) |
+| `firewall`, `nat`, `nat66` | Firewall policy and translation views, gated by their configuration and available counters; flowtable status may link to `system › offload`; [Firewall & NAT](pages/06-firewall-nat.md) |
 | `qos` | Configured shaping and queue views; [QoS](pages/09-qos.md) |
-| `system` | System identity and resources; the preview's `conntrack` link requires the connection-tracking source, and `nat` appears when that source or a configured NAT rule exists. `conntrack` lists flows and offload path; `nat` lists configured rules and, separately, the SNAT/DNAT translations observed in those same entries. The target catalogue places conntrack under `system` and NAT under its own root. Supported acceleration/environment views remain capability-gated; [System](pages/11-system.md), [Dataplane / Acceleration](pages/10-dataplane.md) |
+| `system` | Opens `/system` directly to the core-vitals overview; no separate Resources entry. The [System component tree](pages/11-system.md#component-pages) links to the available **CPU**, **Memory**, **Storage**, **OS**, **Thermals**, and **Offload** pages. The [System root scope](pages/11-system.md#system-root-scope-and-cli-evidence) maps `show system` evidence to its owner and keeps `set system` configuration out of health cards. See [legacy link behavior](pages/11-system.md#route-migration). Conntrack and NAT keep their standalone URLs and are not component pages. |
 | `high-availability`, `load-balancing`, `vrf`, `vpn`, `vpp`, and other roots | Appear only when configured or explicitly allowed as runtime roots and when a supported view has valid data; [Redundancy](pages/18-redundancy.md) maps to `high-availability` where available |
 | `configuration` | Expandable [saved configuration tree](pages/12-configuration.md), redacted set commands, diff, and commit history. |
 | `ai diagnostics` | Advisory reviews of router evidence; [AI Diagnostics](pages/19-ai-diagnostics.md) at `/ai-diagnostics` |
@@ -129,6 +128,7 @@ This table maps existing page concepts, not a promise that every named VyOS root
 
 This catalogue adopts the supplied hierarchy as **target scope**, not as an implementation inventory or a verified command reference for every VyOS release. The [activity rail](#activity-rail) defines ordering, docking, and responsive behavior. Paths below name navigation destinations; they do not introduce HTTP routes or rename saved configuration nodes.
 
+- **System component pages** follow the [System component tree](pages/11-system.md#component-pages). Other System rows below catalogue operational evidence, not additional component-page URLs.
 - **`◦` means vyview-derived or supplemental.** It marks history, aggregation, visualization, or a check without a direct CLI equivalent. A mark on a value applies to that value, not necessarily its whole page. It is not a delivery-status indicator.
 - **Commands are reference mappings only.** `<x>`, `<wan>`, `<n>`, `<m>`, `<hook>`, and `<chain>` are placeholders. Options name proposed subviews or filters, not executable command strings. Verify exact spelling, combinations, help, and output against the installed image before offering a CLI-equivalent copy control.
 - **Gate each destination independently.** Configuration/runtime eligibility, an implemented safe view, and valid backing sources are required. CLI-backed views also require installed command metadata; supplemental views need verified sources and derivations, not fabricated CLI leaves. Do not render the whole catalogue as empty pages. Saved roots without a matching operational view remain browsable in Configuration.
@@ -250,22 +250,21 @@ This catalogue adopts the supplied hierarchy as **target scope**, not as an impl
 | `service › snmp` | `show snmp` | `community`, `mib`, `v3`; redact credentials |
 | `service › ssh` | `show ssh` | `dynamic-protection`, `fingerprints` |
 | `service › webproxy` | `show webproxy` | `blacklist`, `logs`, `update-log` |
-| `system › version` | `show version`, `show host`, `show date`, `show system uptime` | Version: `all`, `kernel`, `frr` |
+| `system › OS › version` | `show version`, `show host`, `show date`, `show system uptime` | Version: `all`, `kernel`, `frr` |
 | `system › cpu` | `show system cpu`, `show hardware cpu` | CPU state and inventory |
 | `system › memory` | `show system memory`, `show hardware memory` | Memory state and inventory |
-| `system › storage` | `show system storage`, `show disk <x>`, `show raid <x>`, `show hardware storage` | Storage state and inventory |
-| `system › environment` | `show environment sensors` | Valid sensor readings only |
-| `system › hardware` | `show hardware` | `dmi`, `pci`, `usb` |
-| `system › processes` | `show system processes` | Process state |
+| `system › Storage` | `show system storage`, `show disk <x>`, `show raid <x>`, `show hardware storage` | Storage state and inventory |
+| `system › Thermals` | `show environment sensors`, `show hardware` | Valid sensor readings only; `dmi`, `pci`, `usb` where supported |
+| `system › CPU / Memory › processes` | `show system processes` | Process lists by CPU and RSS on their respective pages |
 | `system › connections` | `show system connections` | System socket connections, distinct from conntrack |
 | `system › routing-daemons` | `show system routing-daemons` | Routing-daemon state |
-| `system › kernel` | `show system kernel-messages`, `show kernel modules`, `show system kdump` | Kernel logs, modules, and dump status |
+| `system › OS › kernel` | `show system kernel-messages`, `show kernel modules`, `show system kdump` | Kernel logs, modules, and dump status |
 | `system › conntrack` | `show conntrack` | `table ipv4`, `table ipv6`, `statistics` |
 | `system › flow-accounting` | `show flow-accounting interface <x>` | `host`, `port`, `top` |
 | `system › sflow` | `show sflow` | sFlow state |
-| `system › acceleration` | `show system acceleration qat` | `status`, `interrupts`; ASK2 ◦ where a verified source exists |
-| `system › image` | `show system image` | `details`; inspection only |
-| `system › updates` | `show system updates` | Update status only; no update action |
+| `system › Offload` | `show system acceleration qat` | `status`, `interrupts`; FDO (formerly ASK2) ◦ where a verified source exists |
+| `system › OS › images` | `show system image` | `details`; inspection only |
+| `system › OS › updates` | `show system updates` | Update status only; no update action |
 | `system › login` | `show system login users`, `show login`, `show users` | Login and session views |
 | `system › secure-boot` | `show secure-boot` | `detail`, `keys`; public metadata only |
 | `system › license` | `show license`, `show system activation` | License and activation status only |

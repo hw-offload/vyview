@@ -3,11 +3,8 @@ package probe
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +25,7 @@ type ASK2Fallbacks struct {
 
 type ASK2Info struct {
 	DriverVersion   string        `json:"driver_version"`
+	GenlVersion     uint32        `json:"genl_version,omitempty"`
 	UcodeVersion    string        `json:"ucode_version"`
 	Capabilities    uint64        `json:"capabilities"`
 	NumFMan         int           `json:"num_fman"`
@@ -35,6 +33,7 @@ type ASK2Info struct {
 	MaxFlows        uint64        `json:"max_flows"`
 	PolicyEpoch     uint64        `json:"policy_epoch"`
 	UnresolvedFlows uint64        `json:"unresolved_flows"`
+	RevokeState     *int          `json:"revoke_state,omitempty"` // enum fdo_revoke_state; absent on ASK2
 	Fallbacks       ASK2Fallbacks `json:"fallbacks"`
 	MURAMTotal      uint64        `json:"muram_total"`
 	MURAMFree       uint64        `json:"muram_free"`
@@ -64,9 +63,9 @@ type WGFPStats struct {
 }
 
 type CAAMInfo struct {
-	Available  bool `json:"available"`
-	DriverCount int `json:"driver_count"`
-	QICount     int `json:"qi_count"`
+	Available   bool `json:"available"`
+	DriverCount int  `json:"driver_count"`
+	QICount     int  `json:"qi_count"`
 }
 
 // DataplaneSnapshot holds capability-detected LS1046A ASK2 / FMan / BMan / WGFP / CAAM hardware telemetry.
@@ -90,9 +89,9 @@ func CollectDataplane(ctx context.Context) DataplaneSnapshot {
 
 	go func() {
 		defer wg.Done()
-		if rawInfo, err := vyexec.RunYnlAsk(ctx, "get-info"); err == nil {
+		if rawInfo, family, err := queryFDO(ctx, vyexec.RunYnl, &sharedYnlFamily, "get-info"); err == nil {
 			if info := ParseASK2InfoJSON(rawInfo); info != nil {
-				if rawMuram, err := vyexec.RunYnlAsk(ctx, "get-muram"); err == nil {
+				if rawMuram, err := vyexec.RunYnl(ctx, family, "get-muram"); err == nil {
 					if tot, free, flowB, ok := ParseASK2MURAMJSON(rawMuram); ok {
 						info.MURAMTotal = tot
 						info.MURAMFree = free
@@ -140,31 +139,13 @@ func CollectDataplane(ctx context.Context) DataplaneSnapshot {
 	return snap
 }
 
-func discoverDPAAPorts() []string {
-	entries, err := os.ReadDir("/sys/class/net")
-	if err != nil {
-		return nil
-	}
-	var ports []string
-	for _, e := range entries {
-		name := e.Name()
-		drvLink, err := os.Readlink(filepath.Join("/sys/class/net", name, "device", "driver"))
-		if err != nil {
-			continue
-		}
-		drv := filepath.Base(drvLink)
-		if strings.Contains(drv, "dpaa") || strings.Contains(drv, "fman") {
-			ports = append(ports, name)
-		}
-	}
-	slices.Sort(ports)
-	return ports
-}
+func discoverDPAAPorts() []string { return discoverDPAAPortsIn("/sys") }
 
 func ParseASK2InfoJSON(raw []byte) *ASK2Info {
 	var doc struct {
 		Info struct {
 			DriverVersion   string `json:"driver-version"`
+			GenlVersion     uint32 `json:"genl-version"`
 			UcodeFamily     int    `json:"ucode-family"`
 			UcodeMajor      int    `json:"ucode-major"`
 			UcodeMinor      int    `json:"ucode-minor"`
@@ -175,6 +156,7 @@ func ParseASK2InfoJSON(raw []byte) *ASK2Info {
 			MaxFlows        uint64 `json:"max-flows"`
 			PolicyEpoch     uint64 `json:"policy-epoch"`
 			UnresolvedFlows uint64 `json:"unresolved-flows"`
+			RevokeState     *int   `json:"revoke-state"`
 			Fallback        struct {
 				AdmissionGate     uint64 `json:"admission-gate"`
 				PolicyFenced      uint64 `json:"policy-fenced"`
@@ -187,12 +169,13 @@ func ParseASK2InfoJSON(raw []byte) *ASK2Info {
 			} `json:"fallback"`
 		} `json:"info"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil || doc.Info.DriverVersion == "" {
+	if err := decodeYnl(raw, &doc); err != nil || doc.Info.DriverVersion == "" {
 		return nil
 	}
 	in := doc.Info
 	return &ASK2Info{
 		DriverVersion:   in.DriverVersion,
+		GenlVersion:     in.GenlVersion,
 		UcodeVersion:    fmt.Sprintf("%d.%d.%d.%d", in.UcodeFamily, in.UcodeMajor, in.UcodeMinor, in.UcodePatch),
 		Capabilities:    in.Capabilities,
 		NumFMan:         in.NumFMan,
@@ -200,6 +183,7 @@ func ParseASK2InfoJSON(raw []byte) *ASK2Info {
 		MaxFlows:        in.MaxFlows,
 		PolicyEpoch:     in.PolicyEpoch,
 		UnresolvedFlows: in.UnresolvedFlows,
+		RevokeState:     in.RevokeState,
 		Fallbacks: ASK2Fallbacks{
 			AdmissionGate:     in.Fallback.AdmissionGate,
 			PolicyFenced:      in.Fallback.PolicyFenced,
@@ -221,7 +205,7 @@ func ParseASK2MURAMJSON(raw []byte) (total, free, flowBytes uint64, ok bool) {
 			FlowTableBytes uint64 `json:"flow-table-bytes"`
 		} `json:"muram"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil || doc.MURAM.TotalBytes == 0 {
+	if err := decodeYnl(raw, &doc); err != nil || doc.MURAM.TotalBytes == 0 {
 		return 0, 0, 0, false
 	}
 	return doc.MURAM.TotalBytes, doc.MURAM.FreeBytes, doc.MURAM.FlowTableBytes, true

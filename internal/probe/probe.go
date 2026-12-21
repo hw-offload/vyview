@@ -149,6 +149,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/dataplane", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CollectDataplane(r.Context()))
 	})
+	offload := &offloadCollector{env: defaultOffloadEnv()}
+	mux.HandleFunc("GET /v1/offload", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, offload.Snapshot(r.Context()))
+	})
 	mux.HandleFunc("GET /v1/ping", s.handlePing(&pingLimiter{}))
 	statePath := s.PodmanState
 	if statePath == "" {
@@ -284,11 +288,15 @@ func NewClient(sockPath string) *Client {
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, out any) error {
+	return c.getJSONWith(ctx, c.http, path, out)
+}
+
+func (c *Client) getJSONWith(ctx context.Context, hc *http.Client, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://probe"+path, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -333,6 +341,16 @@ func (c *Client) Module(ctx context.Context, iface string) (ModuleInfo, error) {
 func (c *Client) Dataplane(ctx context.Context) (DataplaneSnapshot, error) {
 	var out DataplaneSnapshot
 	err := c.getJSON(ctx, "/v1/dataplane", &out)
+	return out, err
+}
+
+// Offload returns the FDO / DPAA hardware offload snapshot. It may wait for
+// several serialized ynl queries, so it gets a longer deadline than getJSON.
+func (c *Client) Offload(ctx context.Context) (OffloadSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var out OffloadSnapshot
+	err := c.getJSONWith(ctx, c.ping, "/v1/offload", &out)
 	return out, err
 }
 

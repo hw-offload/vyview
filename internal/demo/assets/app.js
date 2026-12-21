@@ -936,9 +936,9 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         if (sheet && typeof payload.tree === 'string') {
           morphChildren(sheet, parseInertHTML(payload.tree))
         }
-        const crumb = document.querySelector('.breadcrumb')
-        if (crumb && typeof payload.breadcrumb === 'string') {
-          morphChildren(crumb, parseInertHTML(payload.breadcrumb))
+        const routerName = document.querySelector('[data-router-name]')
+        if (routerName && typeof payload.hostname === 'string' && routerName.textContent !== payload.hostname) {
+          routerName.textContent = payload.hostname
         }
         // Re-apply saved column visibility without re-binding listeners.
         const chooser = document.querySelector('[data-columns]')

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,20 @@ type ifaceSeries struct {
 	count      int
 }
 
+type diskSeries struct {
+	readBps, writeBps, busyPct []float64
+	valid                      []bool
+}
+
+func newDiskSeries(capacity int) *diskSeries {
+	return &diskSeries{
+		readBps:  make([]float64, capacity),
+		writeBps: make([]float64, capacity),
+		busyPct:  make([]float64, capacity),
+		valid:    make([]bool, capacity),
+	}
+}
+
 func newIfaceSeries(capacity int) *ifaceSeries {
 	return &ifaceSeries{
 		timestamps: make([]time.Time, capacity),
@@ -89,14 +104,19 @@ type Store struct {
 	mu       sync.RWMutex
 	capacity int
 
-	timestamps  []time.Time
-	cpuTotal    []float64
-	cpuCores    [][]float64
-	memUsedPct  []float64
-	tempMaxC    []float64
-	powerInputW []float64
-	sysHead     int
-	sysCount    int
+	timestamps     []time.Time
+	cpuTotal       []float64
+	cpuCores       [][]float64
+	memUsedPct     []float64
+	memHasSample   []bool
+	memPressure    []float64
+	memHasPressure []bool
+	tempMaxC       []float64
+	tempHasSample  []bool
+	powerInputW    []float64
+	disks          map[string]*diskSeries
+	sysHead        int
+	sysCount       int
 
 	lastCPUs []system.CPUStat
 	hasCPU   bool
@@ -163,15 +183,20 @@ func NewStore(capacity int) *Store {
 		capacity = 3600
 	}
 	return &Store{
-		capacity:    capacity,
-		timestamps:  make([]time.Time, capacity),
-		cpuTotal:    make([]float64, capacity),
-		memUsedPct:  make([]float64, capacity),
-		tempMaxC:    make([]float64, capacity),
-		powerInputW: make([]float64, capacity),
-		ifaces:      make(map[string]*ifaceSeries),
-		totalIface:  newIfaceSeries(capacity),
-		minuteAcc:   make(map[string]*bucketAcc),
+		capacity:       capacity,
+		timestamps:     make([]time.Time, capacity),
+		cpuTotal:       make([]float64, capacity),
+		memUsedPct:     make([]float64, capacity),
+		memHasSample:   make([]bool, capacity),
+		memPressure:    make([]float64, capacity),
+		memHasPressure: make([]bool, capacity),
+		tempMaxC:       make([]float64, capacity),
+		tempHasSample:  make([]bool, capacity),
+		powerInputW:    make([]float64, capacity),
+		disks:          make(map[string]*diskSeries),
+		ifaces:         make(map[string]*ifaceSeries),
+		totalIface:     newIfaceSeries(capacity),
+		minuteAcc:      make(map[string]*bucketAcc),
 	}
 }
 
@@ -252,10 +277,32 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 	}
 
 	previousTS := s.latestTS
-	s.latestSys = sys
-	s.latestNet = netSnap
-	s.latestTS = ts
-	s.hasSnapshot = true
+	previousSys := s.latestSys
+	hasPrevious := s.hasSnapshot
+	dt := ts.Sub(previousTS).Seconds()
+	if hasPrevious && dt > 0 {
+		if sys.Memory != nil && previousSys.Memory != nil {
+			sys.Memory.Activity = memoryActivityRates(previousSys.Memory.Activity, sys.Memory.Activity, dt)
+		}
+		previousDevices := make(map[string]system.BlockDevice, len(previousSys.Devices))
+		for _, device := range previousSys.Devices {
+			previousDevices[device.Name] = device
+		}
+		for i := range sys.Devices {
+			current := &sys.Devices[i]
+			previous, ok := previousDevices[current.Name]
+			if !ok || !previous.Counters.HasCounters || !current.Counters.HasCounters {
+				continue
+			}
+			current.IO = diskRates(previous.Counters, current.Counters, dt)
+		}
+		for i := range sys.CPUs {
+			if sys.CPUs[i].Name == "cpu" && i < len(s.lastCPUs) && s.lastCPUs[i].Name == "cpu" {
+				sys.CPUModes, _ = system.CPUUsageBreakdown(s.lastCPUs[i], sys.CPUs[i])
+				break
+			}
+		}
+	}
 
 	// Compute CPU deltas (aggregate + per-core).
 	var aggPct float64
@@ -291,6 +338,10 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 		s.curCores = append(s.curCores[:0], corePcts...)
 		s.curSoft = append(s.curSoft[:0], coreSoft...)
 	}
+	s.latestSys = sys
+	s.latestNet = netSnap
+	s.latestTS = ts
+	s.hasSnapshot = true
 
 	// Ensure per-core SoA columns match detected core count.
 	if len(corePcts) > 0 && len(s.cpuCores) != len(corePcts) {
@@ -306,11 +357,38 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 	for c := 0; c < len(s.cpuCores) && c < len(s.curCores); c++ {
 		s.cpuCores[c][idx] = s.curCores[c]
 	}
+	for _, series := range s.disks {
+		series.valid[idx] = false
+	}
+	for _, device := range sys.Devices {
+		if !device.Counters.HasCounters {
+			continue
+		}
+		series := s.disks[device.Name]
+		if series == nil {
+			series = newDiskSeries(s.capacity)
+			s.disks[device.Name] = series
+		}
+		if device.IO.HasRate {
+			series.readBps[idx] = device.IO.ReadBytesPerSecond
+			series.writeBps[idx] = device.IO.WriteBytesPerSecond
+			series.busyPct[idx] = device.IO.BusyPercent
+			series.valid[idx] = true
+		}
+	}
+	s.memHasSample[idx] = false
+	s.memHasPressure[idx] = false
 	if sys.Memory != nil && sys.Memory.TotalBytes > 0 {
 		used := sys.Memory.TotalBytes - sys.Memory.AvailableBytes
 		s.memUsedPct[idx] = 100.0 * float64(used) / float64(sys.Memory.TotalBytes)
+		s.memHasSample[idx] = true
 	}
-	if len(sys.Thermals) > 0 {
+	if sys.Memory != nil && sys.Memory.Pressure != nil && sys.Memory.Pressure.HasSome {
+		s.memPressure[idx] = sys.Memory.Pressure.SomeAvg10
+		s.memHasPressure[idx] = true
+	}
+	s.tempHasSample[idx] = len(sys.Thermals) > 0
+	if s.tempHasSample[idx] {
 		maxT := sys.Thermals[0].TempC
 		for _, t := range sys.Thermals[1:] {
 			if t.TempC > maxT {
@@ -421,6 +499,18 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 			used := sys.Memory.TotalBytes - sys.Memory.AvailableBytes
 			addAcc(s.minuteAcc, "sys:mem:used_pct", 100.0*float64(used)/float64(sys.Memory.TotalBytes))
 		}
+		if s.memHasPressure[idx] {
+			addAcc(s.minuteAcc, "sys:mem:pressure_some", s.memPressure[idx])
+		}
+		for _, device := range sys.Devices {
+			if !device.IO.HasRate {
+				continue
+			}
+			prefix := "sys:disk:" + device.Name + ":"
+			addAcc(s.minuteAcc, prefix+"read_bps", device.IO.ReadBytesPerSecond)
+			addAcc(s.minuteAcc, prefix+"write_bps", device.IO.WriteBytesPerSecond)
+			addAcc(s.minuteAcc, prefix+"busy_pct", device.IO.BusyPercent)
+		}
 		if len(sys.Thermals) > 0 {
 			maxT := sys.Thermals[0].TempC
 			for _, t := range sys.Thermals[1:] {
@@ -466,6 +556,42 @@ func (s *Store) Record(ts time.Time, sys system.Snapshot, netSnap collect.Interf
 	}
 }
 
+// ThermalAverages returns the mean of sampled peak-sensor temperatures over
+// the last 1, 5 and 15 minutes. A missing current reading invalidates the card.
+func (s *Store) ThermalAverages(at time.Time) ([3]float64, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var sums [3]float64
+	var counts [3]int
+	if s.sysCount == 0 || !s.tempHasSample[(s.sysHead+s.capacity-1)%s.capacity] {
+		return sums, false
+	}
+	windows := [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+	for i := 1; i <= s.sysCount; i++ {
+		slot := (s.sysHead + s.capacity - i) % s.capacity
+		age := at.Sub(s.timestamps[slot])
+		if age > windows[2] {
+			break
+		}
+		if age < 0 || !s.tempHasSample[slot] {
+			continue
+		}
+		for w, window := range windows {
+			if age <= window {
+				sums[w] += s.tempMaxC[slot]
+				counts[w]++
+			}
+		}
+	}
+	if counts[0] == 0 {
+		return [3]float64{}, false
+	}
+	for i := range sums {
+		sums[i] /= float64(counts[i])
+	}
+	return sums, true
+}
+
 // Latest returns the most recent snapshot and computed rates.
 func (s *Store) Latest() (Snapshot, bool) {
 	s.mu.RLock()
@@ -474,15 +600,15 @@ func (s *Store) Latest() (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 	snap := Snapshot{
-		Timestamp:  s.latestTS,
-		Samples:    s.sysCount,
-		System:     s.latestSys,
-		Interfaces: s.latestNet,
-		CPUTotal:   s.curCPU,
+		Timestamp:   s.latestTS,
+		Samples:     s.sysCount,
+		System:      s.latestSys,
+		Interfaces:  s.latestNet,
+		CPUTotal:    s.curCPU,
 		CPUCores:    append([]float64(nil), s.curCores...),
 		CoreSoftIRQ: append([]float64(nil), s.curSoft...),
 		HasCPU:      s.hasCPU,
-		Rates:      make(map[string]InterfaceRates, len(s.ifaces)),
+		Rates:       make(map[string]InterfaceRates, len(s.ifaces)),
 	}
 	for name, ser := range s.ifaces {
 		if ser.count == 0 || !ser.timestamps[(ser.head-1+s.capacity)%s.capacity].Equal(s.latestTS) {
@@ -743,7 +869,7 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	if !s.hasSnapshot {
 		return TickPayload{}, false
 	}
-	metrics := make(map[string][]float64, len(s.ifaces)+4)
+	metrics := make(map[string][]float64, len(s.ifaces)+6)
 	for name, ser := range s.ifaces {
 		if ser.count == 0 || !ser.timestamps[(ser.head-1+s.capacity)%s.capacity].Equal(s.latestTS) {
 			continue
@@ -765,6 +891,19 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	}
 	if s.sysCount > 0 {
 		last := (s.sysHead - 1 + s.capacity) % s.capacity
+		if s.memHasSample[last] {
+			metrics["sys:mem:used_pct"] = []float64{s.memUsedPct[last]}
+		}
+		if s.memHasPressure[last] {
+			metrics["sys:mem:pressure_some"] = []float64{s.memPressure[last]}
+		}
+		for name, series := range s.disks {
+			if !series.valid[last] {
+				continue
+			}
+			metrics["sys:disk:"+name] = []float64{series.readBps[last], series.writeBps[last]}
+			metrics["sys:disk-busy:"+name] = []float64{series.busyPct[last]}
+		}
 		if len(s.latestSys.PowerRails) > 0 {
 			metrics["sys:power"] = []float64{s.powerInputW[last]}
 		}
@@ -778,8 +917,8 @@ func (s *Store) LatestTick() (TickPayload, bool) {
 	}, true
 }
 
-// QueryColumnar returns uPlot-ready columnar series for metric ("iface:<name>",
-// "sys:cpu", "sys:power", "sys:temp") across rangeID ("live", "1h", "6h", "24h", "7d"),
+// QueryColumnar returns uPlot-ready columnar series for system and interface
+// metrics across rangeID ("live", "1h", "6h", "24h", "7d"),
 // seamlessly blending persistent vyview.ring T2 history with the live RAM ring.
 func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 	s.mu.RLock()
@@ -934,6 +1073,145 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			Values:     valsOut,
 		}, true
 
+	case strings.HasPrefix(metric, "sys:disk:") || strings.HasPrefix(metric, "sys:disk-busy:"):
+		busyOnly := strings.HasPrefix(metric, "sys:disk-busy:")
+		name := strings.TrimPrefix(metric, "sys:disk:")
+		if busyOnly {
+			name = strings.TrimPrefix(metric, "sys:disk-busy:")
+		}
+		series := s.disks[name]
+		var ramTS, ramRead, ramWrite, ramBusy []float64
+		if series != nil {
+			for i := 0; i < s.sysCount; i++ {
+				slot := (s.sysHead - s.sysCount + i + s.capacity) % s.capacity
+				t := s.timestamps[slot]
+				if !series.valid[slot] || t.IsZero() || t.Before(since) {
+					continue
+				}
+				ramTS = append(ramTS, float64(t.UnixMilli())/1000)
+				ramRead = append(ramRead, series.readBps[slot])
+				ramWrite = append(ramWrite, series.writeBps[slot])
+				ramBusy = append(ramBusy, series.busyPct[slot])
+			}
+		}
+		s.mu.RUnlock()
+
+		var tsOut, readOut, writeOut, busyOut []float64
+		if rangeID != "live" && rf != nil {
+			prefix := "sys:disk:" + name + ":"
+			keys := []string{prefix + "read_bps", prefix + "write_bps"}
+			if busyOnly {
+				keys = []string{prefix + "busy_pct"}
+			}
+			persisted := rf.ReadRange(keys, since, now, 600)
+			if busyOnly {
+				for _, point := range persisted[keys[0]] {
+					tsOut = append(tsOut, float64(point.Timestamp.Unix()))
+					busyOut = append(busyOut, float64(point.Avg))
+				}
+			} else {
+				reads, writes := persisted[keys[0]], persisted[keys[1]]
+				for i := 0; i < len(reads) && i < len(writes); i++ {
+					tsOut = append(tsOut, float64(reads[i].Timestamp.Unix()))
+					readOut = append(readOut, float64(reads[i].Avg))
+					writeOut = append(writeOut, float64(writes[i].Avg))
+				}
+			}
+		}
+		var lastPersisted float64
+		if len(tsOut) > 0 {
+			lastPersisted = tsOut[len(tsOut)-1]
+		}
+		for i, timestamp := range ramTS {
+			if timestamp <= lastPersisted {
+				continue
+			}
+			tsOut = append(tsOut, timestamp)
+			if busyOnly {
+				busyOut = append(busyOut, ramBusy[i])
+			} else {
+				readOut = append(readOut, ramRead[i])
+				writeOut = append(writeOut, ramWrite[i])
+			}
+		}
+		if len(tsOut) == 0 {
+			return ColumnarSeries{}, false
+		}
+		if busyOnly {
+			tsOut, busyOut = capOneSeries(tsOut, busyOut, 900)
+			return ColumnarSeries{
+				Metric: metric, Range: rangeID, Unit: "%", Mode: "line", WindowSec: windowSec,
+				Series:     []ColumnarMeta{{Label: "Busy time", Color: "--chart-5"}},
+				Timestamps: tsOut,
+				Values:     [][]float64{busyOut},
+			}, true
+		}
+		tsOut, readOut, writeOut = capTwoSeries(tsOut, readOut, writeOut, 900)
+		return ColumnarSeries{
+			Metric: metric, Range: rangeID, Unit: "B/s", Mode: "line", WindowSec: windowSec,
+			Series: []ColumnarMeta{
+				{Label: "Read", Color: "--chart-1"},
+				{Label: "Write", Color: "--chart-4"},
+			},
+			Timestamps: tsOut,
+			Values:     [][]float64{readOut, writeOut},
+		}, true
+
+	case metric == "sys:mem:used_pct" || metric == "sys:mem:pressure_some":
+		pressureOnly := metric == "sys:mem:pressure_some"
+		var ramTS, ramValues []float64
+		if s.sysCount > 0 && s.latestSys.Memory != nil {
+			for i := 0; i < s.sysCount; i++ {
+				slot := (s.sysHead - s.sysCount + i + s.capacity) % s.capacity
+				t := s.timestamps[slot]
+				valid := s.memHasSample[slot]
+				value := s.memUsedPct[slot]
+				if pressureOnly {
+					valid = s.memHasPressure[slot]
+					value = s.memPressure[slot]
+				}
+				if !valid || t.IsZero() || t.Before(since) {
+					continue
+				}
+				ramTS = append(ramTS, float64(t.UnixMilli())/1000)
+				ramValues = append(ramValues, value)
+			}
+		}
+		s.mu.RUnlock()
+
+		var tsOut, valuesOut []float64
+		if rangeID != "live" && rf != nil {
+			persisted := rf.ReadRange([]string{metric}, since, now, 600)[metric]
+			for _, point := range persisted {
+				tsOut = append(tsOut, float64(point.Timestamp.Unix()))
+				valuesOut = append(valuesOut, float64(point.Avg))
+			}
+		}
+		var lastPersisted float64
+		if len(tsOut) > 0 {
+			lastPersisted = tsOut[len(tsOut)-1]
+		}
+		for i, timestamp := range ramTS {
+			if timestamp > lastPersisted {
+				tsOut = append(tsOut, timestamp)
+				valuesOut = append(valuesOut, ramValues[i])
+			}
+		}
+		if len(tsOut) == 0 {
+			return ColumnarSeries{}, false
+		}
+		tsOut, valuesOut = capOneSeries(tsOut, valuesOut, 900)
+		label, color := "Memory used", "--chart-5"
+		if pressureOnly {
+			label, color = "Memory pressure · some avg10", "--chart-3"
+		}
+		return ColumnarSeries{
+			Metric: metric, Range: rangeID, Unit: "%", Mode: "line", WindowSec: windowSec,
+			Series:     []ColumnarMeta{{Label: label, Color: color}},
+			Timestamps: tsOut,
+			Values:     [][]float64{valuesOut},
+		}, true
+
 	case metric == "sys:power" || metric == "sys:temp":
 		var ramTS, ramV []float64
 		src := s.powerInputW
@@ -959,7 +1237,11 @@ func (s *Store) QueryColumnar(metric, rangeID string) (ColumnarSeries, bool) {
 			for i := 0; i < s.sysCount; i++ {
 				slot := (s.sysHead - s.sysCount + i + s.capacity) % s.capacity
 				t := s.timestamps[slot]
-				if t.IsZero() || t.Before(since) || src[slot] == 0 {
+				valid := src[slot] != 0
+				if metric == "sys:temp" {
+					valid = s.tempHasSample[slot]
+				}
+				if t.IsZero() || t.Before(since) || !valid {
 					continue
 				}
 				ramTS = append(ramTS, float64(t.UnixMilli())/1000.0)
@@ -1027,6 +1309,28 @@ func capTwoSeries(ts, a, b []float64, limit int) ([]float64, []float64, []float6
 		outB = append(outB, sumB/n)
 	}
 	return outTS, outA, outB
+}
+
+func capOneSeries(ts, values []float64, limit int) ([]float64, []float64) {
+	if len(ts) <= limit || limit <= 0 {
+		return ts, values
+	}
+	outTS := make([]float64, 0, limit)
+	outValues := make([]float64, 0, limit)
+	for i := 0; i < limit; i++ {
+		start := i * len(ts) / limit
+		end := (i + 1) * len(ts) / limit
+		if end <= start {
+			end = start + 1
+		}
+		var sum float64
+		for j := start; j < end; j++ {
+			sum += values[j]
+		}
+		outTS = append(outTS, ts[end-1])
+		outValues = append(outValues, sum/float64(end-start))
+	}
+	return outTS, outValues
 }
 
 // RangeDuration is the time span a chart range ID covers.
@@ -1100,8 +1404,8 @@ type Sampler struct {
 }
 
 // NewHostSampler returns a Sampler bound to the live local host (/proc, /sys, Netlink).
-// Slowly changing hardware sensors (hwmon/thermal/power/mmcblk) refresh every 5 s while
-// fast counters (/proc/stat, meminfo, netlink stats64) refresh every tick.
+// Slowly changing hardware and topology metadata refresh every 5 s while fast
+// counters and pressure readings refresh every tick.
 func NewHostSampler(store *Store, interval time.Duration) *Sampler {
 	if interval <= 0 {
 		interval = time.Second
@@ -1157,6 +1461,64 @@ func safeDelta(curr, prev uint64) uint64 {
 		return 0
 	}
 	return curr - prev
+}
+
+func memoryActivityRates(previous, current system.MemoryActivity, seconds float64) system.MemoryActivity {
+	if !previous.HasCounters || !current.HasCounters {
+		return current
+	}
+	if previous.HasOOMKills && current.HasOOMKills && current.OOMKills >= previous.OOMKills {
+		current.OOMKillDelta = current.OOMKills - previous.OOMKills
+		current.HasOOMDelta = true
+	}
+	if seconds <= 0 {
+		return current
+	}
+	if previous.HasSwapIn && current.HasSwapIn && current.SwapInPages >= previous.SwapInPages {
+		current.SwapInPerSecond = float64(current.SwapInPages-previous.SwapInPages) / seconds
+		current.HasSwapInRate = true
+	}
+	if previous.HasSwapOut && current.HasSwapOut && current.SwapOutPages >= previous.SwapOutPages {
+		current.SwapOutPerSecond = float64(current.SwapOutPages-previous.SwapOutPages) / seconds
+		current.HasSwapOutRate = true
+	}
+	if previous.HasMajorFaults && current.HasMajorFaults && current.MajorFaults >= previous.MajorFaults {
+		current.MajorFaultsPerSecond = float64(current.MajorFaults-previous.MajorFaults) / seconds
+		current.HasMajorFaultsRate = true
+	}
+	if previous.HasReclaimScan && current.HasReclaimScan && current.ReclaimScan >= previous.ReclaimScan {
+		current.ReclaimScanPerSecond = float64(current.ReclaimScan-previous.ReclaimScan) / seconds
+		current.HasReclaimScanRate = true
+	}
+	if previous.HasReclaimSteal && current.HasReclaimSteal && current.ReclaimSteal >= previous.ReclaimSteal {
+		current.ReclaimStealPerSecond = float64(current.ReclaimSteal-previous.ReclaimSteal) / seconds
+		current.HasReclaimStealRate = true
+	}
+	current.HasRates = current.HasSwapInRate || current.HasSwapOutRate ||
+		current.HasMajorFaultsRate || current.HasReclaimScanRate || current.HasReclaimStealRate
+	return current
+}
+
+func diskRates(previous, current system.DiskCounters, seconds float64) system.DiskRates {
+	if !previous.HasCounters || !current.HasCounters || seconds <= 0 ||
+		current.SectorsRead < previous.SectorsRead || current.SectorsWritten < previous.SectorsWritten ||
+		current.Reads < previous.Reads || current.Writes < previous.Writes ||
+		current.ReadMS < previous.ReadMS || current.WriteMS < previous.WriteMS || current.IOMS < previous.IOMS {
+		return system.DiskRates{}
+	}
+	readSectors := current.SectorsRead - previous.SectorsRead
+	writeSectors := current.SectorsWritten - previous.SectorsWritten
+	reads := current.Reads - previous.Reads
+	writes := current.Writes - previous.Writes
+	readMS := current.ReadMS - previous.ReadMS
+	writeMS := current.WriteMS - previous.WriteMS
+	return system.DiskRates{
+		ReadBytesPerSecond:  float64(readSectors) * 512 / seconds,
+		WriteBytesPerSecond: float64(writeSectors) * 512 / seconds,
+		BusyPercent:         min(100, 100*float64(current.IOMS-previous.IOMS)/(seconds*1000)),
+		AverageLatencyMS:    float64(readMS+writeMS) / float64(max(reads+writes, 1)),
+		HasRate:             true,
+	}
 }
 
 func downsampleFloat(buf []float64, head, count, capacity, buckets int) []float64 {

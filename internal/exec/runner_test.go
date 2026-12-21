@@ -65,6 +65,24 @@ func TestRunEthtoolRejectsUnsafeInterface(t *testing.T) {
 		if _, err := RunEthtoolModule(context.Background(), bad); err == nil {
 			t.Errorf("expected error for unsafe interface %q", bad)
 		}
+		if _, err := RunEthtoolFeatures(context.Background(), bad); err == nil {
+			t.Errorf("expected features error for unsafe interface %q", bad)
+		}
+	}
+}
+
+func TestRunYnlRejectsMutatingOperationsAndUnknownFamilies(t *testing.T) {
+	for _, op := range []string{"flush-flows", "flush-sas", "set-policer", "engage", "disengage", "get-flow", "", "get-info --do flush-flows"} {
+		for _, family := range []string{"fdo", "ask"} {
+			if _, err := RunYnl(context.Background(), family, op); err == nil || !strings.Contains(err.Error(), "disallowed") {
+				t.Errorf("expected %s %q to be refused before exec, got %v", family, op, err)
+			}
+		}
+	}
+	for _, family := range []string{"", "nlctrl", "ethtool", "fdo --do"} {
+		if _, err := RunYnl(context.Background(), family, "get-info"); err == nil || !strings.Contains(err.Error(), "disallowed") {
+			t.Errorf("expected family %q to be refused, got %v", family, err)
+		}
 	}
 }
 

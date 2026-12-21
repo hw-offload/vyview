@@ -14,22 +14,54 @@ import (
 type Snapshot struct {
 	Hostname      string
 	OSPrettyName  string
+	IsVyOS        bool
+	DebianVersion string
 	Kernel        string
 	CPUModel      string
+	CPUInfo       CPUInfo
+	CryptoEngines []CryptoEngine
 	UptimeSeconds *float64
 	Load          *[3]float64
 	Memory        *Memory
 	CPUs          []CPUStat
+	CPUModes      map[string]float64
 	Thermals      []ThermalSensor
 	Fans          []FanSensor
 	PowerRails    []PowerSensor
 	Storage       []BlockWear
+	Devices       []BlockDevice
+	ThermalZones  []ThermalZone
+	Cooling       []CoolingDevice
+	Throttle      *CPUThrottle
 	Conntrack     *ConntrackCount
 }
 
 type Memory struct {
 	TotalBytes     uint64
 	AvailableBytes uint64
+	CacheBytes     uint64
+	AnonBytes      uint64
+	CommittedBytes uint64
+	CommitLimit    uint64
+	SlabBytes      uint64
+	Reclaimable    uint64
+	Unreclaimable  uint64
+	PageTables     uint64
+	KernelStack    uint64
+	Percpu         uint64
+	LockedBytes    uint64
+	HugePageBytes  uint64
+	HugePageFree   uint64
+	CorruptedBytes uint64
+	ZramOriginal   uint64
+	ZramCompressed uint64
+	ZramMemory     uint64
+	ZramDevices    int
+	HasZram        bool
+	HasDetails     bool
+	KnownFields    map[string]bool
+	Pressure       *Pressure
+	Activity       MemoryActivity
 	// HasSwap is false when no swap is configured (SwapTotal 0 or absent).
 	HasSwap                       bool
 	SwapTotalBytes, SwapFreeBytes uint64
@@ -120,21 +152,28 @@ type ConntrackCount struct {
 	Max   uint64
 }
 
-// SlowSnapshot holds static or slowly changing hardware fields (OS metadata,
-// hwmon thermals/fans/power rails, and eMMC wear) so high-frequency samplers
-// can refresh them on a slower cadence (e.g. every 5 s).
+// SlowSnapshot holds slowly changing system and hardware fields for the sampler's
+// slower refresh cadence, currently 5 s.
 type SlowSnapshot struct {
-	Hostname     string
-	OSPrettyName string
-	Kernel       string
-	CPUModel     string
-	Thermals     []ThermalSensor
-	Fans         []FanSensor
-	PowerRails   []PowerSensor
-	Storage      []BlockWear
+	Hostname      string
+	OSPrettyName  string
+	IsVyOS        bool
+	DebianVersion string
+	Kernel        string
+	CPUModel      string
+	CPUInfo       CPUInfo
+	CryptoEngines []CryptoEngine
+	Thermals      []ThermalSensor
+	Fans          []FanSensor
+	PowerRails    []PowerSensor
+	Storage       []BlockWear
+	Devices       []BlockDevice
+	ThermalZones  []ThermalZone
+	Cooling       []CoolingDevice
+	Throttle      *CPUThrottle
 }
 
-// CollectSlow reads hardware sensors, eMMC wear, and OS identity metadata.
+// CollectSlow reads slow hardware metadata, sensors, eMMC wear, and OS identity.
 func CollectSlow(root fs.FS) SlowSnapshot {
 	var slow SlowSnapshot
 	if data, err := fs.ReadFile(root, "proc/sys/kernel/hostname"); err == nil {
@@ -145,24 +184,42 @@ func CollectSlow(root fs.FS) SlowSnapshot {
 	if data, err := fs.ReadFile(root, "proc/sys/kernel/osrelease"); err == nil {
 		slow.Kernel = strings.TrimSpace(string(data))
 	}
-	slow.OSPrettyName = readOSName(root)
+	slow.OSPrettyName, slow.IsVyOS = readOSName(root)
+	if data, err := fs.ReadFile(root, "etc/debian_version"); err == nil {
+		slow.DebianVersion = strings.TrimSpace(string(data))
+	}
 	slow.CPUModel = readCPUModel(root)
+	slow.CPUInfo = readCPUInfo(root)
+	slow.CryptoEngines = readCryptoEngines(root)
 	slow.Thermals, slow.Fans, slow.PowerRails = readHwmonAndThermal(root)
 	slow.Storage = readMMCWear(root)
+	slow.Devices = readBlockDevices(root)
+	slow.ThermalZones = readThermalZones(root)
+	slow.Cooling = readCoolingDevices(root)
+	slow.Throttle = readCPUThrottle(root)
+	slow.CPUInfo.IdleStates = readCPUIdleStates(root)
 	return slow
 }
 
 // CollectFast reads fast-changing /proc metrics and merges them with a cached SlowSnapshot.
 func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 	snapshot := Snapshot{
-		Hostname:     slow.Hostname,
-		OSPrettyName: slow.OSPrettyName,
-		Kernel:       slow.Kernel,
-		CPUModel:     slow.CPUModel,
-		Thermals:     slow.Thermals,
-		Fans:         slow.Fans,
-		PowerRails:   slow.PowerRails,
-		Storage:      slow.Storage,
+		Hostname:      slow.Hostname,
+		OSPrettyName:  slow.OSPrettyName,
+		IsVyOS:        slow.IsVyOS,
+		DebianVersion: slow.DebianVersion,
+		Kernel:        slow.Kernel,
+		CPUModel:      slow.CPUModel,
+		CPUInfo:       slow.CPUInfo,
+		CryptoEngines: slow.CryptoEngines,
+		Thermals:      slow.Thermals,
+		Fans:          slow.Fans,
+		PowerRails:    slow.PowerRails,
+		Storage:       slow.Storage,
+		Devices:       mergeDiskCounters(slow.Devices, readDiskCounters(root)),
+		ThermalZones:  slow.ThermalZones,
+		Cooling:       readCoolingDevices(root),
+		Throttle:      readCPUThrottle(root),
 	}
 	if data, err := fs.ReadFile(root, "proc/uptime"); err == nil {
 		fields := strings.Fields(string(data))
@@ -188,36 +245,77 @@ func CollectFast(root fs.FS, slow SlowSnapshot) Snapshot {
 			if valid {
 				snapshot.Load = &load
 			}
+			if len(fields) >= 4 {
+				if _, threads, ok := strings.Cut(fields[3], "/"); ok {
+					snapshot.CPUInfo.Threads, err = strconv.ParseUint(threads, 10, 64)
+					snapshot.CPUInfo.HasThreads = err == nil
+				}
+			}
 		}
 	}
+	snapshot.CPUInfo.Pressure = readPressure(root, "proc/pressure/cpu")
+	snapshot.CPUInfo.RunQueue, snapshot.CPUInfo.Blocked, snapshot.CPUInfo.HasRunQueue, snapshot.CPUInfo.HasBlocked = readRunQueue(root)
 	if data, err := fs.ReadFile(root, "proc/meminfo"); err == nil {
 		values := make(map[string]uint64)
+		known := make(map[string]bool)
 		scanner := bufio.NewScanner(strings.NewReader(string(data)))
 		for scanner.Scan() {
 			fields := strings.Fields(scanner.Text())
-			if len(fields) != 3 || fields[2] != "kB" {
+			if len(fields) < 2 {
 				continue
 			}
 			switch fields[0] {
-			case "MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:":
+			case "MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:",
+				"Cached:", "Buffers:", "AnonPages:", "Committed_AS:", "CommitLimit:",
+				"Slab:", "SReclaimable:", "SUnreclaim:", "PageTables:", "KernelStack:",
+				"Percpu:", "Unevictable:", "Mlocked:", "HugePages_Total:", "HugePages_Free:",
+				"Hugepagesize:", "HardwareCorrupted:":
 			default:
 				continue
 			}
 			value, err := strconv.ParseUint(fields[1], 10, 64)
-			if err == nil && value <= ^uint64(0)/1024 {
+			if err != nil {
+				continue
+			}
+			if fields[0] == "HugePages_Total:" || fields[0] == "HugePages_Free:" {
+				values[fields[0]] = value
+				known[fields[0]] = true
+			} else if len(fields) == 3 && fields[2] == "kB" && value <= ^uint64(0)/1024 {
 				values[fields[0]] = value * 1024
+				known[fields[0]] = true
 			}
 		}
 		total, hasTotal := values["MemTotal:"]
 		available, hasAvailable := values["MemAvailable:"]
 		if scanner.Err() == nil && hasTotal && hasAvailable && total > 0 && available <= total {
-			snapshot.Memory = &Memory{TotalBytes: total, AvailableBytes: available}
+			memory := &Memory{TotalBytes: total, AvailableBytes: available}
+			byteValue := func(key string) uint64 { return values[key] }
+			memory.CacheBytes = byteValue("Cached:") + byteValue("Buffers:")
+			memory.AnonBytes = byteValue("AnonPages:")
+			memory.CommittedBytes = byteValue("Committed_AS:")
+			memory.CommitLimit = byteValue("CommitLimit:")
+			memory.SlabBytes = byteValue("Slab:")
+			memory.Reclaimable = byteValue("SReclaimable:")
+			memory.Unreclaimable = byteValue("SUnreclaim:")
+			memory.PageTables = byteValue("PageTables:")
+			memory.KernelStack = byteValue("KernelStack:")
+			memory.Percpu = byteValue("Percpu:")
+			memory.LockedBytes = byteValue("Unevictable:") + byteValue("Mlocked:")
+			memory.HugePageBytes = byteValue("HugePages_Total:") * byteValue("Hugepagesize:")
+			memory.HugePageFree = byteValue("HugePages_Free:") * byteValue("Hugepagesize:")
+			memory.CorruptedBytes = byteValue("HardwareCorrupted:")
+			memory.HasDetails = len(values) > 4
+			memory.KnownFields = known
+			memory.Pressure = readPressure(root, "proc/pressure/memory")
+			memory.Activity = readMemoryActivity(root)
+			memory.ZramOriginal, memory.ZramCompressed, memory.ZramMemory, memory.ZramDevices, memory.HasZram = readZramStats(root)
 			swapTotal, hasSwapTotal := values["SwapTotal:"]
 			swapFree, hasSwapFree := values["SwapFree:"]
 			if hasSwapTotal && hasSwapFree && swapTotal > 0 && swapFree <= swapTotal {
-				snapshot.Memory.HasSwap = true
-				snapshot.Memory.SwapTotalBytes, snapshot.Memory.SwapFreeBytes = swapTotal, swapFree
+				memory.HasSwap = true
+				memory.SwapTotalBytes, memory.SwapFreeBytes = swapTotal, swapFree
 			}
+			snapshot.Memory = memory
 		}
 	}
 	if data, err := fs.ReadFile(root, "proc/stat"); err == nil {
@@ -233,14 +331,14 @@ func Collect(root fs.FS) Snapshot {
 	return CollectFast(root, CollectSlow(root))
 }
 
-func readOSName(root fs.FS) string {
+func readOSName(root fs.FS) (name string, isVyOS bool) {
 	if data, err := fs.ReadFile(root, "opt/vyatta/etc/version"); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "Version:") {
 				v := strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
 				if v != "" {
-					return v
+					return v, true
 				}
 			}
 		}
@@ -251,12 +349,12 @@ func readOSName(root fs.FS) string {
 				val := strings.TrimPrefix(line, "PRETTY_NAME=")
 				val = strings.Trim(strings.TrimSpace(val), `"`)
 				if val != "" {
-					return val
+					return val, strings.HasPrefix(val, "VyOS ")
 				}
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func readCPUModel(root fs.FS) string {

@@ -282,6 +282,16 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			return "", nil, "", err
 		}
 		data.CLI = cliEquivalent(data, catalog(), q)
+		if user := auth.UserFromContext(ctx); reqPath == "/system" && user != "" && opts.Preferences != nil {
+			data.SystemFahrenheit = temperatureFahrenheit(opts.Preferences.UserPref(user, "temperatureUnit"))
+		}
+		if reqPath == "/system/offload" {
+			for _, d := range destinations {
+				if (d.Path == "/conntrack" || d.Path == "/nat") && !meta.HiddenPaths[d.Path] {
+					data.ForwardingLinks = append(data.ForwardingLinks, NavItem{Title: d.Title, Href: viewURLMode(meta.Live, d.Path, scenario, rangeID, "scoutTheme", theme)})
+				}
+			}
+		}
 		return "page.html", data, "", nil
 	}
 
@@ -581,16 +591,12 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
-			crumb, err := renderBytes("breadcrumb", shared)
-			if err != nil {
-				return nil, [32]byte{}, err
-			}
 			payload, err := json.Marshal(struct {
-				HTML       string `json:"html"`
-				Rail       string `json:"rail"`
-				Tree       string `json:"tree"`
-				Breadcrumb string `json:"breadcrumb"`
-			}{HTML: string(frag), Rail: string(rail), Tree: string(tree), Breadcrumb: string(crumb)})
+				HTML     string `json:"html"`
+				Rail     string `json:"rail"`
+				Tree     string `json:"tree"`
+				Hostname string `json:"hostname"`
+			}{HTML: string(frag), Rail: string(rail), Tree: string(tree), Hostname: shared.Hostname})
 			if err != nil {
 				return nil, [32]byte{}, err
 			}
@@ -659,7 +665,8 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 		defer keepalive.Stop()
 		lastPatch := time.Now()
 		patchInterval := 5 * time.Second
-		if targetPath == "/" || targetPath == "/interfaces" || targetPath == "/system" || strings.HasPrefix(targetPath, "/interfaces/") {
+		if targetPath == "/" || targetPath == "/interfaces" || targetPath == "/system" ||
+			strings.HasPrefix(targetPath, "/interfaces/") || strings.HasPrefix(targetPath, "/system/") {
 			patchInterval = 2 * time.Second
 		}
 
@@ -711,7 +718,27 @@ func newHandler(provider Provider, opts Options, selectScenario func(string) (st
 	})
 
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		tmplName, viewData, badReq, err := buildView(r.Context(), r.URL.Path, r.URL.Query())
+		q := r.URL.Query()
+		if r.URL.Path == "/system" {
+			target := ""
+			switch q.Get("tab") {
+			case "storage":
+				target = "/system/storage"
+				if sel := q.Get("sel"); sel == "boot" || sel == "kernel" {
+					target = "/system/os"
+				}
+			case "", "resources":
+				if q.Get("sample") != "" {
+					target = "/system/cpu"
+				}
+			}
+			if target != "" {
+				q.Del("tab")
+				http.Redirect(w, r, (&url.URL{Path: target, RawQuery: q.Encode()}).String(), http.StatusTemporaryRedirect)
+				return
+			}
+		}
+		tmplName, viewData, badReq, err := buildView(r.Context(), r.URL.Path, q)
 		if badReq != "" {
 			http.Error(w, badReq, http.StatusBadRequest)
 			return

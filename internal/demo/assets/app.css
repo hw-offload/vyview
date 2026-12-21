@@ -388,6 +388,10 @@ html[data-rail="collapsed"] .app {
   display: grid;
 }
 
+html:not([data-rail="collapsed"]) .rail nav .nav-sub a.nav-landing {
+  display: none;
+}
+
 .rail-branch-toggle {
   display: none;
 }
@@ -560,20 +564,11 @@ html[data-rail="collapsed"] .rail nav a {
   border-bottom: 1px solid var(--border);
 }
 
-.breadcrumb {
-  display: flex;
-  min-width: min-content;
-  flex-wrap: wrap;
+.router-name {
+  min-width: 0;
   overflow-wrap: anywhere;
-  gap: 9px;
-  align-items: center;
-  color: var(--muted);
-  font-size: var(--type-small);
-}
-
-.breadcrumb strong {
   color: var(--text);
-  overflow-wrap: normal;
+  font-size: var(--type-small);
 }
 
 .demo-badge,
@@ -1230,6 +1225,148 @@ h3 {
 .page-heading p {
   font-size: var(--type-small);
   margin-top: 3px;
+}
+
+.content:has(> .system-heading) {
+  margin-inline: 0;
+}
+
+.system-heading {
+  margin-bottom: 12px;
+}
+
+.tabs.disk-history-devices {
+  margin-block: 0 12px;
+}
+
+.disk-history-devices a {
+  min-height: 44px;
+}
+
+.kpi-grid.system-components {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
+  margin: 8px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.system-component {
+  display: block;
+  height: 100%;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.system-component:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.system-component-name {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.system-component .kpi-value,
+.system-summary-rows dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.system-summary-rows {
+  margin: 5px 0 0;
+  font-size: var(--type-body);
+}
+
+.system-summary-rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+
+.system-summary-rows dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+#system-os-reading .system-summary-rows,
+.system-summary-detail {
+  font-size: var(--type-small);
+}
+
+.system-summary-rows dd.system-summary-detail {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.system-summary-rows > div:has(.system-summary-detail) + div {
+  margin-top: 8px;
+}
+
+.system-table small {
+  display: block;
+  color: var(--muted);
+}
+
+.system-evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+  align-items: start;
+}
+
+.storage-evidence-grid {
+  display: block;
+  columns: 420px;
+  column-gap: 8px;
+}
+
+.storage-evidence-grid > .system-table {
+  break-inside: avoid;
+  margin-bottom: 8px;
+}
+
+.system-table {
+  min-width: 0;
+}
+
+.system-table td,
+.system-table th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.system-table th a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.system-table th .status-label {
+  display: flex;
+}
+
+.storage-files .card-heading {
+  align-items: baseline;
+}
+
+.storage-files .source {
+  text-align: right;
+}
+
+.storage-files table {
+  min-width: 640px;
+}
+
+.storage-files th:first-child {
+  overflow-wrap: anywhere;
 }
 
 .range {
@@ -2813,10 +2950,6 @@ footer {
     max-width: 100%;
     margin-inline-start: auto;
     justify-content: flex-end;
-  }
-
-  .breadcrumb>span {
-    display: none;
   }
 
   .topbar {

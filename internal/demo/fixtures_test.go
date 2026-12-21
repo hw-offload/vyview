@@ -265,16 +265,16 @@ func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, e
 			if len(samples) > 0 {
 				page.Series = map[string]*Series{"overview": newSeries("Receive throughput", "Mb/s", rangeID, samples)}
 			}
-		case path == "/system":
-			page.Series = map[string]*Series{"resources": newSeries("CPU utilization", "%", rangeID, []int{9, 22, 30, 13, 25, 16, 14, 53, 32})}
-			page.Heatmaps = map[string]*Heatmap{"resources": fixtureHeatmap("Per-core CPU utilization", "%", 100, rangeID, []HeatmapRow{
+		case path == "/system/cpu":
+			page.Series = map[string]*Series{"overview": newSeries("CPU utilization", "%", rangeID, []int{9, 22, 30, 13, 25, 16, 14, 53, 32})}
+			page.Heatmaps = map[string]*Heatmap{"overview": fixtureHeatmap("Per-core CPU utilization", "%", 100, rangeID, []HeatmapRow{
 				{"core0", "cpu", "Core 0", []int{7, 18, 30, 9, 28, 16, 12, 72, 39}},
 				{"core1", "cpu", "Core 1", []int{9, 26, 34, 13, 32, 13, 17, 81, 33}},
 				{"core2", "cpu", "Core 2", []int{12, 20, 33, 17, 20, 18, 15, 44, 31}},
 				{"core3", "cpu", "Core 3", []int{8, 24, 23, 13, 20, 17, 12, 15, 25}},
 			})}
-			page.Meters = map[string][]Meter{"resources": {
-				{"cpu", "CPU utilization", "14%", 14, 100},
+		case path == "/system/memory":
+			page.Meters = map[string][]Meter{"overview": {
 				{"memory", "Memory used", "24%", 24, 100},
 			}}
 		case path == "/logs":
@@ -375,7 +375,7 @@ func interfacePage(name string) Page {
 }
 
 func fixturePages() map[string]Page {
-	return map[string]Page{
+	pages := map[string]Page{
 		"/health": {Title: "Health & Alerts", Description: "Active checks and recent health changes.", Source: "Health checks", Sections: []Section{
 			{ID: "active", Title: "Active", Columns: []string{"Observed", "Threshold"}, Records: []Record{
 				row("vpn", "VPN handshake stale", "Warning", "The phone peer has not exchanged a handshake in 7 minutes.", "/vpn/wireguard", "7 min", "3 min"),
@@ -473,15 +473,13 @@ func fixturePages() map[string]Page {
 				row("shunt", "Suricata shunt", "Active", "Example inspected-versus-shunted dataplane snapshot.", "", "160", "1,024"),
 			}},
 		}},
-		"/system": {Title: "System", Description: "Example CPU, memory, thermal, storage and boot evidence.", Source: "System resource snapshots", Sections: []Section{
-			{ID: "resources", Title: "Resources", Columns: []string{"Reading", "Detail"}, Records: []Record{
-				row("cpu", "CPU", "Healthy", "Example core utilization: 12%, 17%, 15%, 12%.", "", "14%", "4 × Cortex-A72"),
-				row("memory", "Memory", "Healthy", "Example memory usage from the router's system snapshot.", "", "1.9 GiB", "8 GiB total"),
-				row("thermal", "SoC temperature", "Healthy", "Critical threshold is 95 °C.", "", "58 °C", "Fan 1,650 rpm"),
+		"/offload": {Title: "HW Offload", Description: "Simulated FDO hardware offload snapshot; no hardware is attached.", Source: "FDO generic netlink and dpaa_eth counters", Sections: []Section{
+			{ID: "summary", Title: "Summary", Columns: []string{"Reading", "Detail"}, Records: []Record{
+				row("packets", "Packets forwarded in hardware", "Measured", "Example share of port packets FMan forwarded without the CPU.", "/offload?tab=ports", "91.2%", "8.1M HW · 784k CPU"),
+				row("engine", "FDO offload engine", "Healthy", "Example engine state with no policy revocation in progress.", "/offload?tab=engine", "Idle", "1,204 flows of unlimited"),
 			}},
-			{ID: "storage", Title: "Storage & images", Columns: []string{"Reading", "Detail"}, Records: []Record{
-				row("emmc", "eMMC wear", "Healthy", "Example EXT_CSD wear indicator.", "", "0x03", "20–30% used"),
-				row("boot", "Active boot image", "Running", "Example prior boot: VyOS 1.5 rolling, revision r40.", "/logs", "VyOS 1.5 rolling", "12 d 4 h uptime"),
+			{ID: "muram", Title: "MURAM", Columns: []string{"Bytes", "Share"}, Records: []Record{
+				row("used", "Used", "Healthy", "Example FMan MURAM use.", "", "214.0 KiB", "55.7%"),
 			}},
 		}},
 		"/config": {Title: "Configuration", Description: "Read-only fixture tree, set commands, redacted diff, and history.", Source: "Redacted configuration archive", Sections: []Section{
@@ -545,6 +543,75 @@ func fixturePages() map[string]Page {
 			Retention:    "1-minute for 14 d · 5-minute for 90 d · hourly for 2 y",
 			ResetCommand: "sudo bash /config/user-data/vyview/install.sh --reset-data --data-dir '/usr/lib/live/mount/persistence/vyview'"}},
 	}
+	for _, spec := range []struct {
+		id, title, value, detail string
+		records                  []Record
+	}{
+		{"cpu", "CPU", "14%", "4 × Cortex-A72", []Record{row("cpu", "CPU utilization", "Healthy", "Example core utilization.", "", "14%", "4 × Cortex-A72")}},
+		{"memory", "Memory", "1.9 GiB used", "8 GiB total", []Record{row("memory", "Physical memory", "Healthy", "Example memory headroom.", "", "1.9 GiB used", "6.1 GiB available")}},
+		{"storage", "Storage", "41% used", "Root filesystem", []Record{row("emmc", "eMMC wear", "Healthy", "Example EXT_CSD wear indicator.", "", "0x03", "20–30% used")}},
+		{"os", "OS", "VyOS 1.5 rolling", "12 d 4 h uptime", []Record{row("boot", "Operating system", "Running", "Example active image.", "/logs", "VyOS 1.5 rolling", "12 d 4 h uptime")}},
+		{"thermals", "Thermals", "58 °C", "SoC temperature", []Record{row("thermal", "SoC temperature", "Measured", "Critical threshold is 95 °C.", "", "58 °C", "Fan 1,650 rpm")}},
+		{"offload", "Offload", "91.2% hardware", "FMan port packets", nil},
+	} {
+		path := "/system/" + spec.id
+		root := pages["/system"]
+		if len(root.Sections) == 0 {
+			root = Page{Title: "System", Description: "Router health at a glance.", Source: "System resource snapshots", Sections: []Section{
+				{ID: "overview", Title: "System", Root: true, Columns: []string{"Reading", "Detail"}},
+			}}
+		}
+		card := row(spec.id, spec.title, "Measured", spec.detail, path, spec.value, spec.detail)
+		switch spec.id {
+		case "cpu":
+			card.SummaryLabel, card.Status = "Load average", "Idle"
+			card.Values = []string{"0.40 / 0.32 / 0.21", "1 / 5 / 15 minutes"}
+		case "storage":
+			card.Status = ""
+			card.SummaryRows = []SummaryReading{
+				{Label: "nvme0n1:nvme0n1p3", Value: "9% full", Detail: "43.31 GiB used of 468.13 GiB · 31.20M of 31.24M inodes free"},
+				{Label: "nvme0n1:nvme0n1p4", Value: "7% full", Detail: "4.20 GiB used of 60.00 GiB"},
+			}
+		case "os":
+			card.Status = ""
+			card.SummaryRows = []SummaryReading{
+				{Label: "VyOS", Value: "2026.12.18-2236-rolling"}, {Label: "Kernel", Value: "6.18.68-vyos"}, {Label: "Uptime", Value: "12 d 4 h"},
+			}
+		case "thermals":
+			card.SummaryLabel, card.ThermalAveragesC = "Temp average", &[3]float64{58, 57, 56}
+			card.Values = []string{"", "1 / 5 / 15 minutes"}
+		}
+		root.Sections[0].Records = append(root.Sections[0].Records, card)
+		pages["/system"] = root
+		if spec.id == "offload" {
+			page := pages["/offload"]
+			page.Title = spec.title
+			pages[path] = page
+		} else {
+			page := Page{Title: spec.title, Description: "Example component details.", Source: "System resource snapshots", Sections: []Section{
+				{ID: "overview", Title: spec.title, Root: true, Columns: []string{"Reading", "Detail"}, Records: spec.records},
+			}}
+			if spec.id == "storage" {
+				page.Sections[0].Records = append([]Record{
+					row("disk-persistence", "/run/live/persistence", "Measured", "Example filesystem usage.", "", "41% used"),
+					row("disk-config", "/config", "Measured", "Example configuration volume.", "", "7% used"),
+					row("device-mmcblk0", "/dev/mmcblk0", "Measured", "Example eMMC device.", "", "32 GiB"),
+					row("partition-mmcblk0p1", "/dev/mmcblk0p1", "Measured", "Example boot partition.", "", "512 MiB"),
+					row("partition-mmcblk0p2", "/dev/mmcblk0p2", "Measured", "Example persistence partition.", "", "28 GiB"),
+					row("partition-mmcblk0p3", "/dev/mmcblk0p3", "Measured", "Example configuration partition.", "", "3.5 GiB"),
+					row("device-io-mmcblk0", "I/O · /dev/mmcblk0", "Measured", "Example block-device activity.", "", "1 MiB/s read", "40 KiB/s written"),
+					row("disk-backup", "/mnt/backup", "Warning", "Example backup volume nearing capacity.", "", "90% used"),
+				}, page.Sections[0].Records...)
+				page.StorageFiles = &StorageFiles{
+					Status: "Complete", Inspected: "12 entries inspected", Elapsed: "8 ms", CheckedAt: "18:00 UTC",
+					Note:  "Example allocated size in known locations.",
+					Files: []StorageFile{{Category: "VyOS images", Path: "/opt/vyatta/images/example.squashfs", Allocated: "1.0 GiB", FilesystemShare: "12.5%"}},
+				}
+			}
+			pages[path] = page
+		}
+	}
+	return pages
 }
 
 func inGroup(group string, r Record) Record {

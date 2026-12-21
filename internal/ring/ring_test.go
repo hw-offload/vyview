@@ -14,6 +14,29 @@ import (
 	"github.com/hw-offload/vyview/internal/system"
 )
 
+func TestThermalAveragesUseWindowedPeakSamplesAndMissingFlags(t *testing.T) {
+	store := NewStore(6)
+	now := time.Now()
+	record := func(age time.Duration, sensors ...system.ThermalSensor) {
+		store.Record(now.Add(-age), system.Snapshot{Thermals: sensors}, collect.InterfaceSnapshot{})
+	}
+	record(20*time.Minute, system.ThermalSensor{TempC: 100})
+	record(16*time.Minute, system.ThermalSensor{TempC: 100})
+	record(15*time.Minute, system.ThermalSensor{TempC: 20})
+	record(5*time.Minute, system.ThermalSensor{TempC: 10})
+	record(time.Minute, system.ThermalSensor{TempC: 2}, system.ThermalSensor{TempC: 6})
+	record(30 * time.Second)
+	record(0, system.ThermalSensor{TempC: 0})
+
+	if avg, ok := store.ThermalAverages(now); !ok || avg != [3]float64{3, 16.0 / 3, 9} {
+		t.Fatalf("thermal averages = %v, %v", avg, ok)
+	}
+	record(-time.Second)
+	if _, ok := store.ThermalAverages(now.Add(time.Second)); ok {
+		t.Fatal("historical averages remained visible after losing the current sensors")
+	}
+}
+
 func TestCurrentReadingsDisappearAndRequireFreshBaseline(t *testing.T) {
 	store := NewStore(10)
 	start := time.Now()
@@ -459,6 +482,97 @@ func TestTemperatureSeriesCarriesHottestSensorWarningPoint(t *testing.T) {
 	}
 	if col, _ := store.QueryColumnar("sys:power", "live"); len(col.Thresholds) != 0 {
 		t.Fatalf("power thresholds = %#v, want none", col.Thresholds)
+	}
+}
+
+func TestSystemActivityRatesUseCounterDeltas(t *testing.T) {
+	store := NewStore(10)
+	t0 := time.Now().UTC()
+	first := system.Snapshot{
+		Memory: &system.Memory{Activity: system.MemoryActivity{
+			SwapInPages: 10, SwapOutPages: 20, MajorFaults: 30, OOMKills: 1,
+			ReclaimScan: 40, ReclaimSteal: 35, HasCounters: true,
+			HasSwapIn: true, HasSwapOut: true, HasMajorFaults: true,
+			HasReclaimScan: true, HasReclaimSteal: true, HasOOMKills: true,
+		}},
+		Devices: []system.BlockDevice{{Name: "nvme0n1", Counters: system.DiskCounters{
+			Reads: 100, SectorsRead: 200, ReadMS: 30,
+			Writes: 50, SectorsWritten: 400, WriteMS: 40, IOMS: 70, HasCounters: true,
+		}}},
+		CPUs: []system.CPUStat{{Name: "cpu", User: 100, Idle: 900}},
+	}
+	second := system.Snapshot{
+		Memory: &system.Memory{Activity: system.MemoryActivity{
+			SwapInPages: 14, SwapOutPages: 26, MajorFaults: 36, OOMKills: 3,
+			ReclaimScan: 52, ReclaimSteal: 41, HasCounters: true,
+			HasSwapIn: true, HasSwapOut: true, HasMajorFaults: true,
+			HasReclaimScan: true, HasReclaimSteal: true, HasOOMKills: true,
+		}},
+		Devices: []system.BlockDevice{{Name: "nvme0n1", Counters: system.DiskCounters{
+			Reads: 104, SectorsRead: 220, ReadMS: 42,
+			Writes: 52, SectorsWritten: 430, WriteMS: 46, IOMS: 90, HasCounters: true,
+		}}},
+		CPUs: []system.CPUStat{{Name: "cpu", User: 120, Idle: 980}},
+	}
+	store.Record(t0, first, collect.InterfaceSnapshot{})
+	store.Record(t0.Add(2*time.Second), second, collect.InterfaceSnapshot{})
+
+	latest, ok := store.Latest()
+	if !ok {
+		t.Fatal("latest snapshot missing")
+	}
+	activity := latest.System.Memory.Activity
+	if !activity.HasRates || activity.SwapInPerSecond != 2 || activity.SwapOutPerSecond != 3 ||
+		activity.MajorFaultsPerSecond != 3 || activity.ReclaimScanPerSecond != 6 ||
+		activity.ReclaimStealPerSecond != 3 || !activity.HasOOMDelta || activity.OOMKillDelta != 2 {
+		t.Fatalf("memory rates = %+v", activity)
+	}
+	device := latest.System.Devices[0]
+	if !device.IO.HasRate || device.IO.ReadBytesPerSecond != 5120 || device.IO.WriteBytesPerSecond != 7680 ||
+		device.IO.AverageLatencyMS != 3 || device.IO.BusyPercent != 1 {
+		t.Fatalf("disk rates = %+v", device.IO)
+	}
+	if latest.System.CPUModes["User"] != 20 || latest.System.CPUModes["Idle"] != 80 {
+		t.Fatalf("CPU modes = %v", latest.System.CPUModes)
+	}
+	ioSeries, ok := store.QueryColumnar("sys:disk:nvme0n1", "live")
+	if !ok || ioSeries.Unit != "B/s" || len(ioSeries.Values) != 2 ||
+		len(ioSeries.Values[0]) != 1 || ioSeries.Values[0][0] != 5120 ||
+		ioSeries.Values[1][0] != 7680 {
+		t.Fatalf("disk I/O history = %+v (ok=%t)", ioSeries, ok)
+	}
+	busySeries, ok := store.QueryColumnar("sys:disk-busy:nvme0n1", "live")
+	if !ok || busySeries.Unit != "%" || len(busySeries.Values) != 1 || busySeries.Values[0][0] != 1 {
+		t.Fatalf("disk busy-time history = %+v (ok=%t)", busySeries, ok)
+	}
+}
+
+func TestMemoryUsedSeriesPreservesMeasuredZeroAndLatestTick(t *testing.T) {
+	store := NewStore(10)
+	t0 := time.Now().UTC()
+	store.Record(t0, system.Snapshot{Memory: &system.Memory{
+		TotalBytes: 100, AvailableBytes: 100,
+		Pressure: &system.Pressure{HasSome: true},
+	}}, collect.InterfaceSnapshot{})
+	store.Record(t0.Add(time.Second), system.Snapshot{Memory: &system.Memory{
+		TotalBytes: 100, AvailableBytes: 50,
+		Pressure: &system.Pressure{SomeAvg10: 1.25, HasSome: true},
+	}}, collect.InterfaceSnapshot{})
+
+	series, ok := store.QueryColumnar("sys:mem:used_pct", "live")
+	if !ok || series.Unit != "%" || series.Mode != "line" || len(series.Values) != 1 ||
+		len(series.Values[0]) != 2 || series.Values[0][0] != 0 || series.Values[0][1] != 50 {
+		t.Fatalf("memory history = %+v (ok=%t)", series, ok)
+	}
+	tick, ok := store.LatestTick()
+	values := tick.Metrics["sys:mem:used_pct"]
+	if !ok || len(values) != 1 || values[0] != 50 {
+		t.Fatalf("memory metric missing from live tick: %+v", tick)
+	}
+	pressure, ok := store.QueryColumnar("sys:mem:pressure_some", "live")
+	if !ok || pressure.Unit != "%" || len(pressure.Values) != 1 ||
+		len(pressure.Values[0]) != 2 || pressure.Values[0][0] != 0 || pressure.Values[0][1] != 1.25 {
+		t.Fatalf("memory pressure history = %+v (ok=%t)", pressure, ok)
 	}
 }
 

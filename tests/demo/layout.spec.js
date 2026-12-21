@@ -30,13 +30,56 @@ test('flat square surfaces and active indicators are consistent across views', a
   await expect(page.locator('.range a[aria-current]').first()).toHaveCSS('border-bottom-color', 'rgb(34, 211, 238)')
 
   await page.goto('/system?scoutTheme=light')
-  for (const selector of ['.rail .nav-open .section-views a', 'input[type="search"]', 'select', 'button', '.heatmap a', '.meter-grid li']) {
+  for (const selector of ['.rail .nav-open > a', '.system-component']) {
     await expect(page.locator(selector).first()).toHaveCSS('border-radius', '0px')
   }
-  await expect(page.locator('.rail .section-views a[aria-current]')).toHaveCSS('border-left-color', 'rgb(12, 107, 134)')
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'system', exact: true })).toHaveCSS('border-left-color', 'rgb(12, 107, 134)')
+  await page.goto('/system/cpu?scoutTheme=light')
+  await expect(page.locator('.heatmap a').first()).toHaveCSS('border-radius', '0px')
+  for (const selector of ['input[type="search"]', 'select', 'button']) {
+    await expect(page.getByRole('region', { name: 'CPU readings' }).locator(selector).first()).toHaveCSS('border-radius', '0px')
+  }
+  await page.goto('/system/memory?scoutTheme=light')
+  await expect(page.locator('.meter-grid li').first()).toHaveCSS('border-radius', '0px')
   await page.goto('/topology')
   await expect(page.locator('.map-root')).toHaveCSS('border-radius', '0px')
   await expect(page.locator('.network-map a').first()).toHaveCSS('border-radius', '0px')
   await page.goto('/clients?tab=paths')
   await expect(page.locator('.visual-grid a').first()).toHaveCSS('border-radius', '0px')
+})
+
+test('Storage packs uneven evidence cards and puts Largest files last', async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/system/storage')
+    const main = page.getByRole('main')
+    await expect(main.getByRole('heading', { name: 'Storage', level: 1, exact: true })).toBeVisible()
+    const readings = main.getByRole('region', { name: 'Storage readings' })
+    const files = main.getByRole('heading', { name: 'Largest files found' })
+    await expect(files).toBeVisible()
+    const [readingsBox, filesBox] = await Promise.all([
+      readings.boundingBox(), main.locator('section.storage-files').boundingBox(),
+    ])
+    expect(filesBox.y).toBeGreaterThanOrEqual(readingsBox.y + readingsBox.height)
+    expect(filesBox.width).toBeCloseTo(readingsBox.width, 0)
+
+    const cards = readings.getByRole('region')
+    await expect(cards).toHaveCount(5)
+    const columns = await cards.evaluateAll(elements => {
+      const byColumn = new Map()
+      for (const card of elements) {
+        const { x, y, bottom } = card.getBoundingClientRect()
+        if (!byColumn.has(x)) byColumn.set(x, [])
+        byColumn.get(x).push({ y, bottom })
+      }
+      return [...byColumn.values()]
+    })
+    expect(columns).toHaveLength(width === 1440 ? 2 : 1)
+    for (const column of columns) {
+      for (let i = 1; i < column.length; i++) {
+        expect(column[i].y - column[i - 1].bottom).toBeCloseTo(8, 0)
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
 })

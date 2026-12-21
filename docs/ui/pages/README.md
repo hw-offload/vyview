@@ -38,7 +38,7 @@ The [Information Architecture](../information-architecture.md#3-lens-and-tree-ma
 8. [Services](08-services.md) — Podman containers, control-socket health, Kea DHCP, PowerDNS, chrony/PTP, SSH, LLDP, DDNS, SNMP
 9. [QoS](09-qos.md) — Ingress & egress CAKE/FQ-CoDel shapers, all tins, ECN vs. drops, offload bypass, bufferbloat grade
 10. [Dataplane / Acceleration](10-dataplane.md) — Unified capability-detected acceleration tree (`ASK2`, `VPP`, `Flowtable`, `AF_XDP`, `CAAM`, `QAT`)
-11. [System](11-system.md) — CPU heatmap, PSI, available thermals, translated eMMC wear, boot images, `softnet_stat`, and self-health
+11. [System](11-system.md) — health overview and child pages for CPU, Memory, Storage, OS, Thermals, and Offload
 12. [Configuration](12-configuration.md) — Collapsible config tree, single `set` block, labelled addition/removal diff, audited commit history, CLI cheat sheets
 13. [Logs & Events](13-logs-events.md) — Severity-stacked histogram, severity/unit filter chips, journal tail, curated 30 d event timeline
 14. [Health & Alerts](14-health-alerts.md) — Engaged vs. past alerts, operational checks, and **Read-Only Security Check**
@@ -49,3 +49,4 @@ The [Information Architecture](../information-architecture.md#3-lens-and-tree-ma
 19. [AI Diagnostics](19-ai-diagnostics.md) — Transient provider credentials, discovered models, preset/custom prompts and optional minimized-context preview; advisory only
 20. [WAN](20-internet.md) — Reachability attribution (ISP / upstream / local), throughput and usage, outage history, public IP, speed tests, and WAN link state
 21. [Containers](21-containers.md) — Podman containers, router interface → network → container map, health and published ports; per-container overview, network, storage, security, config and logs
+22. [HW Offload](22-hw-offload.md) — FDO hardware share of packets, bytes and flows; engine, fallbacks, MURAM, punt policer, QMan/BMan, portals, softnet, CAAM, NIC features and kernel flowtable offload

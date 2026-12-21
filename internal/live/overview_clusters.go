@@ -154,11 +154,20 @@ func (p *Provider) wanIdentityInputs(in *clusterInputs) {
 }
 
 type diskUsage struct {
-	Path       string
-	Used, Size uint64
+	Path               string
+	Used, Size         uint64
+	FreeInodes, Inodes uint64
 }
 
 func (d diskUsage) pct() float64 { return 100 * float64(d.Used) / float64(d.Size) }
+
+func (d diskUsage) capacityDetail(count func(uint64) string) string {
+	detail := fmt.Sprintf("%s used of %s", formatBytes(d.Used), formatBytes(d.Size))
+	if d.Inodes > 0 && d.FreeInodes <= d.Inodes {
+		detail += fmt.Sprintf(" · %s of %s inodes free", count(d.FreeInodes), count(d.Inodes))
+	}
+	return detail
+}
 
 type counterSample struct {
 	total   uint64
@@ -284,7 +293,7 @@ func readDisks(paths []string) []diskUsage {
 		if st.Blocks > st.Bfree {
 			usedBlocks = st.Blocks - st.Bfree
 		}
-		out = append(out, diskUsage{Path: path, Size: st.Blocks * bs, Used: usedBlocks * bs})
+		out = append(out, diskUsage{Path: path, Size: st.Blocks * bs, Used: usedBlocks * bs, FreeInodes: st.Ffree, Inodes: st.Files})
 	}
 	return out
 }
@@ -1029,7 +1038,7 @@ func systemVitals(snap ring.Snapshot, disks []diskUsage) []demo.Vital {
 		v.Detail = strings.Join(parts, " · ")
 		out = append(out, v)
 	}
-	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
+	if m := snap.System.Memory; systemMemoryAvailable(snap) {
 		used := m.TotalBytes - m.AvailableBytes
 		pct := 100 * float64(used) / float64(m.TotalBytes)
 		v := demo.Vital{ID: demo.CardMemory, Title: "Memory", Icon: "icon-resources", Path: "/system",

@@ -22,9 +22,11 @@ func (*Provider) OpModeCatalog() opmode.Catalog {
 // probe. Pool utilization is not an individual lease listing.
 func (p *Provider) PalettePages(_ context.Context, rangeID string, _ string) []demo.Page {
 	snap, ok := p.store.Latest()
-	pages := []demo.Page{p.configPage()}
+	pages := []demo.Page{p.configPage(), p.systemStoragePage(snap)}
 	if ok {
-		pages = append(pages, p.interfacesPage(snap, true), p.systemPage(rangeID, snap, true))
+		osInfo, hasOSInfo := p.cachedOSInfo()
+		pages = append(pages, p.interfacesPage(snap, true), p.systemCPUPage(rangeID, snap),
+			systemMemoryPage(snap), systemOSPage(snap, osInfo, hasOSInfo), systemThermalsPage(snap))
 	}
 	p.cacheMu.Lock()
 	r, hasRoutes := p.routingCache, p.hasRoutingCache && time.Since(p.routingCachedAt) < 5*time.Second

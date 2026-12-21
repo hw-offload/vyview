@@ -113,6 +113,7 @@ type SplitMeter struct {
 type Page struct {
 	Path, Title, Description, Source string
 	Sections                         []Section
+	StorageFiles                     *StorageFiles
 	Series                           map[string]*Series
 	Meters                           map[string][]Meter
 	SplitMeters                      map[string]*SplitMeter
@@ -137,6 +138,15 @@ type Page struct {
 	LeasesTab                        string
 	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
 	LogSummary                       *LogSummary
+}
+
+type StorageFiles struct {
+	Status, Inspected, Elapsed, CheckedAt, Note, Empty string
+	Files                                              []StorageFile
+}
+
+type StorageFile struct {
+	Category, Path, Allocated, FilesystemShare string
 }
 
 // DataStore describes vyview.ring for Settings. The dashboard only shows
@@ -274,6 +284,9 @@ type SparkBar struct {
 type Record struct {
 	ID, Name, Status, Detail, Related string
 	Values                            []string
+	SummaryLabel                      string
+	SummaryRows                       []SummaryReading
+	ThermalAveragesC                  *[3]float64
 	Category                          string
 	Icon                              string
 	Spark                             []int
@@ -299,6 +312,8 @@ type Record struct {
 	UnderlayHref                      string
 	Addresses                         []InterfaceAddress
 }
+
+type SummaryReading struct{ Label, Value, Detail string }
 
 type bandwidthProvider struct {
 	Name, URL string
@@ -345,6 +360,7 @@ type NavSection struct {
 	Items             []NavItem
 	Subviews          []Tab
 	Landing           bool // Primary and showing the root's own content, so no subview is current
+	CollapsedLanding  bool // keep the root link accessible when its icon is a disclosure button
 }
 
 type CategoryItem struct {
@@ -415,7 +431,10 @@ var destinations = []Destination{
 	{"/clients", "Traffic & Clients", "icon-clients"}, {"/routing", "Routing", "icon-routing"}, {"/firewall", "Firewall", "icon-firewall"},
 	{"/conntrack", "conntrack", "icon-connections"}, {"/nat", "nat", "icon-nat"}, {"/vpn/wireguard", "WireGuard", "icon-vpn"}, {"/qos", "QoS", "icon-qos"},
 	{"/topology", "Topology", "icon-topology"}, {"/services", "Services", "icon-services"}, {ContainersPath, "Containers", "icon-container"}, {"/system", "System", "icon-system"},
-	{"/dataplane", "Dataplane", "icon-acceleration"}, {"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
+	{"/system/cpu", "CPU", "icon-resources"}, {"/system/memory", "Memory", "icon-resources"},
+	{"/system/storage", "Storage", "icon-storage"}, {"/system/os", "OS", "icon-system"},
+	{"/system/thermals", "Thermals", "icon-system"}, {"/system/offload", "Offload", "icon-acceleration"},
+	{"/config", "Configuration", "icon-configuration"}, {"/logs", "Logs & Events", "icon-logs"},
 	{"/internet", "WAN", "icon-internet"}, {"/diagnostics", "Diagnostics", "icon-diagnostics"}, {"/ai-diagnostics", "AI Diagnostics", "icon-health"},
 	{"/settings", "Settings", "icon-settings"},
 }
@@ -458,6 +477,7 @@ type InterfaceSectionView struct {
 }
 
 type PageView struct {
+	SystemFahrenheit bool
 	Shell
 	Page
 	ShowNetMap, MapTab             bool
@@ -473,6 +493,7 @@ type PageView struct {
 	Selected                       *Record
 	Related, Close                 string
 	Options                        []NavItem
+	ForwardingLinks                []NavItem
 	Chart                          *SeriesView
 	Heatmap                        *HeatmapView
 	Visual                         []VisualMark
@@ -499,8 +520,36 @@ type PageView struct {
 	ViewMode                       string
 	ViewModeLinks                  []NavItem
 	RecordGroups                   []RecordGroup
+	SystemGroups                   []RecordGroup
+	SystemDisks                    []NavItem
+	SystemEvidence                 bool
 	GroupSpan                      int // Name, Status and the section's columns
 	LogCards                       *LogCardsView
+}
+
+func (v PageView) CompactViews() []Tab {
+	if v.Path == "/system" || strings.HasPrefix(v.Path, "/system/") {
+		for _, entry := range v.Rail {
+			if entry.Title != "system" {
+				continue
+			}
+			var views []Tab
+			if v.Path != "/system" {
+				views = append(views, Tab{Title: "System overview", Href: entry.Href, Icon: entry.Icon})
+			}
+			for _, item := range entry.Items {
+				views = append(views, Tab{Title: item.Title, Href: item.Href, Icon: item.Icon, Current: item.Current && len(v.Tabs) == 0})
+				if item.Current {
+					views = append(views, v.Tabs...)
+				}
+			}
+			return views
+		}
+	}
+	if v.CurrentView == "" {
+		return nil
+	}
+	return v.Tabs
 }
 
 // LogCardsView is the /logs window switch and the source cards that toggle the journal filter.
@@ -591,6 +640,9 @@ func viewURLMode(live bool, path, scenario, rangeID string, pairs ...string) str
 func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 	scenario, rangeID, theme := shared.Scenario, shared.RangeID, shared.Theme
 	link := func(path string, pairs ...string) string {
+		if path == "/system/storage" && page.Path == path && query.Get("disk") != "" {
+			pairs = append([]string{"disk", query.Get("disk")}, pairs...)
+		}
 		if path == page.Path {
 			pairs = appendCLIScope(path, query, pairs)
 		}
@@ -601,6 +653,23 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			pairs = appendLogScope(pairs, page.LogSummary)
 		}
 		return viewURLMode(shared.Live, path, scenario, rangeID, append(pairs, "scoutTheme", theme)...)
+	}
+	evidenceLink := func(href string) (string, error) {
+		target, err := url.Parse(href)
+		if err != nil || target.IsAbs() || target.Host != "" || !strings.HasPrefix(target.Path, "/") {
+			return "", fmt.Errorf("invalid evidence link %q", href)
+		}
+		var pairs []string
+		for key, values := range target.Query() {
+			for _, value := range values {
+				pairs = append(pairs, key, value)
+			}
+		}
+		href = link(target.Path, pairs...)
+		if target.Fragment != "" {
+			href += "#" + url.PathEscape(target.Fragment)
+		}
+		return href, nil
 	}
 	v := PageView{Shell: shared, Page: page, TabID: query.Get("tab"),
 		Query: strings.TrimSpace(query.Get("q")), Sort: query.Get("sort"), SelectedID: query.Get("sel")}
@@ -616,7 +685,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.TabID = selectedTab.ID
 		v.addInterfaceSections(link)
 	} else {
-		if v.TabID == "" {
+		if v.TabID == "" || (page.Path == "/system" && v.TabID == "resources") {
 			v.TabID = selectedTab.ID
 		}
 		found := false
@@ -624,6 +693,9 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			if v.TabID == page.Sections[i].ID {
 				selectedTab, found = &page.Sections[i], true
 			}
+		}
+		if page.Path == "/system" {
+			v.CurrentView = "system"
 		}
 		if !found {
 			if !shared.Live {
@@ -678,20 +750,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		for _, record := range panel.Rows {
 			copy := record
 			if copy.Href != "" {
-				target, err := url.Parse(copy.Href)
-				if err != nil || target.IsAbs() || target.Host != "" || !strings.HasPrefix(target.Path, "/") {
-					return v, fmt.Errorf("invalid evidence link %q", copy.Href)
+				href, err := evidenceLink(copy.Href)
+				if err != nil {
+					return v, err
 				}
-				pairs := []string{}
-				for key, values := range target.Query() {
-					for _, value := range values {
-						pairs = append(pairs, key, value)
-					}
-				}
-				copy.Href = link(target.Path, pairs...)
-				if target.Fragment != "" {
-					copy.Href += "#" + url.PathEscape(target.Fragment)
-				}
+				copy.Href = href
 			}
 			pv.Rows = append(pv.Rows, copy)
 		}
@@ -771,7 +834,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			copy := record
 			v.Selected = &copy
 			if record.Related != "" {
-				v.Related = link(record.Related)
+				href, err := evidenceLink(record.Related)
+				if err != nil {
+					return v, err
+				}
+				v.Related = href
 			}
 		}
 		if record.matches(v.Query) && (types == "" || slices.Contains(v.SelectedCategories, record.Category)) &&
@@ -779,7 +846,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			(page.Path != "/firewall" || v.TabID != "rules" || v.ZoneFilter != "" || record.Category != "zone-policy") {
 			href := link(page.Path,
 				"tab", v.TabID, "q", v.Query, "sort", v.Sort, "types", types, "zone", v.ZoneFilter, "sel", record.ID) + "#details"
-			if (page.Path == "/interfaces" || page.Path == ContainersPath) && record.Related != "" {
+			if (page.Path == "/interfaces" || page.Path == ContainersPath || page.Path == "/system") && record.Related != "" {
 				href = link(record.Related)
 			}
 			underlayLink := ""
@@ -803,6 +870,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 		return 0
 	})
+	v.prepareSystemEvidence(query, link)
 	grouped := page.Path == "/interfaces" && v.ViewMode == "hierarchy" ||
 		page.Path != "/interfaces" && slices.ContainsFunc(v.Records, func(r RecordView) bool { return r.Group != "" })
 	if grouped {

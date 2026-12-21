@@ -28,6 +28,17 @@ type PreferenceStore interface {
 	SetUserPref(user, key string, value json.RawMessage) error
 }
 
+func temperatureFahrenheit(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var unit string
+	if err := json.Unmarshal(raw, &unit); err != nil || (unit != "c" && unit != "f") {
+		log.Print("preferences: invalid temperatureUnit; displaying Celsius")
+	}
+	return unit == "f"
+}
+
 // preferenceKeys validates each accepted key and returns its stored form.
 var preferenceKeys = map[string]func(json.RawMessage) (json.RawMessage, error){
 	"overview": func(raw json.RawMessage) (json.RawMessage, error) {

@@ -155,25 +155,6 @@ func enhancePage(p *Page, path, rangeID string) {
 				{"Suricata shunt", "/dataplane?tab=queues&sel=shunt", []string{"160", "1,024"}},
 			}},
 		}}
-	case "/system":
-		p.Summaries = map[string][]KPI{"resources": {
-			{"CPU", "14%", "4 × Cortex-A72", "ok"},
-			{"Memory", "1.9 / 8 GiB", "24% used", "ok"},
-			{"SoC temperature", "58 °C", "Critical 95 °C", "ok"},
-			{"eMMC life", "20–30%", "Example estimate", "ok"},
-			{"Uptime", "12 d 4 h", "Example boot", "ok"},
-		}}
-		p.Evidence = map[string][]EvidencePanel{"resources": {
-			{Title: "Storage and boot history", Source: "Example system snapshot", Columns: []string{"Reading", "Status"}, Rows: []EvidenceRow{
-				{"eMMC wear", "/system?tab=storage&sel=emmc", []string{"0x03 · 20–30% used", "Healthy"}},
-				{"Active boot image", "/system?tab=storage&sel=boot", []string{"VyOS 1.5 rolling", "Running"}},
-			}},
-			{Title: "Services", Source: "Example systemd snapshot", Columns: []string{"State", "Evidence"}, Rows: []EvidenceRow{
-				{"DHCP", "/services?sel=dhcp", []string{"Warning", "Pool 91% allocated"}},
-				{"DNS", "/services?sel=dns", []string{"Healthy", "2.4 ms median"}},
-				{"NTP", "/services?sel=ntp", []string{"Healthy", "0.5 ms offset"}},
-			}},
-		}}
 	case "/config":
 		p.Evidence = map[string][]EvidencePanel{"diff": {
 			{Title: "Revision comparison", Source: "Example redacted archive", Columns: []string{"Revision", "Summary"}, Rows: []EvidenceRow{

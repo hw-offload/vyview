@@ -36,7 +36,7 @@ func TestNativeNavigation(t *testing.T) {
 	}
 }
 
-func TestNavigationLabelsAreLowercaseAndConntrackNATAreSeparate(t *testing.T) {
+func TestSystemNavigationListsComponentPages(t *testing.T) {
 	s := shellWithMeta("/system", "system", "", "live", "", ShellMeta{
 		Live:         true,
 		RuntimeRoots: map[string]bool{"system": true},
@@ -63,8 +63,8 @@ func TestNavigationLabelsAreLowercaseAndConntrackNATAreSeparate(t *testing.T) {
 	for _, item := range system.Items {
 		titles = append(titles, item.Title)
 	}
-	if !slices.Contains(titles, "conntrack") || !slices.Contains(titles, "nat") {
-		t.Errorf("system views should list conntrack and nat separately: %v", titles)
+	if !slices.Equal(titles, []string{"cpu", "memory", "storage", "os", "thermals", "offload"}) {
+		t.Errorf("unexpected System component order: %v", titles)
 	}
 }
 

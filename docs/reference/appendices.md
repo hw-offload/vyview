@@ -26,8 +26,8 @@ The preview links WAN, Hosts, and Log to `/internet`, `/clients`, and `/logs`, r
 | `/topology` | Layered L2/L3 auto-drawn network map |
 | `/redundancy`, `/redundancy/{subview}` | Capability-detected failover hub (`vrrp`, `conntrack-sync`, `wan`, `mrp`) |
 | `/services`, `/services/{service}` | Podman containers (`containers`), DHCP, DNS, NTP/PTP, SSH, LLDP, mDNS, RA, DDNS, UPnP, SNMP |
-| `/acceleration`, `/acceleration/{group}/{module}` | Capability-detected Dataplane / Acceleration tree (`summary`, `forwarding/ask2\|vpp\|flowtable\|af_xdp`, `crypto/caam\|qat`, `other`) |
-| `/system`, `/system/{subview}` | Resources, thermals, Storage & images, processes, units, kernel/IRQs, self-health |
+| `/system` | Router health overview; `?tab=resources` remains a legacy link to this page. |
+| `/system/{cpu,memory,storage,os,thermals,offload}` | [System component pages](../ui/pages/11-system.md#component-pages); legacy `?tab=storage`, `/dataplane` and `/offload` remain compatible. |
 | `/config`, `/config/history` | Redacted config tree, `set` block, JSON, two-revision diff, commit history |
 | `/logs` | Journal and curated event views; retention depends on the available sources. |
 | `/diagnostics` | Step-by-step WAN connectivity chain & scheduled probe trends |

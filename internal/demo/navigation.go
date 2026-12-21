@@ -18,7 +18,7 @@ var lenses = []Destination{
 // These map existing operational views, not the inventory of configuration roots.
 var rootPages = map[string][]string{
 	"interfaces": {"/interfaces", "/vpn/wireguard", "/topology"},
-	"system":     {"/system", "/conntrack", "/nat", "/dataplane"},
+	"system":     {"/system", "/system/cpu", "/system/memory", "/system/storage", "/system/os", "/system/thermals", "/system/offload"},
 	"firewall":   {"/firewall"}, "protocols": {"/routing"}, "service": {"/services"}, "qos": {"/qos"},
 	"container": {ContainersPath},
 }
@@ -62,6 +62,9 @@ func resolveBranch(root *vyosconfig.Node, wanted string) (selected *vyosconfig.N
 func inferredNode(route string, root *vyosconfig.Node) string {
 	if strings.HasPrefix(route, ContainersPath+"/") {
 		return "container"
+	}
+	if route == "/conntrack" || route == "/dataplane" || route == "/offload" {
+		return "system"
 	}
 	if strings.HasPrefix(route, "/interfaces/") {
 		name := strings.TrimPrefix(route, "/interfaces/")
@@ -203,6 +206,11 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 			s.Rail = append(s.Rail, entry)
 			continue
 		}
+		if name == "system" && len(viewPaths) > 0 && viewPaths[0] == "/system" {
+			entry.Href, entry.Primary = views[0].Href, views[0].Current
+			entry.CollapsedLanding = true
+			entry.Items = views[1:]
+		}
 		// A root with a single view is that view; its sections hang directly off the root.
 		if len(views) == 1 {
 			entry.Href, entry.Items, entry.Primary = views[0].Href, nil, views[0].Current
@@ -221,7 +229,6 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 				s.Branches = append(s.Branches, item)
 			}
 			s.Views = views
-			entry.Items = s.Views
 		}
 		if len(views) > 0 {
 			s.Rail = append(s.Rail, entry)

@@ -42,6 +42,17 @@ func TestAIDiagnosticsPage(t *testing.T) {
 }
 
 func (testProvider) Page(_ context.Context, path, rangeID, scenario string) (Page, error) {
+	if path == "/system/storage" {
+		return Page{
+			Title:    "Storage",
+			Sections: []Section{{ID: "overview", Root: true}},
+			StorageFiles: &StorageFiles{
+				Status: "Partial results", Inspected: "12 entries inspected", Elapsed: "8 ms", CheckedAt: "2026-12-21T19:00:00Z",
+				Note:  "Known locations only.",
+				Files: []StorageFile{{Category: "VyOS images", Path: `image<&>.raw`, Allocated: "1.0 GiB", FilesystemShare: "12.5%"}},
+			},
+		}, nil
+	}
 	if path != "/system" {
 		return Page{}, ErrNotFound
 	}
@@ -49,6 +60,28 @@ func (testProvider) Page(_ context.Context, path, rangeID, scenario string) (Pag
 		{ID: "resources", Title: "Resources", Columns: []string{"Reading"},
 			Records: []Record{row("reading", "Sample", "OK", "Injected data", "", rangeID+" / "+scenario)}},
 	}}, nil
+}
+
+func TestStorageLargestFilesRenderReadOnlyEvidence(t *testing.T) {
+	handler, err := HandlerWithProvider(testProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system/storage", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Largest files found", "Partial results", "12 entries inspected",
+		"Share of filesystem used", "image&lt;&amp;&gt;.raw", "12.5%",
+		"Known locations only.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("storage file evidence missing %q", want)
+		}
+	}
+	if strings.Contains(body, `image<&>.raw`) {
+		t.Fatal("storage file path was not HTML-escaped")
+	}
 }
 
 func TestInjectedProviderAndRouteCoverage(t *testing.T) {
@@ -59,7 +92,7 @@ func TestInjectedProviderAndRouteCoverage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system?range=7d", nil))
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, "7d / </td>") || !strings.Contains(body, "injected-router") {
+	if rec.Code != http.StatusOK || !strings.Contains(body, "7d / ") || !strings.Contains(body, "injected-router") {
 		t.Fatalf("provider parameters or snapshot not reflected in response: %d", rec.Code)
 	}
 	if strings.Contains(body, `name="scenario"`) || strings.Contains(body, "Demo data") {
@@ -125,8 +158,9 @@ func TestHTTPDemo(t *testing.T) {
 		{"unavailable", "GET", "/?scenario=unavailable", http.StatusOK, "No current fixture sample is available."},
 		{"bad range", "GET", "/?range=unknown", http.StatusBadRequest, "unknown range"},
 		{"bad scenario", "GET", "/?scenario=unknown", http.StatusBadRequest, "unknown demo scenario"},
-		{"missing heatmap sample", "GET", "/system?sel=cpu&sample=core0-99", http.StatusNotFound, ""},
-		{"valid heatmap sample", "GET", "/system?sel=cpu&sample=core1-2", http.StatusOK, "Core 1, 20h ago: 81%"},
+		{"missing heatmap sample", "GET", "/system/cpu?sel=cpu&sample=core0-99", http.StatusNotFound, ""},
+		{"legacy heatmap sample", "GET", "/system?sel=cpu&sample=core1-2", http.StatusTemporaryRedirect, "/system/cpu?sample=core1-2"},
+		{"valid heatmap sample", "GET", "/system/cpu?sel=cpu&sample=core1-2", http.StatusOK, "Core 1, 20h ago: 81%"},
 		{"method rejected", "POST", "/", http.StatusMethodNotAllowed, ""},
 		{"missing page", "GET", "/missing", http.StatusNotFound, ""},
 		{"asset", "GET", "/assets/app.css", http.StatusOK, "--bg"},

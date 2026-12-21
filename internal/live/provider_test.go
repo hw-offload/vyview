@@ -284,7 +284,7 @@ func TestLiveHardwareSensors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/", "/interfaces", "/system", "/search", "/dataplane"} {
+	for _, path := range []string{"/", "/interfaces", "/system", "/system/cpu", "/system/thermals", "/search", "/dataplane"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil).WithContext(ctx))
 		want := http.StatusOK
@@ -294,13 +294,13 @@ func TestLiveHardwareSensors(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("GET %s: got %d, want %d", path, rec.Code, want)
 		}
-		if path == "/system" {
-			for metric, available := range map[string]bool{
-				"sys:cpu": snap.HasCPU, "sys:power": len(snap.System.PowerRails) > 0, "sys:temp": len(snap.System.Thermals) > 0,
-			} {
-				if strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`) != available {
-					t.Errorf("rendered %s availability does not match the host source", metric)
-				}
+		for metric, available := range map[string]bool{
+			"sys:cpu":   (path == "/system" || path == "/system/cpu") && snap.HasCPU,
+			"sys:power": path == "/system/thermals" && len(snap.System.PowerRails) > 0,
+			"sys:temp":  path == "/system/thermals" && len(snap.System.Thermals) > 0,
+		} {
+			if strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`) != available && strings.HasPrefix(path, "/system") {
+				t.Errorf("GET %s: rendered %s availability does not match the host source", path, metric)
 			}
 		}
 		t.Logf("GET %s status=%d", path, rec.Code)
@@ -330,7 +330,7 @@ func TestLiveSSEClearsLostSensorReadings(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/events?path=/system", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/events?path=/system/thermals", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestLiveSSEClearsLostSensorReadings(t *testing.T) {
 	if strings.Contains(after, `data-metric="sys:power"`) || strings.Contains(after, "Input") {
 		t.Fatal("unavailable power reading remained in the streamed view")
 	}
-	if !strings.Contains(rail, "Main navigation") || strings.Contains(rail, `href="/dataplane`) {
+	if !strings.Contains(rail, "Main navigation") || strings.Contains(rail, `href="/system/thermals`) {
 		t.Fatal("stream did not update capability-filtered navigation")
 	}
 }
@@ -409,7 +409,7 @@ func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
 			}
 		}
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system", nil))
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system/thermals", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("system: %d", rec.Code)
 		}
@@ -417,6 +417,12 @@ func TestLiveSensorVisibilityFollowsCurrentReadings(t *testing.T) {
 			shown := strings.Contains(rec.Body.String(), `data-metric="`+metric+`"`)
 			if shown != available {
 				t.Errorf("sample %d: chart %s visibility = %v, want %v", i, metric, shown, available)
+			}
+			meta := p.Meta(context.Background())
+			for _, path := range []string{"/system/memory", "/system/thermals"} {
+				if meta.HiddenPaths[path] == available {
+					t.Errorf("sample %d: unexpected navigation visibility for %s", i, path)
+				}
 			}
 			if _, found := p.QuerySeries(context.Background(), metric, "live"); found != available {
 				t.Errorf("sample %d: live series %s availability = %v, want %v", i, metric, found, available)
@@ -470,9 +476,123 @@ func TestLiveDataplaneOnlyShowsAvailableSources(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest("GET", "/search", nil))
-			shown := strings.Contains(rec.Body.String(), `href="/dataplane`)
+			shown := strings.Contains(rec.Body.String(), `href="/system/offload`)
 			if shown != (mode != "unsupported") {
 				t.Errorf("dataplane navigation visibility = %v", shown)
+			}
+		})
+	}
+}
+
+func TestSystemOffloadShowsCryptoWithoutProbe(t *testing.T) {
+	store := ring.NewStore(10)
+	store.Record(time.Now(), system.Snapshot{CryptoEngines: []system.CryptoEngine{
+		{Kind: system.CryptoSoftware, Drivers: 2},
+		{Kind: system.CryptoX86, Drivers: 3},
+		{Kind: system.CryptoCAAM, Drivers: 1},
+	}}, collect.InterfaceSnapshot{})
+	p := NewProvider(store)
+	p.ConfigRoot = fstest.MapFS{}
+	ctx := context.Background()
+	page, err := p.Page(ctx, "/system/offload", "live", "crypto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range page.Sections {
+		if s.ID != "crypto" {
+			continue
+		}
+		var got []string
+		for _, r := range s.Records {
+			if r.Status != "Registered" || !strings.Contains(r.Detail, "not measured") {
+				t.Errorf("registry record should not imply use: %+v", r)
+			}
+			got = append(got, r.Name)
+		}
+		want := []string{"Generic kernel crypto", "x86 AES-NI / VAES", "NXP SEC / CAAM"}
+		if !slices.Equal(got, want) {
+			t.Errorf("crypto engine names = %v, want %v", got, want)
+		}
+		return
+	}
+	t.Fatal("crypto tab missing")
+}
+
+func TestLiveOffloadPageSharesAndHidesEmptyTabs(t *testing.T) {
+	for _, mode := range []string{"unsupported", "hardware"} {
+		t.Run(mode, func(t *testing.T) {
+			store := ring.NewStore(10)
+			store.Record(time.Now(), system.Snapshot{Hostname: "ls1046a"}, collect.InterfaceSnapshot{})
+			p := NewProvider(store)
+			p.ConfigRoot = fstest.MapFS{}
+			p.Probe = probe.NewClient(filepath.Join(t.TempDir(), "missing.sock"))
+			p.hasDPCache, p.dpCachedAt = true, time.Now()
+			p.offCachedAt = time.Now()
+			if mode == "hardware" {
+				t0 := time.Unix(1_000, 0)
+				state := 0
+				p.offPrev = probe.OffloadSnapshot{CollectedAt: t0, PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1000, CPURxPackets: 1000}}}
+				p.offCache = probe.OffloadSnapshot{
+					CollectedAt: t0.Add(10 * time.Second), Family: "fdo",
+					Engine:    &probe.ASK2Info{DriverVersion: "1.0", NumFlows: 3, RevokeState: &state, MURAMTotal: 1000, MURAMFree: 250, Fallbacks: probe.ASK2Fallbacks{HWError: 2}},
+					PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1900, CPURxPackets: 1100}},
+				}
+				p.hasOffCache = true
+			}
+			page, err := p.Page(context.Background(), "/offload", "live", "")
+			if mode == "unsupported" {
+				if !errors.Is(err, demo.ErrNotFound) {
+					t.Fatalf("offload page without offload data should not render, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				tabs := map[string]demo.Section{}
+				for _, section := range page.Sections {
+					if len(section.Records) == 0 {
+						t.Errorf("empty tab %s exposed", section.ID)
+					}
+					tabs[section.ID] = section
+				}
+				for _, id := range []string{"summary", "engine", "ports", "fallbacks", "muram"} {
+					if _, ok := tabs[id]; !ok {
+						t.Errorf("tab %s missing", id)
+					}
+				}
+				for _, id := range []string{"flows", "crypto", "softnet", "queues", "kernel"} {
+					if _, ok := tabs[id]; ok {
+						t.Errorf("tab %s shown without data", id)
+					}
+				}
+				// 900 of the 1,000 packets in the last 10 s were forwarded in hardware.
+				if got := tabs["summary"].Records[0].Values[0]; got != "90.0%" {
+					t.Errorf("hardware packet share = %q, want 90.0%%", got)
+				}
+				if sm := page.SplitMeters["summary"]; sm == nil || sm.LeftPct != 90 {
+					t.Errorf("summary split meter = %+v", sm)
+				}
+				for _, r := range tabs["fallbacks"].Records {
+					if r.ID == "fb-hw-error" && r.Status != "Warning" {
+						t.Errorf("hardware error fallbacks status = %s", r.Status)
+					}
+				}
+			}
+			handler, err := demo.HandlerWithProvider(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", "/search", nil))
+			if shown := strings.Contains(rec.Body.String(), `href="/system/offload`); shown != (mode == "hardware") {
+				t.Errorf("offload navigation visibility = %v", shown)
+			}
+			if mode == "hardware" {
+				rec = httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system/offload", nil))
+				if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "Packets in hardware") || !strings.Contains(body, ">Measured<") {
+					t.Errorf("offload page render: status %d", rec.Code)
+				}
 			}
 		})
 	}
@@ -627,14 +747,22 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 			forbid: []string{"Fixture ·"},
 		},
 		{
-			path:   "/system",
-			want:   []string{"tmp431 #1 · remote", "54.5 °C", "USB Power Delivery", "10.80 W", "Per-core CPU utilization"},
+			path:   "/system/cpu",
+			want:   []string{"Per-core CPU utilization"},
 			forbid: []string{"Example core utilization"},
 		},
 		{
-			path:   "/system?tab=storage",
-			want:   []string{"mmcblk0", "20–30%", "VyOS 1.5-rolling"},
+			path: "/system/thermals",
+			want: []string{"tmp431 #1 · remote", "54.5 °C", "USB Power Delivery", "10.80 W"},
+		},
+		{
+			path:   "/system/storage",
+			want:   []string{"mmcblk0", "20–30%"},
 			forbid: []string{"Example EXT_CSD"},
+		},
+		{
+			path: "/system/os",
+			want: []string{"VyOS 1.5-rolling"},
 		},
 		{
 			path:   "/health",
@@ -662,6 +790,102 @@ func TestLiveProviderHTTPViews(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSystemComponentPagesExposeMeasuredHostVitals(t *testing.T) {
+	provider := NewProvider(ring.NewStore(10))
+	pressure := &system.Pressure{SomeAvg10: 1.25, SomeAvg60: 2.5, SomeAvg300: 3.75, HasSome: true}
+	memoryPressure := &system.Pressure{SomeAvg10: 0.25, HasSome: true}
+	critical := 100.0
+	snap := ring.Snapshot{
+		HasCPU: true,
+		System: system.Snapshot{
+			CPUModel: "Example CPU",
+			Load:     &[3]float64{1.0, 0.8, 0.5},
+			CPUInfo: system.CPUInfo{
+				Sockets: 1, PhysicalCores: 4, LogicalCPUs: 8,
+				CurrentFrequencyHz: 3_000_000_000, BaseFrequencyHz: 2_000_000_000,
+				MaxFrequencyHz: 3_800_000_000, FrequencyDriver: "intel_pstate",
+				Governor: "performance", PowerPreference: "balance_performance",
+				Threads: 120, ProcessCount: 30, HasThreads: true, HasProcessCount: true,
+				RunQueue: 2, Blocked: 1, HasRunQueue: true, HasBlocked: true,
+				Pressure: pressure, Caches: []system.CPUCache{{Level: "1", Type: "Data", Size: "32K"}},
+			},
+			CPUModes: map[string]float64{"User": 20, "Idle": 80},
+			Memory: &system.Memory{
+				TotalBytes: 8 << 30, AvailableBytes: 6 << 30, CacheBytes: 1 << 20,
+				AnonBytes: 2 << 20, CommittedBytes: 3 << 20, CommitLimit: 6 << 20,
+				SlabBytes: 300 << 10, Reclaimable: 100 << 10, Unreclaimable: 200 << 10,
+				HugePageBytes: 4 << 20, HugePageFree: 0, HasDetails: true,
+				ZramOriginal: 8 << 20, ZramCompressed: 3 << 20, ZramMemory: 4 << 20, ZramDevices: 1, HasZram: true,
+				KnownFields: map[string]bool{
+					"AnonPages:": true, "Cached:": true, "Committed_AS:": true, "CommitLimit:": true,
+					"Slab:": true, "SReclaimable:": true, "SUnreclaim:": true,
+					"HugePages_Total:": true, "HugePages_Free:": true, "Hugepagesize:": true,
+				},
+				HasSwap: true, SwapTotalBytes: 128 << 20, SwapFreeBytes: 128 << 20,
+				Pressure: memoryPressure,
+				Activity: system.MemoryActivity{OOMKills: 0, SwapInPages: 12, HasCounters: true, HasSwapIn: true, HasOOMKills: true},
+			},
+			Devices: []system.BlockDevice{{
+				Name: "nvme0n1", Model: "Example NVMe", SizeBytes: 1 << 30, HasSize: true,
+				HasRotational: true, Rotational: false, HasRO: true,
+				LogicalBlockBytes: 512, PhysicalBlockBytes: 4096,
+				Counters:   system.DiskCounters{SectorsRead: 200, SectorsWritten: 400, HasCounters: true},
+				IO:         system.DiskRates{ReadBytesPerSecond: 1024, WriteBytesPerSecond: 2048, BusyPercent: 5, AverageLatencyMS: 1.5, HasRate: true},
+				Partitions: []system.BlockPartition{{Name: "nvme0n1p1", Number: 1, SizeBytes: 1 << 29, HasSize: true}},
+			}},
+			Thermals:     []system.ThermalSensor{{Name: "CPU package", TempC: 50, CritC: &critical}},
+			ThermalZones: []system.ThermalZone{{Name: "cpu-zone", Trips: []system.ThermalTrip{{Type: "critical", Temp: 100}}}},
+			Cooling:      []system.CoolingDevice{{Type: "Fan", Current: 0, Maximum: 1, HasState: true}},
+			Throttle:     &system.CPUThrottle{PackageCount: 3, PackageTimeMS: 0, HasPackageCount: true, HasPackageTime: true},
+			PowerRails:   []system.PowerSensor{{Name: "Board input", Watts: 12.5}},
+		},
+	}
+
+	hasRecord := func(page demo.Page, id string) bool {
+		for _, section := range page.Sections {
+			for _, record := range section.Records {
+				if record.ID == id {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	cpu := provider.systemCPUPage("live", snap)
+	for _, id := range []string{"frequency", "topology", "load", "run-queue", "blocked-tasks", "tasks", "cpu-pressure", "mode-user", "base-frequency", "max-frequency", "cache-0"} {
+		if !hasRecord(cpu, id) {
+			t.Errorf("CPU page missing record %q", id)
+		}
+	}
+	memory := systemMemoryPage(snap)
+	for _, id := range []string{"memory", "cache-memory", "application-memory", "committed-memory", "hugepages", "hugepages-free", "zram-memory", "memory-pressure-some", "oom-kills", "swap-in-pages"} {
+		if !hasRecord(memory, id) {
+			t.Errorf("Memory page missing record %q", id)
+		}
+	}
+	if memory.Series["overview"] == nil {
+		t.Fatal("Memory page missing live utilization history")
+	}
+	if len(memory.ResourceCharts) != 1 || memory.ResourceCharts[0].Metric != "sys:mem:pressure_some" {
+		t.Fatal("Memory page missing source-backed PSI pressure history")
+	}
+	storage := provider.systemStoragePage(snap)
+	for _, id := range []string{"device-nvme0n1", "device-io-nvme0n1", "partition-nvme0n1p1"} {
+		if !hasRecord(storage, id) {
+			t.Errorf("Storage page missing record %q", id)
+		}
+	}
+	thermals := systemThermalsPage(snap)
+	for _, id := range []string{"thermal-0", "trip-0-0", "cooling-0", "throttle-counts", "throttle-time", "power-mode", "power-0"} {
+		if !hasRecord(thermals, id) {
+			t.Errorf("Thermals page missing record %q", id)
+		}
+	}
+	if !systemThermalsAvailable(snap) {
+		t.Fatal("Thermals page should be available when telemetry is present")
 	}
 }
 
@@ -703,6 +927,9 @@ func TestLiveSSEPatchStream(t *testing.T) {
 	body := rec.Body.String()
 	if strings.Count(body, "event: tick") < 2 || !strings.Contains(body, "event: patch") || !strings.Contains(body, "eth0") {
 		t.Fatalf("expected SSE patch + tick events containing eth0, got: %q", body[:min(len(body), 400)])
+	}
+	if !strings.Contains(body, `"hostname":"vyos-sse"`) || strings.Contains(body, `"breadcrumb":`) {
+		t.Fatal("expected SSE patch to send just the router name for the header")
 	}
 
 	// Verify /api/series and /api/export (CSV & JSON) including 30d/90d ranges.

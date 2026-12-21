@@ -424,16 +424,29 @@ func RunEthtoolStats(ctx context.Context, iface string) ([]byte, error) {
 	return runAllowlisted(ctx, EthtoolPath, []string{"-S", iface})
 }
 
-// RunYnlAsk executes strictly allowlisted read-only ASK2 Generic Netlink queries
-// (`get-info`, `get-muram`, `dump-flows`). Mutating operations are never permitted.
-func RunYnlAsk(ctx context.Context, op string) ([]byte, error) {
+// RunEthtoolFeatures executes read-only `ethtool -k <iface>` after strict interface name validation.
+func RunEthtoolFeatures(ctx context.Context, iface string) ([]byte, error) {
+	if !isSafeIfaceName(iface) {
+		return nil, fmt.Errorf("invalid interface name %q", iface)
+	}
+	return runAllowlisted(ctx, EthtoolPath, []string{"-k", iface})
+}
+
+// RunYnl executes a strictly allowlisted read-only Generic Netlink query against
+// the FMan offload family: `fdo`, or `ask` on images that predate its rename.
+// Mutating operations (flush-flows, flush-sas, set-policer, engage, disengage)
+// are never permitted.
+func RunYnl(ctx context.Context, family, op string) ([]byte, error) {
+	if family != "fdo" && family != "ask" {
+		return nil, fmt.Errorf("disallowed ynl family %q", family)
+	}
 	switch op {
 	case "get-info", "get-muram":
-		return runAllowlisted(ctx, YnlPath, []string{"--family", "ask", "--do", op, "--output-json"})
-	case "dump-flows":
-		return runAllowlisted(ctx, YnlPath, []string{"--family", "ask", "--dump", op, "--output-json"})
+		return runAllowlisted(ctx, YnlPath, []string{"--family", family, "--do", op, "--output-json"})
+	case "dump-flows", "dump-sas", "get-port-stats":
+		return runAllowlisted(ctx, YnlPath, []string{"--family", family, "--dump", op, "--output-json"})
 	default:
-		return nil, fmt.Errorf("disallowed ynl ask operation %q", op)
+		return nil, fmt.Errorf("disallowed ynl %s operation %q", family, op)
 	}
 }
 

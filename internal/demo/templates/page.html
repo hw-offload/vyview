@@ -5,14 +5,31 @@
   <div class="workspace">
     {{template "topbar" .Shell}}
     <main id="main" class="content">
-      <div class="page-heading">
+      <div class="page-heading{{if or (eq .Path `/system` `/system/offload`) .SystemEvidence}} system-heading{{end}}">
         <div>
           <h1>{{.Title}}</h1>
           <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}{{if .Driver}}
             · driver {{.Driver}}{{end}}{{if and .MAC (ne .MAC `n/a`)}} · MAC {{.MAC}}{{end}}</p>{{end}}
         </div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}} · {{.Source}}</span>
       </div>
-      {{if .CurrentView}}<details class="compact-views"><summary>View: {{.CurrentView}}</summary>{{template "section-views" .Tabs}}</details>{{end}}
+      {{with .CompactViews}}<details class="compact-views"><summary>View: {{or $.CurrentView $.Title}}</summary>{{template "section-views" .}}</details>{{end}}
+      {{if eq .Path `/system`}}
+      <section class="system-overview" aria-labelledby="system-components-title">
+        <div class="card-heading"><h2 id="system-components-title">Router components</h2>{{if .Records}}<span class="source">Open a component for evidence</span>{{end}}</div>
+        {{if .Records}}{{$fahrenheit := .SystemFahrenheit}}<ul class="kpi-grid system-components">{{range .Records}}
+          <li><a href="{{.Href}}" class="card kpi system-component status-{{.SystemTone}}" aria-label="{{.Name}}" aria-describedby="system-{{.ID}}-reading">
+            <span class="system-component-name">{{.Name}} <span aria-hidden="true">→</span></span>
+            <div id="system-{{.ID}}-reading">
+              {{with .SummaryRows}}<dl class="system-summary-rows">{{range .}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{with .Detail}}<dd class="system-summary-detail">{{.}}</dd>{{end}}</div>{{end}}</dl>
+              {{else}}{{if .SummaryLabel}}<span class="muted">{{.SummaryLabel}}</span>{{end}}
+                {{with .SystemTemperature $fahrenheit}}<p class="kpi-value">{{.}}</p>{{else}}{{with .Values}}{{with index . 0}}<p class="kpi-value">{{.}}</p>{{end}}{{end}}{{end}}
+                {{with .Values}}{{if gt (len .) 1}}{{with index . 1}}<span class="muted">{{.}}</span>{{end}}{{end}}{{end}}
+              {{end}}
+              {{if .Status}}<span class="status-label tone-{{.SystemTone}}">{{template "status-icon" .SystemTone}}{{.Status}}</span>{{end}}
+            </div>
+          </a></li>{{end}}</ul>{{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No component evidence is available.{{end}}</p>{{end}}
+      </section>
+      {{end}}
       {{if eq .Path `/config`}}{{if .MissingNode}}<p class="alert" role="status">That path is no longer available. Showing the nearest saved parent.</p>{{end}}
       {{if .Node}}<p><code>{{.Node}}</code> · <a href="{{.ParentURL}}">Up one level</a></p>{{end}}{{end}}
       {{if and (ne .Path `/settings`) .CLI.Note}}<details class="cli-reference">
@@ -144,7 +161,7 @@
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
             <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
-              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else if eq .Status `info`}}Measured{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{if and .SingleInterface .InterfaceDetail .InterfaceDetail.Metrics}}<section aria-label="Interface summary">
@@ -153,7 +170,7 @@
             <h3>{{.Name}}</h3>
             <p class="kpi-value">{{.Value}}</p>
             <p class="muted">{{.Detail}}</p><span class="status-label">{{template "status-icon" .Status}}{{if eq .Status
-              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else}}Unknown{{end}}</span>
+              `warning`}}Warning{{else if eq .Status `ok`}}Healthy{{else if eq .Status `critical`}}Critical{{else if eq .Status `info`}}Measured{{else}}Unknown{{end}}</span>
           </article>{{end}}</div>
       </section>{{end}}
       {{if not $bandwidthTab}}{{with .Chart}}
@@ -190,12 +207,13 @@
         {{end}}
       </section>
       {{end}}{{end}}
-      {{if and .ResourceCharts (eq .TabID `resources`)}}
+      {{if .ResourceCharts}}
+      {{with .SystemDisks}}<nav class="tabs disk-history-devices" aria-label="Disk history device">{{range .}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>{{end}}
       <div class="live-charts-grid">
         {{range $i, $chart := .ResourceCharts}}<section class="card analytics" aria-labelledby="resource-chart-title-{{$i}}">
           <div class="card-heading">
             <h2 id="resource-chart-title-{{$i}}">{{$chart.Title}}</h2>
-            <span class="source">Live</span>
+            <span class="source">{{$.RangeID}} · {{$chart.Unit}}</span>
           </div>
           <vy-chart id="resource-chart-{{$i}}" data-metric="{{$chart.Metric}}" data-range="{{$.RangeID}}" data-mode="{{$chart.Mode}}" data-unit="{{$chart.Unit}}" data-height="170"><div class="vy-chart-skeleton" aria-hidden="true"></div></vy-chart>
         </section>{{end}}
@@ -633,9 +651,37 @@
         {{with .SnapshotJSON}}<details><summary>Snapshot JSON (path to values)</summary><pre class="config-block"><code>{{.}}</code></pre></details>{{end}}
       </section>
       {{end}}
-      {{if not (or $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab .LeasesTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if .SystemEvidence}}
+      <section class="system-evidence" aria-labelledby="system-readings-title">
+        <h2 id="system-readings-title">{{.Title}} readings</h2>
+        {{if or .Records .Query}}<form class="filters" method="get" action="{{.Path}}">
+          {{template "state-inputs" .Shell}}
+          {{range .SystemDisks}}{{if .Current}}<input type="hidden" name="disk" value="{{.Title}}">{{end}}{{end}}
+          <label>Filter readings <input type="search" name="q" value="{{.Query}}" placeholder="Metric, reading, or status"></label>
+          <label>Sort <select name="sort">
+            <option value="">Default</option>
+            <option value="name"{{if eq .Sort `name`}} selected{{end}}>Name</option>
+            <option value="status"{{if eq .Sort `status`}} selected{{end}}>Status</option>
+          </select></label>
+          <button type="submit">Apply</button>
+        </form>{{end}}
+        <div class="system-evidence-grid{{if eq .Path `/system/storage`}} storage-evidence-grid{{end}}">{{range $i, $group := .SystemGroups}}
+          <section class="card system-table" aria-labelledby="system-group-{{$i}}">
+            <div class="card-heading"><h3 id="system-group-{{$i}}">{{$group.Name}}</h3><span class="source">{{len $group.Records}}</span></div>
+            <table>
+              <thead><tr><th scope="col">Metric</th><th scope="col">Reading</th></tr></thead>
+              <tbody>{{range $group.Records}}<tr>
+                <th scope="row"><a href="{{.Href}}">{{.Name}}</a>{{if or (eq .Status `Warning`) (eq .Status `Critical`)}}<span class="status-label tone-{{.SystemTone}}">{{template "status-icon" .SystemTone}}{{.Status}}</span>{{end}}</th>
+                <td>{{with .Values}}<strong class="mono">{{index . 0}}</strong>{{if gt (len .) 1}}<small>{{index . 1}}</small>{{end}}{{end}}</td>
+              </tr>{{end}}</tbody>
+            </table>
+          </section>
+        {{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No current readings match this view.{{end}}</p>{{end}}</div>
+      </section>
+      {{end}}
+      {{if not (or (eq .Path `/system`) .SystemEvidence $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab .LeasesTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
-          <h2 id="records-title">{{if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
+          <h2 id="records-title">{{if eq .Path `/system/offload`}}{{or .CurrentView (index .Sections 0).Title}}{{else if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else if .LogCards}}Journal entries{{else}}Records{{end}}</h2>
           <div class="iface-toolbar">
             {{if .ViewModeLinks}}<nav class="range" aria-label="Interface layout">{{range .ViewModeLinks}}<a
@@ -885,6 +931,24 @@
       </section>
       {{end}}
       {{end}}
+      {{with .ForwardingLinks}}<p>Related forwarding views: {{range $i, $link := .}}{{if $i}} · {{end}}<a href="{{$link.Href}}">{{$link.Title}}</a>{{end}}</p>{{end}}
+      {{with .StorageFiles}}<section class="card analytics storage-files" aria-labelledby="storage-files-title">
+        <div class="card-heading">
+          <h2 id="storage-files-title">Largest files found</h2>
+          <span class="source">{{.Status}} · {{.Inspected}} · {{.Elapsed}} · checked {{.CheckedAt}}</span>
+        </div>
+        <p class="muted">{{.Note}}</p>
+        {{if .Files}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="storage-files-title">
+          <table>
+            <thead>
+              <tr><th scope="col">Location</th><th scope="col">Category</th><th scope="col">Allocated</th><th scope="col">Share of filesystem used</th></tr>
+            </thead>
+            <tbody>{{range .Files}}<tr>
+              <th scope="row" class="mono">{{.Path}}</th><td>{{.Category}}</td><td class="mono">{{.Allocated}}</td><td class="mono">{{.FilesystemShare}}</td>
+            </tr>{{end}}</tbody>
+          </table>
+        </div>{{else}}<p class="empty">{{.Empty}}</p>{{end}}
+      </section>{{end}}
       <footer>{{.Shell.Footer}}</footer>
     </main>
   </div>

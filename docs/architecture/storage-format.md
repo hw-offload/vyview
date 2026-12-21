@@ -211,7 +211,7 @@ VyOS boots via a live-boot/OverlayFS architecture where the underlying physical 
 - **Optional passive shadow copy:** Operators can configure `--snapshot-path` (daily or on clean shutdown) to maintain a static, read-only backup copy for local redundancy or off-box export without touching the active `.ring` file.
 - **Schema upgrades (fresh file + read-only prior mount):** On a `format_version` bump, vyview creates a fresh `vyview.vN.ring` and mounts the previous ring file **read-only** for historical reads until it ages out — avoiding risky in-place migrations on flash.
 - **Preferences are not in the ring:** Per-user display preferences live in a separate `settings.json` beside the ring ([§8](#8-preferences-file-settingsjson)), so clearing history, replacing the ring file, or a `format_version` bump never resets them.
-- **Self-monitoring (`System › Storage & Images` and `Settings`):** Exposes real host write rate from `/proc/self/io` (`write_bytes`), **health of both Superblock A and Superblock B**, **torn-slot count**, **saved vs. expected nominal slots** per tier, configured storage target (VyOS persistence partition vs. USB `--data-path`), and kernel-sysfs eMMC `EXT_CSD` wear (`life_time` Type A/B + `pre_eol_info`).
+- **Self-monitoring ([System › Storage](../ui/pages/11-system.md#component-pages) and `Settings`):** Exposes real host write rate from `/proc/self/io` (`write_bytes`), **health of both Superblock A and Superblock B**, **torn-slot count**, **saved vs. expected nominal slots** per tier, configured storage target (VyOS persistence partition vs. USB `--data-path`), and kernel-sysfs eMMC `EXT_CSD` wear (`life_time` Type A/B + `pre_eol_info`).
 
 ---
 

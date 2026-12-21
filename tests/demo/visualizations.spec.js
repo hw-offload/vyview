@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
 
 test('a specific CPU heatmap sample can be opened and revisited', async ({ page }) => {
-  await page.goto('/system?scoutTheme=light')
+  await page.goto('/system/cpu?scoutTheme=light')
   const heatmap = page.getByRole('region', { name: 'Per-core CPU utilization heatmap' })
   await expect(heatmap.getByRole('row')).toHaveCount(5)
   await heatmap.getByRole('link', { name: 'Core 1, 20h ago: 81%' }).click()

@@ -22,10 +22,11 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | DHCP client lease (WAN) | `dhcp.py` (`show dhcp client leases`), `ifconfig/interface.py` | dhclient lease database | `/run/dhclient/dhclient_<if>.leases` (`isc_dhclient_dir`), world-readable; newest `lease {}` block holds `renew` (T1), `rebind`, `expire` in UTC | `os.ReadFile` + parse |
 | VRRP | `ifconfig/vrrp.py` | `kill -SIGRTMIN+2 <pid>` → keepalived writes `/tmp/keepalived.json`, wrapper reads then deletes it; pid in `/run/keepalived/keepalived.pid` | **Preferred:** keepalived D-Bus signals / notify FIFO `/run/keepalived/keepalived_notify_fifo` for state; VIP presence by netlink. If no passive source is available, report state as unavailable rather than asking the daemon to generate a dump. | `godbus`; FIFO reader; netlink |
 | Uptime/load | `uptime.py`, `vyos/utils/system.py` | `/proc/uptime`, `/proc/loadavg` | same | `os.ReadFile` |
-| CPU | `cpu.py`, `utils/cpu.py` | `/proc/cpuinfo`; `lscpu --extended -b --json` | `/proc/stat`, `/proc/cpuinfo`, `/sys/devices/system/cpu` | file parse |
-| Memory | `memory.py`, `utils/memory.py` | `/proc/meminfo` | same, plus `/proc/pressure/*` | file parse |
-| Storage | `storage.py`, `utils/disk.py` | `df -h --output=...` | `statfs(2)` + `/proc/self/mountinfo` | `golang.org/x/sys/unix` |
-| Sensors | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*`; fan speeds from `/run/fan-pid/floors` when the `fan-pid` service publishes it | file parse |
+| CPU | `cpu.py`, `utils/cpu.py` | `/proc/cpuinfo`; `lscpu --extended -b --json` | `/proc/stat`, `/proc/cpuinfo`, `/proc/loadavg`, `/proc/pressure/cpu`, `/sys/devices/system/cpu/{topology,cpufreq,cpuidle}` | file parse |
+| OS identity, installed versions and images | `vyos/version.py`, `show system image` | release metadata and image state | `/etc/os-release`, `/etc/debian_version`, `/var/lib/dpkg/status`, `/proc/cmdline`, `/usr/lib/live/mount/persistence/boot` | bounded on-demand `fs.ReadFile`/`fs.ReadDir`; dpkg installed stanzas only, cached for 15 minutes |
+| Memory | `memory.py`, `utils/memory.py` | `/proc/meminfo` | `/proc/meminfo`, `/proc/vmstat`, `/proc/pressure/memory`, `/sys/block/zram*/mm_stat` | file parse |
+| Storage | `storage.py`, `utils/disk.py` | `df -h --output=...` | `statfs(2)` + `/proc/self/mountinfo`, `/proc/diskstats`, `/sys/block/*`; bounded metadata-only walk of `/opt/vyatta/images`, `/var/log`, `/var/lib/containers/storage`, and `/var/lib/vyview` | `golang.org/x/sys/unix` statfs + descriptor-relative `openat`/`statx`; skip symlinks and nested mounts, cap the scan at 10,000 entries or 750 ms |
+| Sensors & thermal control | `show_sensors.py` | `sensors` CLI | `/sys/class/hwmon/*/{temp,fan,in,power}*`, `/sys/class/thermal/{thermal_zone*,cooling_device*}`, `/sys/devices/system/cpu/cpu0/thermal_throttle`; fan speeds from `/run/fan-pid/floors` when the `fan-pid` service publishes it | file parse |
 | Kernel modules | `kernel_modules.py` | `lsmod` / module data | `/proc/modules`, `/sys/module/*` | file parse |
 | Logged-in users | `show_users.py` | `/var/log/lastlog`, utmp | `/run/utmp` (binary), lastlog | struct decode |
 | Version/image | `vyos/version.py` | `/usr/share/vyos/version.json`; `uname -m` | same file; `unix.Uname` | `encoding/json` |
@@ -43,7 +44,10 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | SFP DOM | n/a | `ethtool -m` | ethtool netlink `ETHTOOL_MSG_MODULE_EEPROM_GET` | `mdlayher/ethtool` or raw genetlink |
 | PPP/PPPoE stats | `show_ppp_stats` | accel-ppp CLI | accel-ppp CLI TCP/unix socket (`accel-cmd` protocol) | verify; else exec |
 | Hardware accel (QAT/CAAM) | `show_acceleration.py` | `lspci`, QAT debugfs | `/sys/bus/pci/devices`, debugfs files; CAAM via debugfs | file parse |
-| ASK2 fe_flow, FMan, QMan | none (not in VyOS) | n/a | debugfs / genetlink | `mdlayher/genetlink`, file parse |
+| Registered kernel crypto drivers | — | Linux Crypto API registry | `/proc/crypto` (unprivileged slow host snapshot; recognized driver families, no workload attribution) | file parse |
+| FDO (formerly ASK2) flows, ports, MURAM, SAs | none (not in VyOS) | n/a | FDO generic netlink family `fdo` (legacy `ask`); `/sys/module/fdo/parameters`; debugfs `fman_pcd/0/fe_port` | exec allowlisted `ynl --output-json` (`get-info`, `get-muram`, `get-port-stats`, `dump-flows`, `dump-sas` only); native genetlink is the target |
+| DPAA FMan/QMan/BMan per port | none | `ethtool -S` | `/sys/class/net/<if>/fqids`, `bpids`; QMan/BMan portal lines in `/proc/interrupts` | exec allowlisted `ethtool -S`; file parse |
+| NIC offload features, softnet | none | `ethtool -k` | ethtool netlink `ETHTOOL_MSG_FEATURES_GET`; `/proc/net/softnet_stat` | exec allowlisted `ethtool -k`; file parse |
 
 ## Rules
 

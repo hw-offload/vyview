@@ -92,6 +92,10 @@ type Provider struct {
 	dpCache          probe.DataplaneSnapshot
 	dpCachedAt       time.Time
 	hasDPCache       bool
+	offCache         probe.OffloadSnapshot
+	offPrev          probe.OffloadSnapshot
+	offCachedAt      time.Time
+	hasOffCache      bool
 	modCache         map[string]cachedModule
 	poolConfig       string
 	poolCachedAt     time.Time
@@ -100,6 +104,12 @@ type Provider struct {
 	leasesConfig     string
 	leasesCachedAt   time.Time
 	leasesReading    *demo.HostLeases
+	osInfoCache      system.OSInfo
+	osInfoCachedAt   time.Time
+	hasOSInfoCache   bool
+	storageFiles     storageFileScan
+	storageFilesAt   time.Time
+	hasStorageFiles  bool
 }
 
 type cachedModule struct {
@@ -178,10 +188,28 @@ func sensorMetricAvailable(metric string, snap ring.Snapshot, hasSnap bool) bool
 	switch metric {
 	case "sys:cpu":
 		return hasSnap && snap.HasCPU
+	case "sys:mem:used_pct":
+		return hasSnap && systemMemoryAvailable(snap)
+	case "sys:mem:pressure_some":
+		return hasSnap && snap.System.Memory != nil && snap.System.Memory.Pressure != nil && snap.System.Memory.Pressure.HasSome
 	case "sys:power":
 		return hasSnap && len(snap.System.PowerRails) > 0
 	case "sys:temp":
 		return hasSnap && len(snap.System.Thermals) > 0
+	}
+	if strings.HasPrefix(metric, "sys:disk:") || strings.HasPrefix(metric, "sys:disk-busy:") {
+		name := strings.TrimPrefix(metric, "sys:disk:")
+		if strings.HasPrefix(metric, "sys:disk-busy:") {
+			name = strings.TrimPrefix(metric, "sys:disk-busy:")
+		}
+		if hasSnap {
+			for _, device := range snap.System.Devices {
+				if device.Name == name && device.Counters.HasCounters {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	if strings.HasPrefix(metric, "iface:") {
 		if metric == "iface:all" {
@@ -218,7 +246,15 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		host = snap.System.Hostname
 	}
 	dp := p.dataplanePage(ctx, snap, hasSnap)
-	hidden := map[string]bool{"/dataplane": len(dp.Sections) == 0}
+	offload := p.offloadAvailable(ctx, false)
+	hidden := map[string]bool{
+		"/dataplane": len(dp.Sections) == 0, "/offload": !offload,
+		"/system/cpu":      !snap.HasCPU && snap.System.Load == nil,
+		"/system/memory":   !systemMemoryAvailable(snap),
+		"/system/os":       !systemOSAvailable(snap),
+		"/system/thermals": !systemThermalsAvailable(snap),
+		"/system/offload":  !offload && len(dp.Sections) == 0 && len(snap.System.CryptoEngines) == 0,
+	}
 	_, conntrack := p.loadConntrackCached(ctx)
 	_, qos := p.loadQdiscsCached(ctx)
 	wg, wireguard := p.loadWGCached(ctx)
@@ -256,7 +292,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 		RuntimeRoots: map[string]bool{
 			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
 			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
-			"system":     hasSnap || !hidden["/dataplane"] || conntrack,
+			"system":     true,
 			"container":  podman && len(pod.Containers) > 0,
 		},
 		Live:        true,
@@ -751,7 +787,24 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 		name := strings.TrimPrefix(path, "/interfaces/")
 		return p.interfaceDetailPage(ctx, name, rangeID, snap, hasSnap)
 	case path == "/system":
-		return p.systemPage(rangeID, snap, hasSnap), nil
+		return p.systemOverview(ctx, snap, hasSnap), nil
+	case path == "/system/cpu":
+		return p.systemCPUPage(rangeID, snap), nil
+	case path == "/system/memory":
+		return systemMemoryPage(snap), nil
+	case path == "/system/storage":
+		page := p.systemStoragePage(snap)
+		if scan, ok := p.loadStorageFilesCached(ctx); ok {
+			page.StorageFiles = storageFilesView(scan)
+		}
+		return page, nil
+	case path == "/system/os":
+		info, available := p.loadOSInfoCached(ctx)
+		return systemOSPage(snap, info, available), nil
+	case path == "/system/thermals":
+		return systemThermalsPage(snap), nil
+	case path == "/system/offload":
+		return p.systemOffloadPage(ctx, snap, hasSnap)
 	case path == "/health":
 		return p.healthPage(snap, hasSnap), nil
 	case path == "/config":
@@ -802,6 +855,11 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 			return demo.Page{}, demo.ErrNotFound
 		}
 		return page, nil
+	case path == "/offload":
+		if !p.offloadAvailable(ctx, true) {
+			return demo.Page{}, demo.ErrNotFound
+		}
+		return p.offloadPage(ctx, snap, hasSnap, true), nil
 	case path == "/diagnostics":
 		return p.diagnosticsPage(rangeID, snap, hasSnap), nil
 	case path == "/internet":
@@ -1177,114 +1235,416 @@ func (p *Provider) interfaceDetailPage(ctx context.Context, name, rangeID string
 	return page, nil
 }
 
-func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) demo.Page {
-	page := demo.Page{
-		Path:        "/system",
-		Title:       "System",
-		Description: "Live CPU, memory, thermal, storage wear, and OS telemetry.",
-		Source:      "/proc & /sys",
+func systemComponentPage(path, title, description, source string) demo.Page {
+	return demo.Page{
+		Path: path, Title: title, Description: description, Source: source,
 		Sections: []demo.Section{
-			{ID: "resources", Title: "Resources", Columns: []string{"Reading", "Detail"}},
-			{ID: "storage", Title: "Storage & images", Columns: []string{"Reading", "Detail"}},
+			{ID: "overview", Title: title, Root: true, Columns: []string{"Reading", "Detail"}},
 		},
 	}
-	if !hasSnap {
-		return page
-	}
+}
 
-	var resRecords []demo.Record
-	var meters []demo.Meter
+func (p *Provider) systemCPUPage(rangeID string, snap ring.Snapshot) demo.Page {
+	page := systemComponentPage("/system/cpu", "CPU", "Utilization, scheduling pressure, frequency and per-core activity.", "/proc/stat, /proc/loadavg, /proc/pressure/cpu & sysfs")
+	sec := &page.Sections[0]
 
-	// CPU
-	cpuReading, cpuStatus := "Sampling…", "Unknown"
-	cpuDetail := snap.System.CPUModel
 	if snap.HasCPU {
 		cpuPct := int(math.Round(snap.CPUTotal))
-		cpuReading = fmt.Sprintf("%d%%", cpuPct)
-		cpuStatus = "Healthy"
+		cpuReading := fmt.Sprintf("%d%%", cpuPct)
+		cpuStatus := "Healthy"
 		if cpuPct >= 85 {
 			cpuStatus = "Warning"
 		}
-		if len(snap.CPUCores) > 0 {
-			parts := make([]string, len(snap.CPUCores))
-			for i, v := range snap.CPUCores {
-				parts[i] = fmt.Sprintf("C%d %d%%", i, int(math.Round(v)))
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "cpu", Name: "CPU utilization", Status: cpuStatus, Detail: snap.System.CPUModel,
+			Values: []string{cpuReading, snap.System.CPUModel},
+		})
+		if snap.System.CPUInfo.CurrentFrequencyHz > 0 {
+			detail := "Frequency reported by the cpufreq driver, not a guaranteed instantaneous clock."
+			if snap.System.CPUInfo.FrequencyDriver != "" {
+				detail += " Driver: " + snap.System.CPUInfo.FrequencyDriver + "."
 			}
-			if cpuDetail != "" {
-				cpuDetail += " · "
-			}
-			cpuDetail += strings.Join(parts, ", ")
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "frequency", Name: "Reported frequency", Status: "Measured", Detail: detail,
+				Values: []string{formatFrequency(snap.System.CPUInfo.CurrentFrequencyHz), snap.System.CPUInfo.FrequencyDriver},
+			})
 		}
-		meters = append(meters, demo.Meter{ID: "cpu", Label: "CPU utilization", Reading: cpuReading, Value: cpuPct, Capacity: 100})
+		for i, pct := range snap.CPUCores {
+			softirq := ""
+			if i < len(snap.CoreSoftIRQ) {
+				softirq = fmt.Sprintf("%.1f%% softirq", snap.CoreSoftIRQ[i])
+			}
+			sec.Records = append(sec.Records, demo.Record{
+				ID: fmt.Sprintf("core%d", i), Name: fmt.Sprintf("Core %d", i), Status: "Measured",
+				Values: []string{fmt.Sprintf("%.1f%%", pct), softirq},
+			})
+		}
 	}
-	if snap.System.Load != nil {
-		loadStr := fmt.Sprintf("load %.2f / %.2f / %.2f", snap.System.Load[0], snap.System.Load[1], snap.System.Load[2])
-		if cpuDetail != "" {
-			cpuDetail += " · " + loadStr
-		} else {
-			cpuDetail = loadStr
+	if snap.System.CPUInfo.LogicalCPUs > 0 {
+		info := fmt.Sprintf("%d logical CPUs", snap.System.CPUInfo.LogicalCPUs)
+		if snap.System.CPUInfo.Sockets > 0 && snap.System.CPUInfo.PhysicalCores > 0 {
+			info = fmt.Sprintf("%d socket(s) · %d physical cores · %d logical CPUs",
+				snap.System.CPUInfo.Sockets, snap.System.CPUInfo.PhysicalCores, snap.System.CPUInfo.LogicalCPUs)
 		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "topology", Name: "CPU topology", Status: "Measured", Detail: snap.System.CPUModel,
+			Values: []string{info, snap.System.CPUModel},
+		})
+	}
+	if load := snap.System.Load; load != nil {
+		detail := "1 / 5 / 15 minutes"
+		if snap.System.CPUInfo.LogicalCPUs > 0 {
+			detail += fmt.Sprintf(" · %.2f one-minute load per logical CPU", load[0]/float64(snap.System.CPUInfo.LogicalCPUs))
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "load", Name: "Load average", Status: "Measured",
+			Values: []string{fmt.Sprintf("%.2f / %.2f / %.2f", load[0], load[1], load[2]), detail},
+		})
+	}
+	info := snap.System.CPUInfo
+	if info.HasRunQueue {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "run-queue", Name: "Runnable tasks", Status: "Measured",
+			Detail: "Tasks runnable at the sampling instant; a single reading is not a saturation verdict.",
+			Values: []string{formatCount(info.RunQueue), "run queue"},
+		})
+	}
+	if info.HasBlocked {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "blocked-tasks", Name: "Blocked tasks", Status: "Measured",
+			Detail: "Tasks blocked in uninterruptible sleep at the sampling instant.",
+			Values: []string{formatCount(info.Blocked), "blocked"},
+		})
+	}
+	if info.HasThreads || info.HasProcessCount {
+		value := ""
+		if info.HasThreads {
+			value = formatCount(info.Threads) + " threads"
+		}
+		if info.HasProcessCount {
+			if value != "" {
+				value += " · "
+			}
+			value += formatCount(info.ProcessCount) + " processes"
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "tasks", Name: "Processes and threads", Status: "Measured",
+			Detail: "Counts only; no process names or per-process resource rankings are collected.",
+			Values: []string{value, "observed on this router"},
+		})
+	}
+	if info.Pressure != nil && info.Pressure.HasSome {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "cpu-pressure", Name: "CPU pressure", Status: "Measured",
+			Detail: "Share of time at least one task was stalled waiting for CPU (PSI some avg10).",
+			Values: []string{fmt.Sprintf("%.2f%%", info.Pressure.SomeAvg10), fmt.Sprintf("60s %.2f%% · 300s %.2f%%", info.Pressure.SomeAvg60, info.Pressure.SomeAvg300)},
+		})
+	}
+	for _, name := range []string{"User", "Nice", "System", "I/O wait", "IRQ", "SoftIRQ", "Steal", "Idle"} {
+		percent, exists := snap.System.CPUModes[name]
+		if !exists {
+			continue
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID:   "mode-" + strings.ToLower(strings.ReplaceAll(name, " ", "-")),
+			Name: name + " time", Status: "Measured",
+			Detail: "Share of aggregate CPU time in the interval between samples.",
+			Values: []string{fmt.Sprintf("%.1f%%", percent), "sample interval"},
+		})
+	}
+	if info.BaseFrequencyHz > 0 {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "base-frequency", Name: "Base frequency", Status: "Measured",
+			Values: []string{formatFrequency(info.BaseFrequencyHz), "reported by cpufreq"},
+		})
+	}
+	if info.MaxFrequencyHz > 0 {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "max-frequency", Name: "Maximum frequency", Status: "Measured",
+			Values: []string{formatFrequency(info.MaxFrequencyHz), "cpufreq policy maximum"},
+		})
+	}
+	if info.FrequencyDriver != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "frequency-driver", Name: "Frequency driver", Status: "Measured",
+			Values: []string{info.FrequencyDriver, info.Governor},
+		})
+	}
+	if info.PowerPreference != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "power-preference", Name: "Power preference", Status: "Measured",
+			Values: []string{info.PowerPreference, info.Governor},
+		})
+	}
+	if info.Virtualization != "" || info.IsVirtualMachine {
+		value := "Virtualization extensions: " + info.Virtualization
+		if info.IsVirtualMachine {
+			value += " · hypervisor detected"
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "virtualization", Name: "Virtualization", Status: "Measured",
+			Values: []string{value, "from CPU feature flags"},
+		})
+	}
+	for i, cache := range info.Caches {
+		detail := "CPU 0 cache"
+		if cache.SharedCPUs != "" {
+			detail += " · shared CPUs " + cache.SharedCPUs
+		}
+		sec.Records = append(sec.Records, demo.Record{
+			ID: fmt.Sprintf("cache-%d", i), Name: fmt.Sprintf("L%s %s cache", cache.Level, cache.Type), Status: "Measured",
+			Values: []string{cache.Size, detail},
+		})
 	}
 	if snap.HasCPU {
-		resRecords = append(resRecords, demo.Record{
-			ID: "cpu", Name: "CPU", Status: cpuStatus, Detail: cpuDetail, Values: []string{cpuReading, cpuDetail},
-		})
-	}
-
-	// Memory
-	if m := snap.System.Memory; m != nil && m.TotalBytes > 0 {
-		used := m.TotalBytes - m.AvailableBytes
-		pct := int(math.Round(100.0 * float64(used) / float64(m.TotalBytes)))
-		st := "Healthy"
-		if pct >= 85 {
-			st = "Warning"
+		labels, total, cores := p.store.CPUSeriesRange(rangeID, 7)
+		page.Series = map[string]*demo.Series{
+			"overview": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total, Metric: "sys:cpu", Mode: "line"},
 		}
-		readStr := fmt.Sprintf("%s (%d%%)", formatGiB(used), pct)
-		detStr := fmt.Sprintf("%s total · %s available", formatGiB(m.TotalBytes), formatGiB(m.AvailableBytes))
-		resRecords = append(resRecords, demo.Record{
-			ID: "memory", Name: "Memory", Status: st, Detail: detStr, Values: []string{readStr, detStr},
-		})
-		meters = append(meters, demo.Meter{ID: "memory", Label: "Memory used", Reading: fmt.Sprintf("%d%%", pct), Value: pct, Capacity: 100})
+		if len(total) >= 2 && len(cores) > 0 {
+			rows := make([]demo.HeatmapRow, len(cores))
+			for i, c := range cores {
+				id := fmt.Sprintf("core%d", i)
+				rows[i] = demo.HeatmapRow{ID: id, RecordID: id, Label: fmt.Sprintf("Core %d", i), Samples: c}
+			}
+			page.Heatmaps = map[string]*demo.Heatmap{
+				"overview": {Title: "Per-core CPU utilization", Unit: "%", Capacity: 100, Buckets: labels, Rows: rows},
+			}
+		}
 	}
+	return page
+}
 
-	// Thermals
+func systemMemoryAvailable(snap ring.Snapshot) bool {
+	m := snap.System.Memory
+	return m != nil && m.TotalBytes > 0 && m.AvailableBytes <= m.TotalBytes
+}
+
+func systemMemoryPage(snap ring.Snapshot) demo.Page {
+	page := systemComponentPage("/system/memory", "Memory", "Available headroom, kernel memory composition, pressure and swap activity.", "/proc/meminfo, /proc/vmstat & /proc/pressure/memory")
+	if !systemMemoryAvailable(snap) {
+		return page
+	}
+	m := snap.System.Memory
+	used := m.TotalBytes - m.AvailableBytes
+	pct := int(math.Round(100 * float64(used) / float64(m.TotalBytes)))
+	detail := fmt.Sprintf("%s available of %s total", formatGiB(m.AvailableBytes), formatGiB(m.TotalBytes))
+	page.Sections[0].Records = []demo.Record{{
+		ID: "memory", Name: "Physical memory", Status: "Measured", Detail: detail,
+		Values: []string{fmt.Sprintf("%s used (%d%%)", formatGiB(used), pct), detail},
+	}}
+	page.Meters = map[string][]demo.Meter{"overview": {
+		{ID: "memory", Label: "Memory used", Reading: fmt.Sprintf("%d%%", pct), Value: pct, Capacity: 100},
+	}}
+	if m.HasSwap && m.SwapFreeBytes <= m.SwapTotalBytes {
+		page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+			ID: "swap", Name: "Swap", Status: "Measured",
+			Values: []string{formatBytes(m.SwapTotalBytes-m.SwapFreeBytes) + " used", formatBytes(m.SwapFreeBytes) + " available · " + formatBytes(m.SwapTotalBytes) + " total"},
+		})
+	}
+	if m.HasDetails {
+		addBytes := func(id, name, detail, field string, value uint64) {
+			if !m.KnownFields[field] {
+				return
+			}
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: id, Name: name, Status: "Measured", Detail: detail,
+				Values: []string{formatBytes(value), detail},
+			})
+		}
+		addBytes("application-memory", "Anonymous memory", "Resident anonymous pages; a kernel-level proxy for application memory, not a process breakdown.", "AnonPages:", m.AnonBytes)
+		if m.KnownFields["Cached:"] || m.KnownFields["Buffers:"] {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "cache-memory", Name: "Cache and buffers", Status: "Measured",
+				Detail: "Cached file pages plus block-device buffers.",
+				Values: []string{formatBytes(m.CacheBytes), "reported by /proc/meminfo"},
+			})
+		}
+		addBytes("committed-memory", "Committed", "Virtual memory promised to processes; not the same as resident RAM.", "Committed_AS:", m.CommittedBytes)
+		addBytes("commit-limit", "Commit limit", "Kernel commit accounting limit.", "CommitLimit:", m.CommitLimit)
+		addBytes("slab-memory", "Slab", "Kernel object cache.", "Slab:", m.SlabBytes)
+		addBytes("reclaimable-slab", "Reclaimable slab", "Kernel slab memory that can be reclaimed.", "SReclaimable:", m.Reclaimable)
+		addBytes("unreclaimable-slab", "Unreclaimable slab", "Kernel slab memory not currently reclaimable.", "SUnreclaim:", m.Unreclaimable)
+		addBytes("page-tables", "Page tables", "Kernel memory used to map virtual memory.", "PageTables:", m.PageTables)
+		addBytes("kernel-stack", "Kernel stacks", "Kernel stack memory across tasks.", "KernelStack:", m.KernelStack)
+		addBytes("percpu-memory", "Per-CPU memory", "Kernel per-CPU allocations.", "Percpu:", m.Percpu)
+		if m.KnownFields["Unevictable:"] || m.KnownFields["Mlocked:"] {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "locked-memory", Name: "Unevictable and locked", Status: "Measured",
+				Detail: "Unevictable pages plus explicitly locked pages.",
+				Values: []string{formatBytes(m.LockedBytes), "reported by /proc/meminfo"},
+			})
+		}
+		if m.KnownFields["HugePages_Total:"] && m.KnownFields["Hugepagesize:"] {
+			addBytes("hugepages", "Reserved huge pages", "Huge-page pool size; this memory is not part of ordinary MemAvailable.", "Hugepagesize:", m.HugePageBytes)
+		}
+		if m.KnownFields["HugePages_Free:"] && m.KnownFields["Hugepagesize:"] {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "hugepages-free", Name: "Free huge pages", Status: "Measured",
+				Detail: "Unused pages in the reserved huge-page pool.",
+				Values: []string{formatBytes(m.HugePageFree), "of " + formatBytes(m.HugePageBytes)},
+			})
+		}
+		if m.HasZram {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "zram-memory", Name: "Compressed memory (zram)", Status: "Measured",
+				Detail: fmt.Sprintf("Original %s · compressed %s · physical memory used %s across %d zram device(s).",
+					formatBytes(m.ZramOriginal), formatBytes(m.ZramCompressed), formatBytes(m.ZramMemory), m.ZramDevices),
+				Values: []string{formatBytes(m.ZramCompressed), "compressed swap data"},
+			})
+		}
+		if m.CorruptedBytes > 0 {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "hardware-corrupted", Name: "Hardware-corrupted memory", Status: "Warning",
+				Detail: "Memory reported by the kernel as hardware-corrupted.",
+				Values: []string{formatBytes(m.CorruptedBytes), "reported by /proc/meminfo"},
+			})
+		}
+	}
+	if m.Pressure != nil {
+		if m.Pressure.HasSome {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "memory-pressure-some", Name: "Memory pressure · some", Status: "Measured",
+				Detail: "Share of time at least one task stalled waiting for memory.",
+				Values: []string{fmt.Sprintf("%.2f%% avg10", m.Pressure.SomeAvg10), fmt.Sprintf("60s %.2f%% · 300s %.2f%%", m.Pressure.SomeAvg60, m.Pressure.SomeAvg300)},
+			})
+		}
+		if m.Pressure.HasFull {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "memory-pressure-full", Name: "Memory pressure · full", Status: "Measured",
+				Detail: "Share of time all non-idle tasks were simultaneously stalled for memory.",
+				Values: []string{fmt.Sprintf("%.2f%% avg10", m.Pressure.FullAvg10), fmt.Sprintf("60s %.2f%% · 300s %.2f%%", m.Pressure.FullAvg60, m.Pressure.FullAvg300)},
+			})
+		}
+	}
+	a := m.Activity
+	if a.HasCounters {
+		if a.HasOOMKills {
+			status, detail := "Measured", "Cumulative kernel OOM-killer events since boot."
+			if a.HasOOMDelta {
+				detail = fmt.Sprintf("%d new event(s) during the latest sampling interval; %s total since boot.",
+					a.OOMKillDelta, formatCount(a.OOMKills))
+				if a.OOMKillDelta > 0 {
+					status = "Warning"
+				}
+			}
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "oom-kills", Name: "OOM kills since boot", Status: status,
+				Detail: detail,
+				Values: []string{formatCount(a.OOMKills), "since boot"},
+			})
+		}
+		if m.HasSwap {
+			if a.HasSwapIn {
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID: "swap-in-pages", Name: "Swap-in pages", Status: "Measured",
+					Detail: "Cumulative /proc/vmstat pswpin counter.",
+					Values: []string{formatCount(a.SwapInPages), "pages since boot"},
+				})
+			}
+			if a.HasSwapOut {
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID: "swap-out-pages", Name: "Swap-out pages", Status: "Measured",
+					Detail: "Cumulative /proc/vmstat pswpout counter.",
+					Values: []string{formatCount(a.SwapOutPages), "pages since boot"},
+				})
+			}
+		}
+		if a.HasMajorFaults {
+			page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+				ID: "major-faults", Name: "Major page faults", Status: "Measured",
+				Detail: "Cumulative /proc/vmstat pgmajfault counter.",
+				Values: []string{formatCount(a.MajorFaults), "since boot"},
+			})
+		}
+		if a.HasRates {
+			if m.HasSwap && (a.HasSwapInRate || a.HasSwapOutRate) {
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID: "swap-activity", Name: "Swap activity", Status: "Measured",
+					Detail: "Rates from counter deltas between collection samples.",
+					Values: []string{optionalRate(a.SwapInPerSecond, a.HasSwapInRate) + " in · " + optionalRate(a.SwapOutPerSecond, a.HasSwapOutRate) + " out pages/s", "sample interval"},
+				})
+			}
+			if a.HasMajorFaultsRate {
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID: "fault-rate", Name: "Major faults", Status: "Measured",
+					Detail: "Rate from counter deltas between collection samples.",
+					Values: []string{fmt.Sprintf("%.2f /s", a.MajorFaultsPerSecond), "sample interval"},
+				})
+			}
+			if a.HasReclaimScanRate || a.HasReclaimStealRate {
+				page.Sections[0].Records = append(page.Sections[0].Records, demo.Record{
+					ID: "reclaim-rate", Name: "Direct reclaim", Status: "Measured",
+					Detail: "Direct-scan and reclaimed-page rates from /proc/vmstat.",
+					Values: []string{optionalRate(a.ReclaimScanPerSecond, a.HasReclaimScanRate) + " scanned · " +
+						optionalRate(a.ReclaimStealPerSecond, a.HasReclaimStealRate) + " reclaimed pages/s", "sample interval"},
+				})
+			}
+		}
+	}
+	page.Series = map[string]*demo.Series{
+		"overview": {Title: "Memory used", Unit: "%", Max: 100, Metric: "sys:mem:used_pct", Mode: "line"},
+	}
+	if m.Pressure != nil && m.Pressure.HasSome {
+		page.ResourceCharts = append(page.ResourceCharts, demo.Series{
+			Title: "Memory pressure · some avg10", Unit: "%", Metric: "sys:mem:pressure_some", Mode: "line",
+		})
+	}
+	return page
+}
+
+func systemThermalsAvailable(snap ring.Snapshot) bool {
+	return len(snap.System.Thermals)+len(snap.System.Fans)+len(snap.System.PowerRails)+
+		len(snap.System.ThermalZones)+len(snap.System.Cooling)+len(snap.System.CPUInfo.IdleStates) > 0 ||
+		snap.System.Throttle != nil || snap.System.CPUInfo.Governor != "" || snap.System.CPUInfo.PowerPreference != ""
+}
+
+func thermalStatus(sensor system.ThermalSensor) string {
+	switch {
+	case sensor.CritC != nil && sensor.TempC >= *sensor.CritC:
+		return "Critical"
+	case sensor.MaxC != nil && sensor.TempC >= *sensor.MaxC:
+		return "Warning"
+	default:
+		return "Measured"
+	}
+}
+
+func systemThermalsPage(snap ring.Snapshot) demo.Page {
+	page := systemComponentPage("/system/thermals", "Thermals", "Reported temperatures, device limits, cooling state and available power telemetry.", "hwmon, thermal sysfs, cpufreq & cpuidle")
+	var resRecords []demo.Record
 	for i, th := range snap.System.Thermals {
-		st := "Healthy"
-		det := "hwmon / thermal sensor"
+		details := []string{"hwmon / thermal sensor"}
 		if th.CritC != nil {
-			det = fmt.Sprintf("critical %.0f °C", *th.CritC)
-			if th.TempC >= *th.CritC-10 {
-				st = "Warning"
-			}
-		} else if th.MaxC != nil {
-			det = fmt.Sprintf("max %.0f °C", *th.MaxC)
-			if th.TempC >= *th.MaxC {
-				st = "Warning"
-			}
-		} else if th.TempC >= 80 {
-			st = "Warning"
+			details = append(details, fmt.Sprintf("critical %.0f °C", *th.CritC))
 		}
+		if th.MaxC != nil {
+			details = append(details, fmt.Sprintf("max %.0f °C", *th.MaxC))
+		}
+		limit, label := nearestThermalLimit(th)
+		if limit != nil {
+			details = append(details, fmt.Sprintf("%.1f °C headroom to %s", max(0, *limit-th.TempC), label))
+		}
+		det := strings.Join(details, " · ")
 		resRecords = append(resRecords, demo.Record{
 			ID:     fmt.Sprintf("thermal-%d", i),
 			Name:   "Thermal · " + th.Name,
-			Status: st,
+			Status: thermalStatus(th),
 			Detail: det,
 			Values: []string{fmt.Sprintf("%.1f °C", th.TempC), det},
 		})
 	}
 
-	// Fans
 	for i, fan := range snap.System.Fans {
 		resRecords = append(resRecords, demo.Record{
 			ID:     fmt.Sprintf("fan-%d", i),
 			Name:   "Fan · " + fan.Name,
-			Status: "Healthy",
+			Status: "Measured",
 			Detail: "Tachometer reading from hwmon.",
-			Values: []string{fmt.Sprintf("%d rpm", fan.RPM), "Active"},
+			Values: []string{fmt.Sprintf("%d rpm", fan.RPM), "Tachometer"},
 		})
 	}
 
-	// Power rails (e.g. INA234 USB-PD & board PSUs on Mono Gateway)
 	for i, rail := range snap.System.PowerRails {
 		det := "Board power rail (hwmon)"
 		if rail.HasVolts {
@@ -1296,62 +1656,102 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 		resRecords = append(resRecords, demo.Record{
 			ID:     fmt.Sprintf("power-%d", i),
 			Name:   "Power · " + rail.Name,
-			Status: "Healthy",
+			Status: "Measured",
 			Detail: det,
 			Values: []string{fmt.Sprintf("%.2f W", rail.Watts), det},
 		})
 	}
 
-	// Conntrack
-	if ct := snap.System.Conntrack; ct != nil && ct.Max > 0 {
-		pct := 100.0 * float64(ct.Count) / float64(ct.Max)
-		st := "Healthy"
-		if pct >= 80 {
-			st = "Warning"
+	for i, zone := range snap.System.ThermalZones {
+		for j, trip := range zone.Trips {
+			resRecords = append(resRecords, demo.Record{
+				ID: fmt.Sprintf("trip-%d-%d", i, j), Name: "Thermal trip · " + zone.Name,
+				Status: "Measured", Detail: "Kernel thermal-zone trip point; policy and cooling response are platform-defined.",
+				Values: []string{fmt.Sprintf("%s · %.1f °C", trip.Type, trip.Temp), "reported trip point"},
+			})
 		}
+	}
+	type coolingSummary struct {
+		typeName string
+		maximum  uint64
+		devices  int
+		active   int
+	}
+	coolingGroups := make(map[string]*coolingSummary)
+	for _, cooling := range snap.System.Cooling {
+		if !cooling.HasState {
+			continue
+		}
+		key := fmt.Sprintf("%s/%d", cooling.Type, cooling.Maximum)
+		group := coolingGroups[key]
+		if group == nil {
+			group = &coolingSummary{typeName: cooling.Type, maximum: cooling.Maximum}
+			coolingGroups[key] = group
+		}
+		group.devices++
+		if cooling.Current > 0 {
+			group.active++
+		}
+	}
+	coolingKeys := make([]string, 0, len(coolingGroups))
+	for key := range coolingGroups {
+		coolingKeys = append(coolingKeys, key)
+	}
+	slices.Sort(coolingKeys)
+	for i, key := range coolingKeys {
+		group := coolingGroups[key]
 		resRecords = append(resRecords, demo.Record{
-			ID:     "conntrack",
-			Name:   "Conntrack table",
-			Status: st,
-			Detail: fmt.Sprintf("%s of %s entries (%.1f%%).", formatCount(ct.Count), formatCount(ct.Max), pct),
-			Values: []string{formatCount(ct.Count), fmt.Sprintf("of %s (%.1f%%)", formatCount(ct.Max), pct)},
+			ID: fmt.Sprintf("cooling-%d", i), Name: "Cooling · " + group.typeName,
+			Status: "Measured", Detail: "Kernel cooling-device state, not measured fan RPM or power.",
+			Values: []string{fmt.Sprintf("%d active of %d devices", group.active, group.devices), fmt.Sprintf("state range 0–%d", group.maximum)},
 		})
 	}
-	page.Sections[0].Records = resRecords
-	if len(meters) > 0 {
-		page.Meters = map[string][]demo.Meter{"resources": meters}
+	if throttle := snap.System.Throttle; throttle != nil {
+		if throttle.HasCoreCount || throttle.HasPackageCount {
+			resRecords = append(resRecords, demo.Record{
+				ID: "throttle-counts", Name: "Throttle events since boot", Status: "Measured",
+				Detail: "Kernel counters can include power-limit/PROCHOT events; event counts alone do not prove thermal slowdown.",
+				Values: []string{fmt.Sprintf("core %s · package %s", optionalCount(throttle.CoreCount, throttle.HasCoreCount), optionalCount(throttle.PackageCount, throttle.HasPackageCount)), "cumulative events"},
+			})
+		}
+		if throttle.HasCoreTime || throttle.HasPackageTime {
+			resRecords = append(resRecords, demo.Record{
+				ID: "throttle-time", Name: "Throttle time since boot", Status: "Measured",
+				Detail: "Kernel-reported accumulated throttle duration.",
+				Values: []string{fmt.Sprintf("core %s · package %s", optionalDuration(throttle.CoreTimeMS, throttle.HasCoreTime), optionalDuration(throttle.PackageTimeMS, throttle.HasPackageTime)), "cumulative"},
+			})
+		}
+	}
+	cpuInfo := snap.System.CPUInfo
+	if cpuInfo.Governor != "" || cpuInfo.PowerPreference != "" {
+		mode := cpuInfo.Governor
+		if mode == "" {
+			mode = "reported"
+		}
+		detail := "Frequency governor / policy from cpufreq."
+		if cpuInfo.PowerPreference != "" {
+			detail += " Energy preference: " + cpuInfo.PowerPreference + "."
+		}
+		resRecords = append(resRecords, demo.Record{
+			ID: "power-mode", Name: "CPU power mode", Status: "Measured", Detail: detail,
+			Values: []string{mode, cpuInfo.FrequencyDriver},
+		})
+	}
+	var idleTotal float64
+	for _, state := range cpuInfo.IdleStates {
+		idleTotal += float64(state.TimeUS)
+	}
+	if idleTotal > 0 {
+		for i, state := range cpuInfo.IdleStates {
+			resRecords = append(resRecords, demo.Record{
+				ID: fmt.Sprintf("idle-state-%d", i), Name: "CPU idle state · " + state.Name, Status: "Measured",
+				Detail: "Aggregate residency across CPUs since boot; this is a relative idle-state share, not watts.",
+				Values: []string{fmt.Sprintf("%.1f%%", 100*float64(state.TimeUS)/idleTotal), fmt.Sprintf("%s · %s entries", formatDurationUS(state.TimeUS), formatCount(state.Usage))},
+			})
+		}
 	}
 
-	// Live CPU chart & per-core heatmap from persisted T2 / RAM ring.
-	if labels, total, cores := p.store.CPUSeriesRange(rangeID, 7); snap.HasCPU && len(total) >= 2 {
-		page.Series = map[string]*demo.Series{
-			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Points: total, Metric: "sys:cpu", Mode: "line"},
-		}
-		if len(cores) > 0 {
-			rows := make([]demo.HeatmapRow, len(cores))
-			for i, c := range cores {
-				rows[i] = demo.HeatmapRow{
-					ID:       fmt.Sprintf("core%d", i),
-					RecordID: "cpu",
-					Label:    fmt.Sprintf("Core %d", i),
-					Samples:  c,
-				}
-			}
-			page.Heatmaps = map[string]*demo.Heatmap{
-				"resources": {
-					Title:    "Per-core CPU utilization",
-					Unit:     "%",
-					Capacity: 100,
-					Buckets:  labels,
-					Rows:     rows,
-				},
-			}
-		}
-	} else if snap.HasCPU {
-		page.Series = map[string]*demo.Series{
-			"resources": {Title: "CPU utilization", Unit: "%", Max: 100, Metric: "sys:cpu", Mode: "line"},
-		}
-	}
+	page.Sections[0].Records = resRecords
 	if len(snap.System.PowerRails) > 0 {
 		page.ResourceCharts = append(page.ResourceCharts, demo.Series{
 			Title: "Power · " + snap.System.PowerRails[0].Name, Unit: "W", Metric: "sys:power", Mode: "line",
@@ -1363,8 +1763,108 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 		})
 	}
 
-	// Storage & OS info tab.
+	return page
+}
+
+func (p *Provider) systemStoragePage(snap ring.Snapshot) demo.Page {
+	page := systemComponentPage("/system/storage", "Storage", "Filesystem capacity, block-device activity, flash wear and the vyview datastore.", "statfs, /proc/diskstats, sysfs & vyview.ring")
 	var storRecords []demo.Record
+	for _, d := range readDisks(overviewDiskPaths) {
+		storRecords = append(storRecords, demo.Record{
+			ID: "disk-" + d.Path, Name: d.Path, Status: "Measured",
+			Values: []string{fmt.Sprintf("%.1f%% used", d.pct()), d.capacityDetail(formatCount)},
+		})
+	}
+	for _, device := range snap.System.Devices {
+		detail := []string{}
+		if device.Model != "" {
+			detail = append(detail, device.Model)
+		}
+		media := "media type not reported"
+		if device.HasRotational {
+			if device.Rotational {
+				media = "rotational"
+			} else {
+				media = "non-rotational"
+			}
+		}
+		detail = append(detail, media)
+		if device.HasRemovable {
+			if device.Removable {
+				detail = append(detail, "removable")
+			} else {
+				detail = append(detail, "not removable")
+			}
+		}
+		if device.HasRO {
+			if device.RO {
+				detail = append(detail, "read-only")
+			} else {
+				detail = append(detail, "read-write flag")
+			}
+		}
+		if device.LogicalBlockBytes > 0 {
+			detail = append(detail, fmt.Sprintf("logical block %s", formatBytes(device.LogicalBlockBytes)))
+		}
+		if device.PhysicalBlockBytes > 0 {
+			detail = append(detail, fmt.Sprintf("physical block %s", formatBytes(device.PhysicalBlockBytes)))
+		}
+		size := "capacity not reported"
+		if device.HasSize {
+			size = formatBytes(device.SizeBytes)
+		}
+		name := "/dev/" + device.Name
+		status := "Measured"
+		if device.HasRO && device.RO {
+			status = "Info"
+		}
+		storRecords = append(storRecords, demo.Record{
+			ID: "device-" + device.Name, Name: name, Status: status,
+			Detail: strings.Join(detail, " · "),
+			Values: []string{size, strings.Join(detail, " · ")},
+		})
+		if device.Counters.HasCounters {
+			totalRead := safeDiskBytes(device.Counters.SectorsRead)
+			totalWritten := safeDiskBytes(device.Counters.SectorsWritten)
+			readValue := formatBytes(totalRead) + " read"
+			writeValue := formatBytes(totalWritten) + " written"
+			rateDetail := "Totals since boot"
+			if device.IO.HasRate {
+				readValue = formatBytesPerSecond(device.IO.ReadBytesPerSecond) + " read"
+				writeValue = formatBytesPerSecond(device.IO.WriteBytesPerSecond) + " written"
+				rateDetail = fmt.Sprintf("%.1f%% device busy time · %.2f ms average request time · busy time is not a saturation measure for parallel SSDs · totals since boot: %s read, %s written",
+					device.IO.BusyPercent, device.IO.AverageLatencyMS, formatBytes(totalRead), formatBytes(totalWritten))
+			}
+			storRecords = append(storRecords, demo.Record{
+				ID: "device-io-" + device.Name, Name: "I/O · " + name, Status: "Measured",
+				Detail: rateDetail,
+				Values: []string{readValue, writeValue},
+			})
+		}
+		for _, partition := range device.Partitions {
+			partitionSize := "capacity not reported"
+			if partition.HasSize {
+				partitionSize = formatBytes(partition.SizeBytes)
+			}
+			storRecords = append(storRecords, demo.Record{
+				ID: "partition-" + partition.Name, Name: "/dev/" + partition.Name, Status: "Measured",
+				Detail: fmt.Sprintf("Partition %d on %s.", partition.Number, name),
+				Values: []string{partitionSize, "kernel partition metadata"},
+			})
+		}
+		if device.Counters.HasCounters {
+			page.ResourceCharts = append(page.ResourceCharts,
+				demo.Series{
+					Title: "Disk throughput · " + name, Unit: "B/s",
+					Metric: "sys:disk:" + device.Name, Mode: "line",
+				},
+				demo.Series{
+					Title: "Disk busy time · " + name, Unit: "%",
+					Metric: "sys:disk-busy:" + device.Name, Mode: "line",
+				},
+			)
+		}
+	}
 	for _, bw := range snap.System.Storage {
 		st := "Healthy"
 		if bw.MaxPct >= 50 || bw.PreEOL == "Warning" || bw.PreEOL == "Urgent" {
@@ -1424,31 +1924,179 @@ func (p *Provider) systemPage(rangeID string, snap ring.Snapshot, hasSnap bool) 
 		})
 	}
 
-	osName := snap.System.OSPrettyName
-	if osName == "" {
-		osName = "Linux"
+	page.Sections[0].Records = storRecords
+	return page
+}
+
+func systemOSAvailable(snap ring.Snapshot) bool {
+	s := snap.System
+	return s.OSPrettyName != "" || s.Kernel != "" || s.UptimeSeconds != nil
+}
+
+const osInfoCacheTTL = 15 * time.Minute
+
+func (p *Provider) loadOSInfoCached(ctx context.Context) (system.OSInfo, bool) {
+	return cachedFetch(p, "os-info", osInfoCacheTTL, &p.osInfoCache, &p.osInfoCachedAt, &p.hasOSInfoCache,
+		func(context.Context) (system.OSInfo, error) {
+			if p.ConfigRoot == nil {
+				return system.OSInfo{}, errors.New("OS inventory filesystem is unavailable")
+			}
+			return system.CollectOSInfo(p.ConfigRoot), nil
+		}, ctx)
+}
+
+func (p *Provider) cachedOSInfo() (system.OSInfo, bool) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if !p.hasOSInfoCache || time.Since(p.osInfoCachedAt) >= osInfoCacheTTL {
+		return system.OSInfo{}, false
 	}
-	uptimeStr := "Unavailable"
-	if snap.System.UptimeSeconds != nil {
-		uptimeStr = system.FormatUptime(*snap.System.UptimeSeconds) + " uptime"
-	}
-	storRecords = append(storRecords, demo.Record{
-		ID:     "boot",
-		Name:   "Operating system",
-		Status: "Running",
-		Detail: "Kernel " + snap.System.Kernel,
-		Values: []string{osName, uptimeStr},
-	})
-	if snap.System.Kernel != "" {
-		storRecords = append(storRecords, demo.Record{
-			ID:     "kernel",
-			Name:   "Kernel",
-			Status: "Running",
-			Detail: snap.System.CPUModel,
-			Values: []string{snap.System.Kernel, snap.System.Hostname},
+	return p.osInfoCache, true
+}
+
+func systemOSPage(snap ring.Snapshot, info system.OSInfo, inventoryAvailable bool) demo.Page {
+	page := systemComponentPage("/system/os", "OS", "Verified VyOS and Debian identity, running kernel, boot images, kernel state and installed key packages.", "VyOS version metadata, /etc/os-release, /var/lib/dpkg/status, /proc & /sys")
+	s := snap.System
+	sec := &page.Sections[0]
+	if s.OSPrettyName != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "os-release", Name: "VyOS release", Status: "Running", Category: "Operating system & boot", Values: []string{s.OSPrettyName, s.Hostname},
 		})
 	}
-	page.Sections[1].Records = storRecords
+	var distroDetails []string
+	if info.DistroID != "" {
+		distroDetails = append(distroDetails, info.DistroID)
+	}
+	if info.DistroVersion != "" {
+		distroDetails = append(distroDetails, "VERSION_ID "+info.DistroVersion)
+	}
+	if info.DistroCodename != "" {
+		distroDetails = append(distroDetails, info.DistroCodename)
+	}
+	if info.DistroLike != "" {
+		distroDetails = append(distroDetails, "ID_LIKE "+info.DistroLike)
+	}
+	if info.DebianVersion != "" {
+		distroDetails = append(distroDetails, "Debian "+info.DebianVersion)
+	}
+	if len(distroDetails) > 0 {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "debian", Name: "Debian base", Status: "Measured", Category: "Operating system & boot",
+			Values: []string{strings.Join(distroDetails, " · "), info.Architecture},
+		})
+	}
+	if s.Kernel != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "kernel", Name: "Running kernel", Status: "Running", Category: "Operating system & boot",
+			Values: []string{s.Kernel, strings.TrimSpace(info.Architecture + " · " + s.CPUModel)},
+		})
+	}
+	if info.RunningImage != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "running-image", Name: "Active image", Status: "Running", Category: "Operating system & boot",
+			Values: []string{info.RunningImage, "Resolved from the boot command line"},
+		})
+	}
+	if inventoryAvailable {
+		if info.HasImages {
+			if len(info.Images) == 0 {
+				sec.Records = append(sec.Records, demo.Record{
+					ID: "images", Name: "Installed images", Status: "Measured", Category: "Operating system & boot",
+					Values: []string{"No image directories found", "Read-only image inventory"},
+				})
+			}
+			for _, image := range info.Images {
+				status := "Installed"
+				detail := "Installed image"
+				if image == info.RunningImage {
+					status, detail = "Running", "Currently active image"
+				}
+				sec.Records = append(sec.Records, demo.Record{
+					ID: "image-" + image, Name: "Installed image", Status: status, Category: "Operating system & boot",
+					Values: []string{image, detail},
+				})
+			}
+		} else {
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "images-unavailable", Name: "Installed images", Status: "Unavailable", Category: "Operating system & boot",
+				Values: []string{"Image inventory source unavailable", "Installed images are not reported"},
+			})
+		}
+		if info.HasTaint {
+			detail := "Kernel taint bitmask reported by /proc/sys/kernel/tainted."
+			if info.KernelTaint == 0 {
+				detail = "The kernel reports no taint flags."
+			}
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "kernel-taint", Name: "Kernel taint mask", Status: "Measured", Category: "Kernel state",
+				Values: []string{fmt.Sprint(info.KernelTaint), detail},
+			})
+		}
+		if info.HasKdump {
+			loaded := "Loaded state unavailable"
+			if info.HasKdumpLoaded {
+				if info.KdumpLoaded {
+					loaded = "Loaded"
+				} else {
+					loaded = "Not loaded"
+				}
+			}
+			reserved := "Reserved size unavailable"
+			if info.HasKdumpSize {
+				reserved = formatBytes(info.KdumpBytes) + " reserved"
+			}
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "kdump", Name: "Crash kernel", Status: "Measured", Category: "Kernel state",
+				Values: []string{loaded, reserved},
+			})
+		}
+		if info.HasModules {
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "module-count", Name: "Loaded kernel modules", Status: "Measured", Category: "Loaded modules",
+				Values: []string{fmt.Sprintf("%d modules", info.ModuleCount), "Largest by resident module size shown below"},
+			})
+			for _, module := range info.Modules[:min(len(info.Modules), 20)] {
+				sec.Records = append(sec.Records, demo.Record{
+					ID: "module-" + module.Name, Name: module.Name, Status: "Loaded", Category: "Loaded modules",
+					Values: []string{formatBytes(module.SizeBytes), module.State},
+				})
+			}
+		}
+		if info.HasPackageDatabase {
+			if len(info.Packages) == 0 {
+				sec.Records = append(sec.Records, demo.Record{
+					ID: "packages-empty", Name: "Key package inventory", Status: "Measured", Category: "Linux runtime & tools",
+					Values: []string{"No curated packages found", "dpkg status database is readable"},
+				})
+			}
+			for _, pkg := range info.Packages {
+				detail := pkg.Architecture
+				if detail == "" {
+					detail = "Architecture not reported"
+				}
+				sec.Records = append(sec.Records, demo.Record{
+					ID: "package-" + pkg.Name, Name: pkg.Name, Status: "Installed", Category: pkg.Group,
+					Values: []string{pkg.Version, detail},
+				})
+			}
+		} else {
+			sec.Records = append(sec.Records, demo.Record{
+				ID: "packages-unavailable", Name: "Key package inventory", Status: "Unavailable", Category: "Linux runtime & tools",
+				Values: []string{"dpkg status database unavailable", "Installed versions are not reported"},
+			})
+		}
+	} else {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "inventory-unavailable", Name: "OS inventory", Status: "Unavailable", Category: "Operating system & boot",
+			Values: []string{"Inventory filesystem unavailable", "Package and boot-image details are not reported"},
+		})
+	}
+	if s.UptimeSeconds != nil {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "uptime", Name: "Uptime", Status: "Measured", Category: "Operating system & boot",
+			Values: []string{system.FormatUptime(*s.UptimeSeconds), "Since the current boot"},
+		})
+	}
 	return page
 }
 
@@ -3690,6 +4338,64 @@ func formatBytes(b uint64) string {
 	}
 }
 
+func formatFrequency(hz uint64) string {
+	if hz >= 1_000_000_000 {
+		return fmt.Sprintf("%.2f GHz", float64(hz)/1_000_000_000)
+	}
+	return fmt.Sprintf("%.0f MHz", float64(hz)/1_000_000)
+}
+
+func formatBytesPerSecond(value float64) string {
+	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return "0 B/s"
+	}
+	return formatBytes(uint64(math.Round(value))) + "/s"
+}
+
+func safeDiskBytes(sectors uint64) uint64 {
+	if sectors > ^uint64(0)/512 {
+		return ^uint64(0)
+	}
+	return sectors * 512
+}
+
+func optionalCount(value uint64, present bool) string {
+	if !present {
+		return "—"
+	}
+	return formatCount(value)
+}
+
+func optionalDuration(milliseconds uint64, present bool) string {
+	if !present {
+		return "—"
+	}
+	return fmt.Sprintf("%s", time.Duration(milliseconds)*time.Millisecond)
+}
+
+func optionalRate(value float64, present bool) string {
+	if !present {
+		return "—"
+	}
+	return fmt.Sprintf("%.2f", value)
+}
+
+func formatDurationUS(microseconds uint64) string {
+	return fmt.Sprintf("%s", time.Duration(microseconds)*time.Microsecond)
+}
+
+func nearestThermalLimit(sensor system.ThermalSensor) (*float64, string) {
+	var limit *float64
+	label := ""
+	if sensor.CritC != nil && *sensor.CritC > 0 {
+		limit, label = sensor.CritC, "critical limit"
+	}
+	if sensor.MaxC != nil && *sensor.MaxC > 0 && (limit == nil || *sensor.MaxC < *limit) {
+		limit, label = sensor.MaxC, "maximum limit"
+	}
+	return limit, label
+}
+
 func formatGiB(b uint64) string {
 	gb := float64(b) / (1024 * 1024 * 1024)
 	if gb >= 1 {
@@ -3721,11 +4427,15 @@ func formatCount(n uint64) string {
 }
 
 func formatCompact(n uint64) string {
+	return formatCompactPrecision(n, 1)
+}
+
+func formatCompactPrecision(n uint64, decimals int) string {
 	switch {
 	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+		return fmt.Sprintf("%.*fM", decimals, float64(n)/1_000_000)
 	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+		return fmt.Sprintf("%.*fk", decimals, float64(n)/1_000)
 	default:
 		return fmt.Sprintf("%d", n)
 	}
