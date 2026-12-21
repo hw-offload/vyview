@@ -752,7 +752,8 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
 
     const nodeKey = (node) => {
       if (!node || node.nodeType !== Node.ELEMENT_NODE) return ''
-      return node.dataset?.key || node.id || (node.tagName === 'VY-CHART' ? `chart:${node.dataset.metric}:${node.dataset.range || 'live'}` : '')
+      return node.dataset?.key || node.id || (node.dataset?.node ? `netmap:${node.dataset.node}` : '') ||
+        (node.tagName === 'VY-CHART' ? `chart:${node.dataset.metric}:${node.dataset.range || 'live'}` : '')
     }
 
     const morphChildren = (curParent, nextParent) => {
@@ -804,6 +805,13 @@ if (document.body.dataset.live === 'true' && typeof EventSource === 'function') 
         // Preserve active form inputs so typing or column toggles never reset.
         if (cur.matches('input, select, textarea')) {
           if (document.activeElement === cur || cur.hasAttribute('data-column-choice')) continue
+        }
+        // The host map is morphed in place so a focused node, a hover and a drag survive the
+        // refresh; initNetMaps() puts the browser's zoom and highlights back before the next paint.
+        if (cur.namespaceURI === 'http://www.w3.org/2000/svg' && cur.closest('svg.netmap')) {
+          syncAttributes(cur, next)
+          morphChildren(cur, next)
+          continue
         }
         // Update SVG graphics cleanly in place without tearing down parent cells.
         if (cur.namespaceURI === 'http://www.w3.org/2000/svg') {

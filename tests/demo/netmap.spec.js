@@ -119,3 +119,43 @@ test('host map and traffic band stay inside the phone viewport', async ({ page }
   await page.goto('/clients?scenario=unavailable')
   await expect(page.locator('.traffic-band')).toHaveCount(0)
 })
+
+test('live updates morph the host map in place, keeping zoom, focus and the toolbar', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class {
+      constructor() { this.listeners = {}; window.testStream = this }
+      addEventListener(name, callback) { this.listeners[name] = callback }
+      close() {}
+    }
+  })
+  await page.route('**/assets/app.js?*', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, body: `document.body.dataset.live = 'true';\n${await response.text()}` })
+  })
+  await page.goto('/clients?tab=map')
+  const map = page.getByRole('group', { name: 'Host map' })
+  await expect(map).toBeVisible()
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  const zoomed = await map.evaluate(svg => svg.getAttribute('viewBox'))
+  const node = map.locator('[data-node]').nth(1)
+  await node.focus()
+  const id = await node.getAttribute('data-node')
+  // The server sends the same map with one flow grown, as a live refresh does.
+  await page.evaluate(async () => {
+    window.testMap = document.querySelector('svg.netmap')
+    const html = await (await fetch(location.href)).text()
+    const next = new DOMParser().parseFromString(html, 'text/html').getElementById('main')
+    const flow = next.querySelector('.netmap-flow')
+    flow.setAttribute('stroke-width', '7.5')
+    window.testFlow = flow.dataset.from + '>' + flow.dataset.to
+    window.testStream.listeners.patch({ data: JSON.stringify({ html: next.innerHTML }) })
+  })
+  expect(await page.evaluate(() => window.testMap === document.querySelector('svg.netmap'))).toBe(true)
+  expect(await map.evaluate(svg => svg.getAttribute('viewBox'))).toBe(zoomed)
+  await expect(map.locator(`[data-node="${id}"]`)).toBeFocused()
+  await expect(page.locator('.netmap-tools')).toBeVisible()
+  expect(await page.evaluate(() => {
+    const [from, to] = window.testFlow.split('>')
+    return document.querySelector(`.netmap-flow[data-from="${from}"][data-to="${to}"]`).getAttribute('stroke-width')
+  })).toBe('7.5')
+})
