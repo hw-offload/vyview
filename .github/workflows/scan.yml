@@ -187,8 +187,16 @@ jobs:
           mkdir -p dist/scan
           python3 -m venv /tmp/semgrep-venv
           /tmp/semgrep-venv/bin/pip install --quiet semgrep
+          platform_failed=false
           if [[ -n "${SEMGREP_APP_TOKEN}" ]]; then
-            /tmp/semgrep-venv/bin/semgrep ci --sarif --output dist/scan/semgrep.sarif
+            # semgrep ci exits 0 when the platform rejects the token and falls
+            # back to local rules, so detect it and fail the step at the end.
+            set -o pipefail
+            /tmp/semgrep-venv/bin/semgrep ci --sarif --output dist/scan/semgrep.sarif 2>&1 | tee dist/scan/semgrep-ci.log
+            if grep -q 'Could not start scan' dist/scan/semgrep-ci.log; then
+              echo "::error title=Semgrep AppSec Platform::semgrep ci could not start a platform scan; check SEMGREP_APP_TOKEN"
+              platform_failed=true
+            fi
             /tmp/semgrep-venv/bin/semgrep scan --config .semgrep/vyview.yaml --sarif --output dist/scan/semgrep-vyview.sarif --error
           else
             /tmp/semgrep-venv/bin/semgrep scan \
@@ -205,6 +213,7 @@ jobs:
             jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' dist/scan/semgrep.sarif > dist/scan/semgrep.sarif.tmp
             mv dist/scan/semgrep.sarif.tmp dist/scan/semgrep.sarif
           fi
+          [[ "${platform_failed}" == false ]]
 
       - name: Upload Semgrep SARIF
         if: always() && hashFiles('dist/scan/semgrep.sarif') != ''
