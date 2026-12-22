@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	// non-cryptographic speedtest payload/jitter
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"mime"
 	"net"
 	"net/http"
@@ -23,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/randutil"
 	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 )
 
@@ -275,9 +274,9 @@ func newTransport(cfg Config) (*transport, error) {
 		targets: append([]string(nil), cfg.Targets...),
 		ledger:  ledger{max: cfg.MaxTotalBytes},
 		targetIx: map[Direction]int{
-			Latency:  rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
-			Download: rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
-			Upload:   rand.IntN(len(cfg.Targets)), //nolint:gosec // G404: non-cryptographic target rotation offset
+			Latency:  randutil.N(len(cfg.Targets)),
+			Download: randutil.N(len(cfg.Targets)),
+			Upload:   randutil.N(len(cfg.Targets)),
 		},
 	}, nil
 }

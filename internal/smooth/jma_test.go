@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
@@ -133,7 +132,6 @@ func sortedVolatility(values []float64, latest float64) float64 {
 }
 
 func TestVolatilityMatchesSortedOracle(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
 	cases := []struct {
 		name  string
 		value func(int) float64
@@ -142,7 +140,9 @@ func TestVolatilityMatchesSortedOracle(t *testing.T) {
 		{"increasing", func(i int) float64 { return float64(i) }},
 		{"decreasing", func(i int) float64 { return float64(20000 - i) }},
 		{"extremes", func(i int) float64 { return float64(i%2) * 1e9 }},
-		{"duplicate-ranks", func(int) float64 { return float64(rng.IntN(256)) / 8 }},
+		// Knuth multiplicative hash: scattered values from only 64 levels, so
+		// every volatility window holds duplicate ranks.
+		{"duplicate-ranks", func(i int) float64 { return float64(uint32(i)*2654435761>>26) / 8 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -2,13 +2,10 @@ package fast
 
 import (
 	"context"
-	cryptorand "crypto/rand"
-	"encoding/binary"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	// non-cryptographic speedtest payload/jitter
-	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -127,14 +124,11 @@ func (r *requester) upload(ctx context.Context, target Target, plan requestPlan,
 		return transferObservation{}, err
 	}
 	started := time.Now()
-	body, err := newUploadBody(plan.size, func(count int64) {
+	body := newUploadBody(plan.size, func(count int64) {
 		if onProgress != nil && count > 0 {
 			onProgress(started, time.Now(), count)
 		}
 	})
-	if err != nil {
-		return transferObservation{}, errors.New("initialize upload randomness failed")
-	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, body)
 	if err != nil {
 		return transferObservation{}, errors.New("construct upload request failed")
@@ -250,7 +244,6 @@ func addressFamily(remote string) string {
 }
 
 type uploadBody struct {
-	random        *rand.Rand
 	remaining     int64
 	observedBytes atomic.Int64
 	onRead        func(int64)
@@ -259,16 +252,8 @@ type uploadBody struct {
 	watchdog *requestWatchdog
 }
 
-func newUploadBody(size int64, onRead func(int64)) (*uploadBody, error) {
-	var seed [8]byte
-	if _, err := io.ReadFull(cryptorand.Reader, seed[:]); err != nil {
-		return nil, err
-	}
-	return newUploadBodyWithSeed(size, int64(binary.LittleEndian.Uint64(seed[:])&(1<<63-1)), onRead), nil
-}
-
-func newUploadBodyWithSeed(size int64, seed int64, onRead func(int64)) *uploadBody {
-	return &uploadBody{random: rand.New(rand.NewSource(seed)), remaining: size, onRead: onRead} //nolint:gosec // G404: non-cryptographic speedtest upload filler bytes
+func newUploadBody(size int64, onRead func(int64)) *uploadBody {
+	return &uploadBody{remaining: size, onRead: onRead}
 }
 
 func (b *uploadBody) Read(buffer []byte) (int, error) {
@@ -278,7 +263,7 @@ func (b *uploadBody) Read(buffer []byte) (int, error) {
 	if int64(len(buffer)) > b.remaining {
 		buffer = buffer[:b.remaining]
 	}
-	count, err := b.random.Read(buffer)
+	count, err := rand.Read(buffer)
 	if count > 0 {
 		b.remaining -= int64(count)
 		b.observedBytes.Add(int64(count))

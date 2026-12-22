@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	// non-cryptographic probe jitter
-	mathrand "math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"net/netip"
 	"os"
@@ -18,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/randutil"
 	"github.com/hw-offload/vyview/internal/ring"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
@@ -452,7 +451,7 @@ func echoICMP(ctx context.Context, target string, count int, raw bool) (ProbeRes
 	// random identifier to keep concurrent probes apart.
 	icmpID := os.Getpid() & 0xffff
 	if raw {
-		icmpID = 1 + mathrand.IntN(0xfffe) //nolint:gosec // G404: non-cryptographic ICMP echo identifier
+		icmpID = 1 + randutil.N(0xfffe)
 	}
 	var rtts []float64
 	var lastSent time.Time

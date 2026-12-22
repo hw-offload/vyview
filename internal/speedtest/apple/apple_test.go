@@ -124,8 +124,10 @@ func TestMeasureSaturatesSharedBottleneckWithParallelConnections(t *testing.T) {
 	}
 	want := float64(rate * 8)
 	for name, bps := range map[string]*float64{"download": got.DownloadBPS, "upload": got.UploadBPS} {
-		if bps == nil || math.Abs(*bps-want) > want/4 {
-			t.Errorf("%s bps = %v, want %.0f ±25%%", name, bps, want)
+		if bps == nil {
+			t.Errorf("%s bps missing", name)
+		} else if math.Abs(*bps-want) > want/4 {
+			t.Errorf("%s bps = %.0f, want %.0f ±25%%", name, *bps, want)
 		}
 	}
 	for name, rpm := range map[string]*float64{"download": got.DownloadRPM, "upload": got.UploadRPM} {

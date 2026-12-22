@@ -134,22 +134,6 @@ func TestUploadFixedBodyAndAcknowledgment(t *testing.T) {
 	}
 }
 
-func TestUploadBodyDeterministicUnderSeed(t *testing.T) {
-	first := newUploadBodyWithSeed(1025, 42, nil)
-	second := newUploadBodyWithSeed(1025, 42, nil)
-	firstBytes, err := io.ReadAll(first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondBytes, err := io.ReadAll(second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(firstBytes) != 1025 || !bytes.Equal(firstBytes, secondBytes) || first.observed() != 1025 {
-		t.Fatalf("deterministic body lengths=%d,%d observed=%d", len(firstBytes), len(secondBytes), first.observed())
-	}
-}
-
 func TestDownloadPrematureEOFRetainsActualBytes(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Length", "10")

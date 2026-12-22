@@ -8,8 +8,6 @@ import (
 	"log"
 	"maps"
 	"math"
-	// non-cryptographic scheduler jitter
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"slices"
 	"sort"
@@ -17,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/randutil"
 	"github.com/hw-offload/vyview/internal/speedtest"
 	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
@@ -426,7 +425,7 @@ func (t *SpeedTester) ranAt(name string, at time.Time) {
 	if t.status.Due == nil {
 		t.status.Due = map[string]time.Time{}
 	}
-	t.status.Due[name] = at.Add(gap + rand.N(gap/2+1)) //nolint:gosec // G404: non-cryptographic schedule jitter
+	t.status.Due[name] = at.Add(gap + randutil.N(gap/2+1))
 }
 
 // pick returns the index of the provider to run at now: of those past their
@@ -808,7 +807,7 @@ func (t *SpeedTester) runManual(ctx context.Context, name string) {
 		if t.status.Due == nil {
 			t.status.Due = map[string]time.Time{}
 		}
-		t.status.Due[p.Name] = run.At.Add(p.MinInterval + rand.N(p.MinInterval/2+1)) //nolint:gosec // G404: non-cryptographic schedule jitter
+		t.status.Due[p.Name] = run.At.Add(p.MinInterval + randutil.N(p.MinInterval/2+1))
 	}
 	t.mu.Unlock()
 	log.Printf("WAN speed tests: on-demand %s run started", p.Name)

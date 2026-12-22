@@ -15,8 +15,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	// non-cryptographic speedtest payload/jitter
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -26,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hw-offload/vyview/internal/randutil"
 	"github.com/hw-offload/vyview/internal/speedtest/netutil"
 	"github.com/hw-offload/vyview/internal/speedtest/output"
 )
@@ -333,7 +332,7 @@ func (s *session) direction(parent context.Context, up bool, progress func(bps f
 			if res.bps > 0 && probePairBytes*8*probeRate/interval.Seconds() > ptc*res.bps {
 				continue
 			}
-			self := loads[rand.IntN(len(loads))] //nolint:gosec // G404: non-cryptographic load-stream selection
+			self := loads[randutil.N(len(loads))]
 			select {
 			case probeSlots <- struct{}{}:
 				wg.Go(func() {
