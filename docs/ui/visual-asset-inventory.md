@@ -275,7 +275,7 @@ Topology modifiers are **compositions**, not new device drawings: managed/discov
 | `icon-ring-open` | Broken ring | Ring-open event |
 | `icon-blocked-link` | Link with stop bar | MRP intentionally blocked port |
 
-Reuse shared status icons for pass/fail and peer states. Use text badges for `BGP`, `OSPF`, `OSPFv3`, `BFD`, `RIB`, `FIB`, `MASTER`, `BACKUP`, `FAULT`, `MRM`, `MRC`, `VRID`, and VPN technology names; no bespoke logo is required.
+Reuse shared status icons for pass/fail and peer states. Use text badges for `BGP`, `OSPF`, `OSPFv3`, `BFD`, `RIB`, `FIB`, `ACTIVE`, `BACKUP`, `FAULT`, `MRM`, `MRC`, `VRID`, and VPN technology names; no bespoke logo is required.
 
 ### H. Services & Source Transparency — P1
 

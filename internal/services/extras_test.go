@@ -35,7 +35,9 @@ high-availability {
       interface "eth4"
       vrid "10"
       priority "200"
-      address "192.168.10.1/24"
+      address 192.168.10.1/24 {
+      }
+      address "2001:db8::1/64"
     }
   }
 }
@@ -77,8 +79,11 @@ vpn {
 	}
 
 	vrrp := CollectVRRP(cfg, ifaces)
-	if len(vrrp) != 1 || vrrp[0].Name != "LAN-GW" || vrrp[0].State != "MASTER" || vrrp[0].VRID != "10" {
+	if len(vrrp) != 1 || vrrp[0].Name != "LAN-GW" || vrrp[0].State != "ACTIVE" || vrrp[0].VRID != "10" {
 		t.Fatalf("unexpected VRRP groups: %+v", vrrp)
+	}
+	if got := vrrp[0].Addresses; len(got) != 2 || !got[0].Bound || got[1].CIDR != "2001:db8::1/64" || got[1].Bound {
+		t.Fatalf("unexpected per-address VRRP bindings: %+v", got)
 	}
 
 	peers := CollectIPsec(cfg, ifaces)

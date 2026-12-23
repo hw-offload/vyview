@@ -23,17 +23,14 @@ func wrapProbePeerCheck(ln net.Listener, explicit []uint32) net.Listener {
 	if euid := os.Geteuid(); euid >= 0 {
 		allowed[uint32(euid)] = struct{}{} //nolint:gosec // G115: POSIX UID fits in uint32
 	}
-	if len(explicit) > 0 {
-		allowed = make(map[uint32]struct{}, len(explicit))
-		for _, uid := range explicit {
+	for _, name := range []string{"vyos", "vyview"} {
+		if uid, ok := lookupUID(name); ok {
 			allowed[uid] = struct{}{}
 		}
-	} else {
-		for _, name := range []string{"vyos", "vyview"} {
-			if uid, ok := lookupUID(name); ok {
-				allowed[uid] = struct{}{}
-			}
-		}
+	}
+	// systemd DynamicUser web units have no /etc/passwd entry, so their UID must be passed explicitly.
+	for _, uid := range explicit {
+		allowed[uid] = struct{}{}
 	}
 	return &peerCredListener{Listener: ln, allowedUIDs: allowed}
 }

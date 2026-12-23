@@ -32,12 +32,27 @@ One page per interface shows all available readings in named sections, with no t
 
 ---
 
+## VRRP virtual IP
+
+The VIP detail separates kernel address binding from the VRRP role. It identifies members by IP. The local IP comes from the configured hello source or an unambiguous non-VIP address on the VRRP interface; otherwise it is unknown.
+
+Roles use the RFC 9568 state names `ACTIVE` (formerly Master), `BACKUP` and `INIT` (Initialize). VRRP has no Standby state. Keepalived adds `FAULT`, entered when a tracked interface or health check fails, and vyview shows `STOPPED` when `keepalived.service` is not running. The local role is `INIT` for a group disabled in configuration, `STOPPED` when the daemon is down, otherwise the state recorded by the running Keepalived invocation, or `Unknown`.
+
+Only the ACTIVE router sends VRRP advertisements (heartbeats), so a remote member's live role is known only while its heartbeats arrive. A member whose heartbeat arrived within its Master_Down_Interval is `ACTIVE`; one that advertises priority 0 is `Leaving ACTIVE`. After the listener has heard for three advertisement intervals plus one second without a heartbeat, a member is `Not ACTIVE`: BACKUP, INIT, FAULT or offline cannot be told apart from another router. Members come from configured unicast peers, heard heartbeats, and Keepalived journal evidence; heartbeats sent from this router's own addresses are excluded.
+
+The members table has one Priority column whose value names its source: this router's row shows its configured priority (`· configured`, or `100 · default`), because a router never hears its own advertisements, and a heard peer's row shows its advertised priority (`· advertised`). The configured priority is the base election value. The advertised priority is what the ACTIVE router actually sends: weighted tracking can change it, the IP address owner sends 255, and zero signals relinquishment. Unweighted Keepalived tracking puts the instance into FAULT on failure instead of subtracting points. Group-level facts are standalone lines under the page description, above the tables: each heard ACTIVE sender's heartbeat interval and Master_Down_Interval (`3 × interval + (256 − priority) × interval / 256`, rounded to ms), and each peer's last Keepalived journal observation. The members table's Evidence column keeps only the per-member state note. An old journal advertisement does not establish a peer's current role.
+
+The heartbeat chart plots time since the last advertisement in ms, one line per heard sender, with the Master_Down_Interval as the `Takeover after` threshold. Ranges are `live` (1 s buckets) and `1h` (5 s buckets, the listener's retained arrivals); each bucket shows the longest silence that ended in or spans it, capped at twice the threshold. The chart is hidden when the listener is unavailable. A router that is ACTIVE does not hear its own heartbeats, so its chart stays empty unless another router also claims ACTIVE.
+
+ACTIVE switch history lists up to 20 retained local transitions into or out of ACTIVE, newest first: becoming ACTIVE, leaving it for BACKUP or FAULT, Keepalived stopping while ACTIVE, and ACTIVE ending without a recorded stop (crash or power loss), timed at the next Keepalived start that revealed it. Each row is labelled `FROM → TO` with RFC 9568 role names (for example `BACKUP → ACTIVE`, `ACTIVE → FAULT`, `ACTIVE → STOPPED`). A startup BACKUP message alone does not count as a switch. A transition between two remote routers may not appear in the local journal. Journal timestamps are shown in UTC.
+
 ## Data Sources & Cadence
 
 - **Throughput & link state:** `200 ms` `IFLA_STATS64` + event-driven `rtnetlink` flaps.
 - **Driver/MAC counters & queues:** `1–5 s` `ETHTOOL_GSTATS`, `RTM_GETQDISC`, `softnet_stat`, and Two-Plane Reconciler.
 - **Optics DOM EEPROM:** `300 s` via `vyview-probe` (slow I2C bus).
 - **LLDP & config:** `60 s` `lldpcli` / on-commit config archive.
+- **VRRP:** A cached, bounded read of the local Keepalived journal for role changes, stops and peer advertisements; saved configuration and netlink VIP binding; and live heartbeats from the passive `vyview-probe` listener (`GET /v1/vrrp`, read at most every `250 ms`, chart ticks at the shared live cadence). No peer polling, packets sent, or daemon signals.
 
 ---
 

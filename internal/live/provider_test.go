@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -168,6 +170,173 @@ func TestDetectedInterfacesHaveNavigationAndDetailPages(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/interfaces", nil))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `href="/interfaces/tailscale0"`) {
 		t.Fatal("removed interface remains linked in the inventory or navigation")
+	}
+}
+
+func TestVRRPVirtualIPsInInterfaceInventoryAndNavigation(t *testing.T) {
+	const vip = "192.0.2.1"
+	const path = "/interfaces/vip/LAN-GW/" + vip
+	store := ring.NewStore(10)
+	p := NewProvider(store)
+	p.ConfigRoot = fstest.MapFS{"config/config.boot": {Data: []byte(`high-availability {
+  vrrp {
+    group LAN-GW {
+      interface "eth0"
+      vrid "1"
+      priority "90"
+      peer-address "192.0.2.3"
+      address 192.0.2.1/24 {
+      }
+      address 2001:db8::1/64 {
+      }
+    }
+    group SINGLE-VIP {
+      interface "eth0"
+      hello-source-address "198.51.100.10"
+      address 198.51.100.1/24 {
+      }
+    }
+  }
+}
+`)}}
+	switchAt := time.Date(2026, 11, 16, 21, 41, 16, 0, time.UTC)
+	p.VRRPJournalFn = func(context.Context, fs.FS) (services.VRRPJournalSnapshot, error) {
+		return services.VRRPJournalSnapshot{Running: true, Groups: map[string]services.VRRPJournal{"LAN-GW": {
+			LocalRole: services.VRRPBackup, RoleSince: switchAt,
+			Switches: []services.VRRPSwitch{
+				{At: switchAt.Add(-3 * time.Hour), From: services.VRRPBackup, Role: services.VRRPActive},
+				{At: switchAt.Add(-2 * time.Hour), From: services.VRRPActive, Role: services.VRRPStopped, Unrecorded: true},
+				{At: switchAt.Add(-time.Hour), From: services.VRRPFault, Role: services.VRRPActive},
+				{At: switchAt, From: services.VRRPActive, Role: services.VRRPBackup},
+			},
+			Peers: map[netip.Addr]services.VRRPPeerObservation{
+				netip.MustParseAddr("192.0.2.2"): {Priority: 70, SeenAt: switchAt.Add(-time.Second)},
+			},
+		}}}, nil
+	}
+	heartbeatNow := time.Now()
+	var arrivals []int64
+	for age := 30 * time.Second; age > 0; age -= time.Second {
+		if age < 20*time.Second || age > 23*time.Second {
+			arrivals = append(arrivals, heartbeatNow.Add(-age-500*time.Millisecond).UnixMilli())
+		}
+	}
+	heartbeat := probe.VRRPAdvertiser{Interface: "eth0", Source: "192.0.2.2", VRID: 1, Priority: 70, Version: 3,
+		IntervalMS: 1000, FirstSeen: heartbeatNow.Add(-30 * time.Second), LastSeen: heartbeatNow.Add(-1500 * time.Millisecond)}
+	var liveSince []time.Time
+	p.VRRPLiveFn = func(_ context.Context, since time.Time) (probe.VRRPSnapshot, error) {
+		liveSince = append(liveSince, since)
+		ad := heartbeat
+		if !since.IsZero() {
+			ad.Arrivals = arrivals
+		}
+		return probe.VRRPSnapshot{ListeningSince: heartbeatNow.Add(-time.Minute), Now: heartbeatNow, Advertisers: []probe.VRRPAdvertiser{
+			ad,
+			{Interface: "eth0", Source: "192.0.2.10", VRID: 1, Priority: 90, IntervalMS: 1000, LastSeen: heartbeatNow},
+			{Interface: "eth1", Source: "192.0.2.4", VRID: 1, Priority: 50, IntervalMS: 1000, LastSeen: heartbeatNow},
+		}}, nil
+	}
+	h, err := demo.HandlerWithProvider(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(route string, status int, wants ...string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", route, nil))
+		if rec.Code != status {
+			t.Fatalf("%s: got HTTP %d, want %d", route, rec.Code, status)
+		}
+		body := rec.Body.String()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: missing %q", route, want)
+			}
+		}
+		return body
+	}
+
+	now := time.Now()
+	iface := collect.Interface{Name: "eth0", Kind: "Ethernet", LinkUp: true,
+		Addresses: []collect.Address{{CIDR: "192.0.2.10/24"}}}
+	store.Record(now, system.Snapshot{}, collect.InterfaceSnapshot{Interfaces: []collect.Interface{iface}})
+	render("/interfaces", http.StatusOK, `class="mono iface-link" href="`+path+`">LAN-GW</a>`, "Virtual IPs", vip+"/24", "Not bound")
+	render("/interfaces?view=flat&types=VRRP", http.StatusOK, `class="mono iface-link" href="`+path+`"`)
+	render("/interfaces/eth0", http.StatusOK,
+		`href="`+path+`" title="LAN-GW · `+vip+`"`,
+		`href="/interfaces/vip/LAN-GW/2001:db8::1" title="LAN-GW · 2001:db8::1"`,
+		`href="/interfaces/vip/SINGLE-VIP/198.51.100.1" title="SINGLE-VIP"`)
+	body := render(path, http.StatusOK, "<h1>LAN-GW</h1>", "Not bound", vip+"/24", "eth0",
+		"VRRP members", ">Priority</th>", ">90 · configured</td>", ">BACKUP</td>", ">192.0.2.10 (local)</a>",
+		">192.0.2.2</a>", ">ACTIVE</td>", ">70 · advertised</td>", "1.5 s ago", `<p class="page-lead">Heartbeat from 192.0.2.2 every 1 s; BACKUP routers take over after 3.727 s of silence.</p>`,
+		`<p class="page-lead">Keepalived journal: 192.0.2.2 last advertised ACTIVE at 2026-11-16 21:41:15 UTC with priority 70.</p>`,
+		">192.0.2.3</a>", ">Not ACTIVE</td>", "No heartbeat: BACKUP, INIT, FAULT or offline",
+		`data-metric="vrrp:LAN-GW:4"`,
+		"ACTIVE switch history", ">BACKUP → ACTIVE</td>", ">FAULT → ACTIVE</td>", ">ACTIVE → BACKUP</td>",
+		">ACTIVE → STOPPED</td>", "No recorded stop; revealed by the next Keepalived start", "2026-11-16 20:41:16")
+	if strings.Index(body, "ACTIVE → BACKUP") > strings.Index(body, "FAULT → ACTIVE") {
+		t.Error("ACTIVE switch history is not newest first")
+	}
+	if lead := strings.Index(body, `class="page-lead"`); lead < 0 || lead > strings.Index(body, "VRRP members") {
+		t.Error("heartbeat timing and journal facts are not a standalone lead above the members table")
+	}
+	for _, unwanted := range []string{"MASTER", "Local router", "Configured priority", "Advertised priority", ">192.0.2.4</a>", "(local)</a>\n<td>ACTIVE", "take over after 3.727 s of silence</td>", "priority 70</td>"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("VIP page contains %q", unwanted)
+		}
+	}
+
+	series, ok := p.QuerySeries(context.Background(), "vrrp:LAN-GW:4", "live")
+	chart, isNullable := series.(ring.NullableSeries)
+	if !ok || !isNullable || len(chart.Series) != 1 || chart.Series[0].Label != "192.0.2.2" ||
+		len(chart.Thresholds) != 1 || chart.Thresholds[0].Value != 3726 {
+		t.Fatalf("VRRP heartbeat series = %+v, %v", series, ok)
+	}
+	if want := heartbeatNow.Add(-5*time.Minute - time.Minute).Truncate(time.Second); len(liveSince) == 0 || liveSince[len(liveSince)-1].Before(want) {
+		t.Errorf("history requested since %v", liveSince)
+	}
+	var peak float64
+	var heard int
+	for _, v := range chart.Values[0] {
+		if v != nil {
+			heard++
+			peak = max(peak, *v)
+		}
+	}
+	if heard < 25 || peak != 5000 {
+		t.Errorf("heartbeat ages: %d buckets heard, peak %v ms; want about 30 and the 5 s gap", heard, peak)
+	}
+	tick, ok := p.LatestTick(context.Background())
+	if ok {
+		if vals := tick.(ring.TickPayload).Metrics["vrrp:LAN-GW:4"]; len(vals) != 1 || vals[0] != 1500 {
+			t.Errorf("VRRP tick = %v", vals)
+		}
+	}
+	if _, ok := p.QuerySeries(context.Background(), "vrrp:LAN-GW:4", "24h"); ok {
+		t.Error("VRRP heartbeats served beyond the listener's one-hour history")
+	}
+	render("/interfaces/vip/LAN-GW/192.0.2.99", http.StatusNotFound)
+
+	iface.Addresses = append(iface.Addresses, collect.Address{CIDR: vip + "/32"})
+	store.Record(now.Add(time.Second), system.Snapshot{}, collect.InterfaceSnapshot{Interfaces: []collect.Interface{iface}})
+	render(path, http.StatusOK, "Bound locally", ">192.0.2.10 (local)</a>")
+	render("/interfaces/vip/LAN-GW/2001:db8::1", http.StatusOK, "Not bound")
+	render("/interfaces/vip/SINGLE-VIP/198.51.100.1", http.StatusOK, ">198.51.100.10 (local)</a>")
+
+	store.Record(now.Add(2*time.Second), system.Snapshot{}, collect.InterfaceSnapshot{})
+	render(path, http.StatusOK, ">Unknown</td>", ">Local IP unknown</a>")
+
+	// Without the listener, journal evidence must not pose as a current heartbeat or priority.
+	p.VRRPLiveFn = func(context.Context, time.Time) (probe.VRRPSnapshot, error) {
+		return probe.VRRPSnapshot{}, errors.New("probe has no VRRP listener")
+	}
+	p.vrrpLiveAt = time.Time{}
+	body = render(path, http.StatusOK, "Heartbeat listener unavailable", `<p class="page-lead">Keepalived journal: 192.0.2.2 last advertised ACTIVE at 2026-11-16 21:41:15 UTC with priority 70.</p>`)
+	if strings.Contains(body, ">2026-11-16 21:41:15 UTC</td>") || strings.Contains(body, ">70 · advertised</td>") {
+		t.Error("journal advertisement shown as the current heartbeat")
+	}
+	if strings.Contains(body, `data-metric="vrrp:`) {
+		t.Error("heartbeat chart shown without a listener")
 	}
 }
 
@@ -1322,7 +1491,7 @@ vpn {
 		{"/services", []string{"Kea DHCPv4", "DHCP pools", "Containers / HA"}, nil},
 		{"/services?tab=dhcp", []string{"192.168.10.0/24", "1 / 100", "1.0%"}, nil},
 		{"/services?tab=containers", []string{"pihole", "pihole/pihole:latest", "lan-net"}, nil},
-		{"/services?tab=ha", []string{"VRRP · LAN-GW", "MASTER", "IPsec · 198.51.100.10", "vti0"}, []string{"DO-NOT-LEAK"}},
+		{"/services?tab=ha", []string{"VRRP · LAN-GW", "ACTIVE", "IPsec · 198.51.100.10", "vti0"}, []string{"DO-NOT-LEAK"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := httptest.NewRecorder()

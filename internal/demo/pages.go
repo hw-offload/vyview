@@ -59,18 +59,19 @@ type LogSource struct {
 
 // ShellMeta describes the router identity and available navigation sources.
 type ShellMeta struct {
-	Live         bool
-	Hostname     string
-	Footer       string
-	User         string
-	LogoutCSRF   string
-	HiddenPaths  map[string]bool
-	Config       *vyosconfig.Node
-	RuntimeRoots map[string]bool
-	RootSections map[string][]Section // navigation metadata only; never gather page data to populate the rail
-	Interfaces   map[string]bool
-	SelectedNode string
-	Release      release.Status
+	Live                bool
+	Hostname            string
+	Footer              string
+	User                string
+	LogoutCSRF          string
+	HiddenPaths         map[string]bool
+	Config              *vyosconfig.Node
+	RuntimeRoots        map[string]bool
+	RootSections        map[string][]Section // navigation metadata only; never gather page data to populate the rail
+	Interfaces          map[string]bool
+	InterfaceVirtualIPs []NavItem
+	SelectedNode        string
+	Release             release.Status
 }
 
 // MetaProvider is optionally implemented by live providers to customize shell chrome.
@@ -112,6 +113,7 @@ type SplitMeter struct {
 
 type Page struct {
 	Path, Title, Description, Source string
+	Lead                             []string // standalone facts shown as their own lines under the description
 	Sections                         []Section
 	StorageFiles                     *StorageFiles
 	Series                           map[string]*Series
@@ -879,6 +881,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 			"Physical & L2":          "Ports, VLANs & PPPoE",
 			"Tunnels & VPN Overlays": "L3 routed overlays",
 			"Loopback & Control":     "Host loopback",
+			"Virtual IPs":            "VRRP addresses",
 		}
 		groupIndex := map[string]int{}
 		for _, rec := range v.Records {

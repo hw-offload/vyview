@@ -1227,6 +1227,10 @@ h3 {
   margin-top: 3px;
 }
 
+.page-heading p.page-lead {
+  color: var(--text);
+}
+
 .content:has(> .system-heading) {
   margin-inline: 0;
 }

@@ -51,6 +51,8 @@ type Provider struct {
 	JournalImagesFn func() []logs.Image
 	RoutingFn       func(ctx context.Context) (routing.Snapshot, error)
 	ServicesFn      func(ctx context.Context) services.Snapshot
+	VRRPJournalFn   func(context.Context, fs.FS) (services.VRRPJournalSnapshot, error)
+	VRRPLiveFn      func(context.Context, time.Time) (probe.VRRPSnapshot, error) // defaults to Probe.VRRP
 	WAN             *wan.Service
 
 	cacheMu          sync.Mutex
@@ -72,6 +74,10 @@ type Provider struct {
 	servicesCache    services.Snapshot
 	servicesCachedAt time.Time
 	hasServicesCache bool
+	vrrpJournal      cachedVRRPJournal
+	vrrpLive         probe.VRRPSnapshot
+	vrrpLiveAt       time.Time
+	hasVRRPLive      bool
 	nftCache         probe.NftSnapshot
 	nftCachedAt      time.Time
 	hasNftCache      bool
@@ -138,6 +144,7 @@ func NewProviderWithHub(store *ring.Store, hub *sse.Hub) *Provider {
 		JournalImagesFn: logs.ArchivedImages,
 		RoutingFn:       routing.Collect,
 		ServicesFn:      services.Collect,
+		VRRPJournalFn:   services.CollectVRRPJournal,
 		journalCache:    make(map[string]cachedJournal),
 		countScan:       make(chan struct{}, 1),
 	}
@@ -151,9 +158,12 @@ func (p *Provider) Subscribe() (<-chan struct{}, func()) {
 	return p.hub.Subscribe()
 }
 
-func (p *Provider) QuerySeries(_ context.Context, metric, rangeID string) (any, bool) {
+func (p *Provider) QuerySeries(ctx context.Context, metric, rangeID string) (any, bool) {
 	if metric == "wan:speedtest" {
 		return p.store.SpeedtestSeries(rangeID), true
+	}
+	if strings.HasPrefix(metric, "vrrp:") {
+		return p.vrrpSeries(ctx, metric, rangeID)
 	}
 	snap, hasSnap := p.store.Latest()
 	if rangeID == "live" && !sensorMetricAvailable(metric, snap, hasSnap) {
@@ -220,7 +230,7 @@ func sensorMetricAvailable(metric string, snap ring.Snapshot, hasSnap bool) bool
 	return true
 }
 
-func (p *Provider) LatestTick(_ context.Context) (any, bool) {
+func (p *Provider) LatestTick(ctx context.Context) (any, bool) {
 	tick, ok := p.store.LatestTick()
 	if !ok {
 		return nil, false
@@ -235,6 +245,9 @@ func (p *Provider) LatestTick(_ context.Context) (any, bool) {
 		if vals, ok := p.Diag.LatestTickValues(); ok {
 			tick.Metrics["diag:rtt"] = vals
 		}
+	}
+	for metric, vals := range p.vrrpTickMetrics(ctx) {
+		tick.Metrics[metric] = vals
 	}
 	return tick, true
 }
@@ -280,9 +293,14 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 			ifaces[iface.Name] = true
 		}
 	}
+	var virtualIPs []demo.NavItem
+	for _, vip := range interfaceVIPs(config, snap.Interfaces.Interfaces) {
+		virtualIPs = append(virtualIPs, demo.NavItem{Title: vip.navTitle(), Href: vip.path(), Icon: "icon-topology"})
+	}
 	return demo.ShellMeta{
-		Config:     config,
-		Interfaces: ifaces,
+		Config:              config,
+		Interfaces:          ifaces,
+		InterfaceVirtualIPs: virtualIPs,
 		RootSections: map[string][]demo.Section{
 			"/config": configSections, "/logs": logSections, "/clients": hostSectionsFor(config),
 			"/internet": wanSections(probeSections, hasSnap && pickWAN(snap.Interfaces) != nil),
@@ -290,7 +308,7 @@ func (p *Provider) Meta(ctx context.Context) demo.ShellMeta {
 			"/routing":  routingSections, "/services": serviceSections,
 		},
 		RuntimeRoots: map[string]bool{
-			"interfaces": hasSnap && len(snap.Interfaces.Interfaces) > 0,
+			"interfaces": (hasSnap && len(snap.Interfaces.Interfaces) > 0) || len(virtualIPs) > 0,
 			"protocols":  hasSnap && snap.Interfaces.DefaultRoute != nil,
 			"system":     true,
 			"container":  podman && len(pod.Containers) > 0,
@@ -503,7 +521,7 @@ func (p *Provider) overviewConfigured(ctx context.Context, o *demo.Overview, cfg
 			var groups []string
 			for _, g := range services.CollectVRRP(cfg.Root, snap.Interfaces.Interfaces) {
 				// A locally bound VIP is observable; absence alone is not a BACKUP role.
-				if g.State == "MASTER" {
+				if g.State == "ACTIVE" {
 					groups = append(groups, g.Name+": local VIP")
 				}
 			}
@@ -783,6 +801,8 @@ func (p *Provider) Page(ctx context.Context, path, rangeID, _ string) (demo.Page
 	switch {
 	case path == "/interfaces":
 		return p.interfacesPage(snap, hasSnap), nil
+	case strings.HasPrefix(path, "/interfaces/vip/"):
+		return p.interfaceVIPPage(ctx, path, snap)
 	case strings.HasPrefix(path, "/interfaces/"):
 		name := strings.TrimPrefix(path, "/interfaces/")
 		return p.interfaceDetailPage(ctx, name, rangeID, snap, hasSnap)
@@ -915,11 +935,9 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 			},
 		},
 	}
-	if !hasSnap {
-		return page
+	if hasSnap {
+		page.PhysicalPorts = portTiles(snap)
 	}
-
-	page.PhysicalPorts = portTiles(snap)
 
 	records := make([]demo.Record, 0, len(snap.Interfaces.Interfaces))
 	for i, iface := range snap.Interfaces.Interfaces {
@@ -1010,6 +1028,15 @@ func (p *Provider) interfacesPage(snap ring.Snapshot, hasSnap bool) demo.Page {
 			SparkTX:    sparkTX,
 		}
 		records = append(records, rec)
+	}
+	cfg, _ := p.loadConfigCached()
+	vips := interfaceVIPs(cfg.Root, snap.Interfaces.Interfaces)
+	if len(vips) > 0 {
+		page.Description = "Live kernel links, throughput, and configured VRRP virtual IPs."
+		page.Source += " & VyOS configuration"
+		for _, vip := range vips {
+			records = append(records, vip.record())
+		}
 	}
 	page.Sections[0].Records = records
 	return page
@@ -3304,7 +3331,12 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 	// Tab 4: VRRP groups & IPsec tunnels.
 	vrrpGroups := services.CollectVRRP(cfgRoot, ifaces)
 	for i, vg := range vrrpGroups {
-		det := fmt.Sprintf("VRRP group %s (VRID %s, priority %s) on %s · VIPs: %s.", vg.Name, vg.VRID, vg.Priority, vg.Interface, strings.Join(vg.Addresses, ", "))
+		var addresses []string
+		for _, vip := range vg.Addresses {
+			addresses = append(addresses, vip.CIDR)
+		}
+		addressList := strings.Join(addresses, ", ")
+		det := fmt.Sprintf("VRRP group %s (VRID %s, priority %s) on %s · VIPs: %s.", vg.Name, vg.VRID, vg.Priority, vg.Interface, addressList)
 		rel := "/interfaces"
 		if vg.Interface != "" {
 			rel = "/interfaces/" + vg.Interface
@@ -3315,7 +3347,7 @@ func (p *Provider) servicesPage(ctx context.Context, snap ring.Snapshot, hasSnap
 			Status:  vg.State,
 			Detail:  det,
 			Related: rel,
-			Values:  []string{"VRRP", vg.Interface, fmt.Sprintf("VRID %s · %s", vg.VRID, strings.Join(vg.Addresses, ", "))},
+			Values:  []string{"VRRP", vg.Interface, fmt.Sprintf("VRID %s · %s", vg.VRID, addressList)},
 		})
 	}
 	ipsecPeers := services.CollectIPsec(cfgRoot, ifaces)

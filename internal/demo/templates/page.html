@@ -8,7 +8,7 @@
       <div class="page-heading{{if or (eq .Path `/system` `/system/offload`) .SystemEvidence}} system-heading{{end}}">
         <div>
           <h1>{{.Title}}</h1>
-          <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}{{if .Driver}}
+          <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{range .Lead}}<p class="page-lead">{{.}}</p>{{end}}{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}{{if .Driver}}
             · driver {{.Driver}}{{end}}{{if and .MAC (ne .MAC `n/a`)}} · MAC {{.MAC}}{{end}}</p>{{end}}
         </div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}} · {{.Source}}</span>
       </div>
@@ -771,7 +771,7 @@
                         <use href="#{{.Icon}}"></use>
                       </svg>{{end}}
                       <a class="mono iface-link" href="{{.Href}}">{{.Name}}</a>
-                      <span class="iface-type-label">- {{.Category}}{{if .MTU}} (MTU {{.MTU}}){{end}}, <span class="{{if eq .Status `Down`}}interface-down{{else}}iface-state-up{{end}}">{{.Status}}</span></span>
+                      <span class="iface-type-label">- {{.Category}}{{if .MTU}} (MTU {{.MTU}}){{end}}, <span class="{{if eq .Status `Down`}}interface-down{{else if or (ne .Category `VRRP`) (eq .Status `Bound locally`)}}iface-state-up{{end}}">{{.Status}}</span></span>
                     </div>
                     <div class="iface-sub">{{.Detail}}{{if .Underlay}} · <a class="underlay-link mono"
                         href="{{.UnderlayLink}}">↳ via {{.Underlay}}</a>{{end}}</div>
@@ -823,7 +823,7 @@
                         <use href="#{{.Icon}}"></use>
                       </svg>{{end}}
                       <a class="mono iface-link" href="{{.Href}}">{{.Name}}</a>
-                      <span class="iface-type-label">- {{.Category}}{{if .MTU}} (MTU {{.MTU}}){{end}}, <span class="{{if eq .Status `Down`}}interface-down{{else}}iface-state-up{{end}}">{{.Status}}</span></span>
+                      <span class="iface-type-label">- {{.Category}}{{if .MTU}} (MTU {{.MTU}}){{end}}, <span class="{{if eq .Status `Down`}}interface-down{{else if or (ne .Category `VRRP`) (eq .Status `Bound locally`)}}iface-state-up{{end}}">{{.Status}}</span></span>
                     </div>
                     <div class="iface-sub">{{.Detail}}{{if .Parent}} · <span class="parent-ref mono">on
                         {{.Parent}}</span>{{end}}{{if .Underlay}} · <a class="underlay-link mono"
