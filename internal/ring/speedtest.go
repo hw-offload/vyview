@@ -86,6 +86,7 @@ type NullableSeries struct {
 	Series     []ColumnarMeta `json:"series"`
 	Timestamps []float64      `json:"timestamps"`
 	Values     [][]*float64   `json:"values"`
+	Thresholds []Threshold    `json:"thresholds,omitempty"`
 }
 
 // RecordSpeedtest keeps a bandwidth run in RAM and, with persistent storage attached,

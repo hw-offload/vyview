@@ -43,6 +43,15 @@ func RunJournalJSON(ctx context.Context, lines int, since string, identifiers ..
 	return runJournalJSON(ctx, JournalScope{}, lines, since, 7, "", false, false, identifiers)
 }
 
+// RunVRRPJournal retains transitions and peer advertisements even when recent
+// health-check messages would otherwise push them out of the journal tail.
+func RunVRRPJournal(ctx context.Context) ([]byte, error) {
+	out, err := runJournalJSON(ctx, JournalScope{}, 500, "", 7, "", false, true, []string{"Keepalived_vrrp"},
+		"_SYSTEMD_UNIT=keepalived.service", "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_PID",
+		`--grep=^(\(.+\) (Entering |Master received advert from |received lower priority \()|Stopped$)`)
+	return journalFilterResult(out, err)
+}
+
 // KernelFilter splits the kernel source into VyOS firewall log lines and
 // every other kernel message.
 type KernelFilter int
@@ -85,6 +94,10 @@ func runJournalPage(ctx context.Context, scope JournalScope, lines int, since st
 		return nil, fmt.Errorf("invalid kernel filter %d", filter)
 	}
 	out, err := runJournalJSON(ctx, scope, lines, since, priority, cursor, at, older, identifiers, extra...)
+	return journalFilterResult(out, err)
+}
+
+func journalFilterResult(out []byte, err error) ([]byte, error) {
 	var failure *commandFailure
 	if errors.As(err, &failure) && failure.exitCode == 1 && failure.stderr == "" && len(out) == 0 {
 		// journalctl --grep exits 1, silently, when no entry matches.

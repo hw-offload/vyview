@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,6 +52,7 @@ func main() {
 	netspeedBin := flags.String("netspeed", "", "deprecated and ignored: the speed-test providers are built in; use -speedtest=true to turn them on")
 	speedInterval := flags.Duration("speedtest-interval", time.Hour, "interval between WAN speed-test runs (0 disables)")
 	speedProviders := flags.String("speedtest-providers", "", "comma-separated speed-test providers to run (default: ookla,fast,fastly,apple,mlab,cloudflare; waveform runs only when listed)")
+	probePeers := flags.String("probe-peer-uids", "", "comma-separated extra UIDs admitted on the probe socket besides root, vyos and vyview (e.g. a systemd DynamicUser web unit)")
 	podmanState := flags.String("podman-state", containers.DefaultStatePath, "Podman snapshot file written by podman-export mode and read by probe mode")
 	updateURL := flags.String("update-url", release.DefaultFeedURL, "release feed (version.json) checked every 12 h for a newer vyview; 'none' disables")
 	showVersion := flags.Bool("version", false, "print the vyview version and exit")
@@ -69,7 +71,11 @@ func main() {
 
 	if *mode == "probe" {
 		log.Printf("vyview-probe %s read-only UNIX socket: %s", release.Version, *probeSock)
-		srv := &probe.Server{PodmanState: *podmanState}
+		peers, err := parseUIDList(*probePeers)
+		if err != nil {
+			log.Fatalf("vyview-probe: -probe-peer-uids: %v", err)
+		}
+		srv := &probe.Server{PodmanState: *podmanState, PeerUIDs: peers}
 		if err := srv.ListenAndServe(ctx, *probeSock); err != nil {
 			log.Fatalf("vyview-probe failed: %v", err)
 		}
@@ -276,6 +282,21 @@ func main() {
 
 // startUpdateCheck polls the release feed in the background so the header can
 // show when a newer vyview is published.
+func parseUIDList(list string) ([]uint32, error) {
+	var uids []uint32
+	for _, f := range strings.Split(list, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		v, err := strconv.ParseUint(f, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid UID %q", f)
+		}
+		uids = append(uids, uint32(v))
+	}
+	return uids, nil
+}
+
 func startUpdateCheck(ctx context.Context, feed string) (webui.Options, error) {
 	if feed == "" || feed == "none" {
 		log.Print("update check disabled")

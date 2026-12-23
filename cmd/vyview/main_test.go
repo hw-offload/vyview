@@ -207,3 +207,15 @@ func TestStartSpeedTestsAppliesAndSavesProviderSwitches(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUIDList(t *testing.T) {
+	got, err := parseUIDList(" 62672, ,0")
+	if err != nil || len(got) != 2 || got[0] != 62672 || got[1] != 0 {
+		t.Fatalf("parseUIDList = %v, %v", got, err)
+	}
+	for _, bad := range []string{"-1", "vyview", "4294967296"} {
+		if _, err := parseUIDList(bad); err == nil {
+			t.Errorf("parseUIDList(%q) accepted an invalid UID", bad)
+		}
+	}
+}

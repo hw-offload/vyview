@@ -44,8 +44,21 @@ type VRRPGroup struct {
 	VRID      string
 	Interface string
 	Priority  string
-	Addresses []string
-	State     string // "MASTER", "BACKUP", "Down"
+	// AdvertiseInterval is the configured heartbeat interval in seconds; 0 means the default 1 s.
+	AdvertiseInterval int
+	HelloSource       netip.Addr
+	Addresses         []VRRPAddress
+	Peers             []netip.Addr
+	Disabled          bool
+	State             string // "MASTER", "BACKUP", "Down"
+}
+
+type VRRPAddress struct {
+	CIDR             string
+	IP               netip.Addr
+	Interface        string
+	InterfacePresent bool
+	Bound            bool
 }
 
 // IPsecPeer represents a VyOS IPsec site-to-site peer (all secrets omitted).
@@ -357,7 +370,7 @@ func extractConfiguredContainers(cfgRoot *vyosconfig.Node) []ContainerStatus {
 	return out
 }
 
-// CollectVRRP extracts configured VyOS VRRP groups and detects live MASTER vs BACKUP
+// CollectVRRP extracts configured VyOS VRRP groups and detects live ACTIVE vs BACKUP
 // state by checking whether each group's virtual IP is currently present on the interface.
 func CollectVRRP(cfgRoot *vyosconfig.Node, ifaces []collect.Interface) []VRRPGroup {
 	if cfgRoot == nil {
@@ -394,33 +407,64 @@ func CollectVRRP(cfgRoot *vyosconfig.Node, ifaces []collect.Interface) []VRRPGro
 				vg.VRID = sub.Value
 			case "priority":
 				vg.Priority = sub.Value
-			case "address":
-				if sub.Value != "" {
-					vg.Addresses = append(vg.Addresses, sub.Value)
+			case "advertise-interval":
+				vg.AdvertiseInterval, _ = strconv.Atoi(sub.Value)
+			case "hello-source-address":
+				vg.HelloSource, _ = netip.ParseAddr(sub.Value)
+			case "peer-address":
+				if peer, err := netip.ParseAddr(sub.Value); err == nil {
+					vg.Peers = append(vg.Peers, peer)
 				}
+			case "disable":
+				vg.Disabled = true
 			}
 		}
 		if iface, ok := ifaceByName[vg.Interface]; ok {
 			if !iface.LinkUp {
 				vg.State = "Down"
-			} else {
-				for _, vip := range vg.Addresses {
-					vipHost := strings.Split(vip, "/")[0]
-					for _, a := range iface.Addresses {
-						if strings.Split(a.CIDR, "/")[0] == vipHost {
-							vg.State = "MASTER"
-							break
+			}
+		}
+		for _, sub := range grp.Children {
+			raw := sub.Value
+			switch {
+			case sub.Name == "address":
+			case sub.Block && strings.HasPrefix(sub.Name, "address "):
+				raw = strings.Trim(strings.TrimPrefix(sub.Name, "address "), `"'`)
+			default:
+				continue
+			}
+			vip := VRRPAddress{CIDR: raw, IP: addressHost(raw), Interface: vg.Interface}
+			if !vip.IP.IsValid() {
+				continue
+			}
+			if bind := findCfgChild(sub, "interface"); bind != nil && bind.Value != "" {
+				vip.Interface = bind.Value
+			}
+			if iface, ok := ifaceByName[vip.Interface]; ok {
+				vip.InterfacePresent = true
+				for _, a := range iface.Addresses {
+					if addressHost(a.CIDR) == vip.IP {
+						vip.Bound = true
+						if vg.State != "Down" {
+							vg.State = "ACTIVE"
 						}
-					}
-					if vg.State == "MASTER" {
 						break
 					}
 				}
 			}
+			vg.Addresses = append(vg.Addresses, vip)
 		}
 		out = append(out, vg)
 	}
 	return out
+}
+
+func addressHost(s string) netip.Addr {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Addr()
+	}
+	addr, _ := netip.ParseAddr(s)
+	return addr
 }
 
 // CollectIPsec extracts configured VyOS IPsec site-to-site peers (omitting all secrets)

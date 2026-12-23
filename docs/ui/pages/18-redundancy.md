@@ -21,7 +21,7 @@ flowchart TD
 
 ## Layout & Key Views
 
-- **Router (VRRP):** Per-group VRID, virtual IPs, current state (`MASTER` / `BACKUP` / `FAULT`), priority, preempt status, peer IP, and failover event timeline.
+- **Router (VRRP):** Per-group VRID, virtual IPs, current state (`ACTIVE` / `BACKUP` / `FAULT`, RFC 9568 names), priority, preempt status, peer IP, and failover event timeline.
 - **State Sync (`conntrack-sync`):** Answers *"do active sessions survive a failover?"* — shows peer reachability, synced flow count, sync errors/drops, and last sync time.
 - **WAN Failover:** Active vs. standby WAN uplinks, probe targets, trigger thresholds, and switchover history.
 - **Rings (MRP / IEC 62439-2):** Shown once VyOS supports MRP — displays ring health (`Closed` / `Open`), MRM/MRC node role, ring ports, blocked port indicator, and sub-2-second ring transition timeline.

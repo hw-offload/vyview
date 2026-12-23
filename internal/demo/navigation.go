@@ -200,6 +200,12 @@ func (s *Shell) buildNavigation(route string, meta ShellMeta) {
 				detail := "/interfaces/" + url.PathEscape(ifName)
 				entry.Items = append(entry.Items, NavItem{Title: ifName, Href: link(detail), Icon: inventory.Icon, Current: route == detail})
 			}
+			for _, vip := range meta.InterfaceVirtualIPs {
+				detail, err := url.PathUnescape(vip.Href)
+				vip.Current = err == nil && route == detail
+				vip.Href = link(vip.Href)
+				entry.Items = append(entry.Items, vip)
+			}
 			if entry.Open {
 				s.Views = entry.Items
 			}

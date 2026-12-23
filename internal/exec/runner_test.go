@@ -149,6 +149,20 @@ func readArgs(t *testing.T, file string) string {
 	return strings.Join(strings.Fields(string(b)), " ")
 }
 
+func TestVRRPJournalReadsBoundedKeepalivedHistory(t *testing.T) {
+	argsFile := fakeJournalctl(t, "exit 1") // journalctl --grep returns 1 for no matches
+	out, err := RunVRRPJournal(context.Background())
+	if len(out) != 0 || err != nil {
+		t.Fatalf("no matching Keepalived events: %q, %v", out, err)
+	}
+	args := readArgs(t, argsFile)
+	for _, want := range []string{"-n 500 ", "--reverse ", "_SYSTEMD_UNIT=keepalived.service", "SYSLOG_IDENTIFIER=Keepalived_vrrp", "--grep=", "|Stopped$)"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing journal constraint %q in %s", want, args)
+		}
+	}
+}
+
 func TestCountJournalStreamsOneExactBand(t *testing.T) {
 	argsFile := fakeJournalctl(t, "printf 'kernel\\nsshd\\nkernel\\n'")
 	var got []string

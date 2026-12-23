@@ -34,9 +34,13 @@ type Server struct {
 	AllowedGroups []string // defaults to vyattacfg, vyattaop, sudo, adm
 	VerifyFn      func(ctx context.Context, user, pass string) error
 	PodmanState   string // vyview-podman snapshot; defaults to containers.DefaultStatePath
+	// PeerUIDs are admitted on the socket in addition to root, the probe's own UID, vyos and vyview.
+	PeerUIDs []uint32
 	// PingFn and GatewaysFn default to raw ICMP and the kernel's default routes.
 	PingFn     func(ctx context.Context, target string, count int) (diag.ProbeResult, error)
 	GatewaysFn func() ([]netip.Addr, error)
+
+	vrrp *vrrpListener // passive VRRP heartbeat receiver, started by ListenAndServe
 }
 
 // ListenAndServe starts the read-only probe server on sockPath (chmod 0660) until ctx is canceled.
@@ -57,8 +61,11 @@ func (s *Server) ListenAndServe(ctx context.Context, sockPath string) error {
 		_ = ln.Close()
 		return err
 	}
-	ln = wrapProbePeerCheck(ln, nil)
+	ln = wrapProbePeerCheck(ln, s.PeerUIDs)
 
+	if s.vrrp == nil {
+		s.vrrp = startVRRPListener(ctx)
+	}
 	httpSrv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 3 * time.Second,
@@ -154,6 +161,22 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, offload.Snapshot(r.Context()))
 	})
 	mux.HandleFunc("GET /v1/ping", s.handlePing(&pingLimiter{}))
+	mux.HandleFunc("GET /v1/vrrp", func(w http.ResponseWriter, r *http.Request) {
+		if s.vrrp == nil {
+			http.Error(w, "vrrp listener unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var since int64
+		if raw := r.URL.Query().Get("since"); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n <= 0 {
+				http.Error(w, "invalid since", http.StatusBadRequest)
+				return
+			}
+			since = n
+		}
+		writeJSON(w, s.vrrp.snapshot(since, time.Now()))
+	})
 	statePath := s.PodmanState
 	if statePath == "" {
 		statePath = containers.DefaultStatePath
@@ -311,6 +334,18 @@ func (c *Client) getJSONWith(ctx context.Context, hc *http.Client, path string, 
 func (c *Client) Nft(ctx context.Context) (NftSnapshot, error) {
 	var out NftSnapshot
 	err := c.getJSON(ctx, "/v1/nft", &out)
+	return out, err
+}
+
+// VRRP returns the passively received VRRP heartbeats; a non-zero since adds
+// each sender's arrival times after it.
+func (c *Client) VRRP(ctx context.Context, since time.Time) (VRRPSnapshot, error) {
+	var out VRRPSnapshot
+	path := "/v1/vrrp"
+	if !since.IsZero() {
+		path += "?since=" + strconv.FormatInt(since.UnixMilli(), 10)
+	}
+	err := c.getJSON(ctx, path, &out)
 	return out, err
 }
 
