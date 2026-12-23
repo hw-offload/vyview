@@ -21,7 +21,7 @@ type KernelModule struct {
 
 type OSInfo struct {
 	DistroID, DistroLike, DistroVersion, DistroCodename string
-	DebianVersion, Architecture, RunningImage           string
+	DebianVersion, Architecture, RunningImage, BootID   string
 	KernelTaint                                         uint64
 	HasTaint                                            bool
 	KdumpLoaded                                         bool
@@ -130,6 +130,9 @@ func readOSInfo(root fs.FS, machine string) OSInfo {
 	}
 	if data, err := fs.ReadFile(root, "proc/cmdline"); err == nil {
 		info.RunningImage = parseRunningImage(string(data))
+	}
+	if data, err := fs.ReadFile(root, "proc/sys/kernel/random/boot_id"); err == nil {
+		info.BootID = strings.TrimSpace(string(data))
 	}
 	if value, ok := readUint64(root, "proc/sys/kernel/tainted"); ok {
 		info.KernelTaint, info.HasTaint = value, true

@@ -1991,6 +1991,12 @@ func systemOSPage(snap ring.Snapshot, info system.OSInfo, inventoryAvailable boo
 			Values: []string{s.Kernel, strings.TrimSpace(info.Architecture + " · " + s.CPUModel)},
 		})
 	}
+	if info.BootID != "" {
+		sec.Records = append(sec.Records, demo.Record{
+			ID: "boot-id", Name: "Boot ID", Status: "Measured", Category: "Operating system & boot",
+			Values: []string{info.BootID, "Identifies the current kernel boot"},
+		})
+	}
 	if info.RunningImage != "" {
 		sec.Records = append(sec.Records, demo.Record{
 			ID: "running-image", Name: "Active image", Status: "Running", Category: "Operating system & boot",

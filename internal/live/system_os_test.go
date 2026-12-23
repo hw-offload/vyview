@@ -158,11 +158,13 @@ func TestSystemStorageSummarizesMountedPartitionsNotOverlayOrDuplicateBinds(t *t
 }
 
 func TestSystemOSPageLoadsAndCachesInventoryOnDemand(t *testing.T) {
+	const bootID = "48a234df-accd-4626-84f3-babab3fa0aa0"
 	provider := NewProvider(ring.NewStore(1))
 	provider.ConfigRoot = fstest.MapFS{
-		"etc/os-release":      {Data: []byte("ID=vyos\nVERSION_ID=1.5\n")},
-		"etc/debian_version":  {Data: []byte("13.2\n")},
-		"var/lib/dpkg/status": {Data: []byte("Package: base-files\nStatus: install ok installed\nArchitecture: amd64\nVersion: 13.8+deb13u8\n\n")},
+		"etc/os-release":                 {Data: []byte("ID=vyos\nVERSION_ID=1.5\n")},
+		"etc/debian_version":             {Data: []byte("13.2\n")},
+		"proc/sys/kernel/random/boot_id": {Data: []byte(bootID + "\n")},
+		"var/lib/dpkg/status":            {Data: []byte("Package: base-files\nStatus: install ok installed\nArchitecture: amd64\nVersion: 13.8+deb13u8\n\n")},
 	}
 	page, err := provider.Page(t.Context(), "/system/os", "live", "")
 	if err != nil {
@@ -171,12 +173,33 @@ func TestSystemOSPageLoadsAndCachesInventoryOnDemand(t *testing.T) {
 	if !provider.hasOSInfoCache {
 		t.Fatal("OS inventory was not cached")
 	}
+	var hasBootID, hasPackage bool
 	for _, record := range page.Sections[0].Records {
+		if record.ID == "boot-id" {
+			hasBootID = record.Name == "Boot ID" && record.Category == "Operating system & boot" &&
+				len(record.Values) > 0 && record.Values[0] == bootID
+		}
 		if record.ID == "package-base-files" && len(record.Values) > 0 && record.Values[0] == "13.8+deb13u8" {
-			return
+			hasPackage = true
 		}
 	}
-	t.Fatalf("OS page omitted installed package version: %+v", page.Sections[0].Records)
+	if !hasBootID || !hasPackage {
+		t.Fatalf("OS page missing expected inventory (boot ID: %t, package version: %t): %+v", hasBootID, hasPackage, page.Sections[0].Records)
+	}
+}
+
+func TestSystemOSPageOmitsUnavailableBootID(t *testing.T) {
+	for _, root := range []fstest.MapFS{
+		{},
+		{"proc/sys/kernel/random/boot_id": {Data: []byte("\n")}},
+	} {
+		page := systemOSPage(ring.Snapshot{}, system.CollectOSInfo(root), true)
+		for _, record := range page.Sections[0].Records {
+			if record.ID == "boot-id" {
+				t.Fatalf("OS page showed an unavailable boot ID: %+v", record)
+			}
+		}
+	}
 }
 
 func ptrFloat64(value float64) *float64 {
