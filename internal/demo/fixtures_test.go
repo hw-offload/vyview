@@ -473,15 +473,7 @@ func fixturePages() map[string]Page {
 				row("shunt", "Suricata shunt", "Active", "Example inspected-versus-shunted dataplane snapshot.", "", "160", "1,024"),
 			}},
 		}},
-		"/offload": {Title: "HW Offload", Description: "Simulated FDO hardware offload snapshot; no hardware is attached.", Source: "FDO generic netlink and dpaa_eth counters", Sections: []Section{
-			{ID: "summary", Title: "Summary", Columns: []string{"Reading", "Detail"}, Records: []Record{
-				row("packets", "Packets forwarded in hardware", "Measured", "Example share of port packets FMan forwarded without the CPU.", "/offload?tab=ports", "91.2%", "8.1M HW · 784k CPU"),
-				row("engine", "FDO offload engine", "Healthy", "Example engine state with no policy revocation in progress.", "/offload?tab=engine", "Idle", "1,204 flows of unlimited"),
-			}},
-			{ID: "muram", Title: "MURAM", Columns: []string{"Bytes", "Share"}, Records: []Record{
-				row("used", "Used", "Healthy", "Example FMan MURAM use.", "", "214.0 KiB", "55.7%"),
-			}},
-		}},
+		"/offload": fixtureOffload(),
 		"/config": {Title: "Configuration", Description: "Read-only fixture tree, set commands, redacted diff, and history.", Source: "Redacted configuration archive", Sections: []Section{
 			{ID: "tree", Title: "Tree", Columns: []string{"Value"}, Records: []Record{
 				row("wan", "interfaces / ethernet / eth0", "Configured", "Primary WAN address and interface description.", "/interfaces/eth0", "203.0.113.42/24"),

@@ -68,7 +68,7 @@
 {{end}}
 {{define "root-icon"}}<span class="nav-icon-slot" aria-hidden="true"><svg class="nav-icon"><use href="#{{.Icon}}"></use></svg></span>{{end}}
 {{define "child-icon"}}<svg class="nav-child-icon" aria-hidden="true" focusable="false"><use href="#{{.}}"></use></svg>{{end}}
-{{define "section-views"}}<nav class="section-views" aria-label="Section views">{{range .}}<a href="{{.Href}}" title="{{.Title}}" aria-label="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}>{{template "child-icon" .Icon}}<span class="view-label">{{.Title}}</span></a>{{end}}</nav>{{end}}
+{{define "section-views"}}<nav class="section-views" aria-label="Section views">{{range .}}{{with .Group}}<span class="view-group">{{.}}</span>{{end}}<a href="{{.Href}}" title="{{.Title}}" aria-label="{{.Title}}" {{if .Current}}class="nav-active" aria-current="page"{{end}}>{{template "child-icon" .Icon}}<span class="view-label">{{.Title}}</span></a>{{end}}</nav>{{end}}
 {{define "topbar"}}<header class="topbar">
   <span class="router-name" data-router-name>{{.Hostname}}</span>
   <div class="top-actions">

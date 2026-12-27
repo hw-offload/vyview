@@ -209,6 +209,7 @@ func (p *Provider) systemOffloadPage(ctx context.Context, snap ring.Snapshot, ha
 	}
 	if len(page.Sections) == 0 {
 		page = p.dataplanePage(ctx, snap, hasSnap)
+		page.Description = "Forwarding paths and kernel crypto engines, with details from the sources available on this router."
 		if crypto := offloadCrypto(snap.System.CryptoEngines, probe.OffloadSnapshot{}, probe.OffloadSnapshot{}, 0); len(crypto.Records) > 0 {
 			page.Sections = append(page.Sections, crypto)
 		}
@@ -217,6 +218,5 @@ func (p *Provider) systemOffloadPage(ctx context.Context, snap ring.Snapshot, ha
 		return demo.Page{}, demo.ErrNotFound
 	}
 	page.Path, page.Title = "/system/offload", "Offload"
-	page.Description = "Forwarding paths and kernel crypto engines, with details from the sources available on this router."
 	return page, nil
 }

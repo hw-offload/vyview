@@ -272,6 +272,25 @@ func (s *Shell) placeSubviews(route, href string, views []Tab, landing bool) {
 	s.ContextSection = &NavSection{Title: path.Base(route), Href: href, Icon: icon, Primary: true, Landing: landing, Subviews: views}
 }
 
+// tabIcon is the icon of one child view. Offload lists its FDO ports by name.
+func tabIcon(route, id string) string {
+	if route != "/system/offload" && route != "/offload" {
+		return subviewIcon(id)
+	}
+	switch id {
+	case "flows":
+		return "icon-connections"
+	case "engine":
+		return "icon-acceleration"
+	case "cpu":
+		return "icon-system"
+	case "crypto":
+		return "icon-shield"
+	default:
+		return "icon-ethernet"
+	}
+}
+
 func subviewIcon(id string) string {
 	switch id {
 	case "overview":

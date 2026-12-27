@@ -531,11 +531,11 @@ func TestLiveOffloadPageSharesAndHidesEmptyTabs(t *testing.T) {
 			if mode == "hardware" {
 				t0 := time.Unix(1_000, 0)
 				state := 0
-				p.offPrev = probe.OffloadSnapshot{CollectedAt: t0, PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1000, CPURxPackets: 1000}}}
+				p.offPrev = probe.OffloadSnapshot{CollectedAt: t0, PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1000, CPURxPackets: 1000, HWRxBytes: 1_000_000, CPURxBytes: 1_000_000}}}
 				p.offCache = probe.OffloadSnapshot{
 					CollectedAt: t0.Add(10 * time.Second), Family: "fdo",
 					Engine:    &probe.ASK2Info{DriverVersion: "1.0", NumFlows: 3, RevokeState: &state, MURAMTotal: 1000, MURAMFree: 250, Fallbacks: probe.ASK2Fallbacks{HWError: 2}},
-					PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1900, CPURxPackets: 1100}},
+					PortStats: []probe.FDOPortStats{{Ifname: "eth3", HWRxPackets: 1900, CPURxPackets: 1100, HWRxBytes: 10_000_000, CPURxBytes: 2_000_000}},
 				}
 				p.hasOffCache = true
 			}
@@ -550,32 +550,39 @@ func TestLiveOffloadPageSharesAndHidesEmptyTabs(t *testing.T) {
 				}
 				tabs := map[string]demo.Section{}
 				for _, section := range page.Sections {
-					if len(section.Records) == 0 {
+					if len(section.Records) == 0 && page.Offload[section.ID] == nil {
 						t.Errorf("empty tab %s exposed", section.ID)
 					}
 					tabs[section.ID] = section
 				}
-				for _, id := range []string{"summary", "engine", "ports", "fallbacks", "muram"} {
+				for _, id := range []string{"overview", "engine"} {
 					if _, ok := tabs[id]; !ok {
 						t.Errorf("tab %s missing", id)
 					}
 				}
-				for _, id := range []string{"flows", "crypto", "softnet", "queues", "kernel"} {
+				for _, id := range []string{"flows", "crypto", "cpu"} {
 					if _, ok := tabs[id]; ok {
 						t.Errorf("tab %s shown without data", id)
 					}
 				}
-				// 900 of the 1,000 packets in the last 10 s were forwarded in hardware.
-				if got := tabs["summary"].Records[0].Values[0]; got != "90.0%" {
-					t.Errorf("hardware packet share = %q, want 90.0%%", got)
+				overview := page.Offload["overview"]
+				// 9 of the 10 MB and 900 of the 1,000 packets in the last 10 s were forwarded in hardware.
+				if len(overview.Splits) != 1 || overview.Splits[0].HardwarePct != "90.0%" || overview.Splits[0].Hardware != "7.2 Mb/s" {
+					t.Errorf("hardware byte share = %+v, want 90.0%% at 7.2 Mb/s", overview.Splits)
 				}
-				if sm := page.SplitMeters["summary"]; sm == nil || sm.LeftPct != 90 {
-					t.Errorf("summary split meter = %+v", sm)
+				if want := "over the last 10 s. By packets it is 90.0%."; !strings.Contains(overview.SplitNote, want) {
+					t.Errorf("share note = %q, want %q", overview.SplitNote, want)
 				}
-				for _, r := range tabs["fallbacks"].Records {
-					if r.ID == "fb-hw-error" && r.Status != "Warning" {
-						t.Errorf("hardware error fallbacks status = %s", r.Status)
+				hwError := ""
+				for _, table := range overview.Tables {
+					for _, r := range table.Rows {
+						if table.ID == "fallbacks" && r.Name == "Hardware error" {
+							hwError = r.Status
+						}
 					}
+				}
+				if hwError != "Warning" {
+					t.Errorf("hardware error fallbacks status = %q", hwError)
 				}
 			}
 			handler, err := demo.HandlerWithProvider(p)
@@ -590,7 +597,7 @@ func TestLiveOffloadPageSharesAndHidesEmptyTabs(t *testing.T) {
 			if mode == "hardware" {
 				rec = httptest.NewRecorder()
 				handler.ServeHTTP(rec, httptest.NewRequest("GET", "/system/offload", nil))
-				if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "Packets in hardware") || !strings.Contains(body, ">Measured<") {
+				if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, "Hardware and CPU share") || !strings.Contains(body, "Why flows stay on the CPU") {
 					t.Errorf("offload page render: status %d", rec.Code)
 				}
 			}

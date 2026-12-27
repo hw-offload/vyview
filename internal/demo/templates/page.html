@@ -7,7 +7,7 @@
     <main id="main" class="content">
       <div class="page-heading{{if or (eq .Path `/system` `/system/offload`) .SystemEvidence}} system-heading{{end}}">
         <div>
-          <h1>{{.Title}}</h1>
+          <h1>{{if and .OffloadView .OffloadView.Heading}}{{.OffloadView.Heading}}{{else}}{{.Title}}{{end}}</h1>{{with .OffloadView}}{{if .State}}<p class="offload-state">{{with .Mode}}<span class="offload-badge offload-{{$.OffloadView.ModeTone}}">{{.}}</span> {{end}}<span>{{template "status-icon" .StateTone}} {{.State}}</span>{{with .Facts}} <span class="muted">{{.}}</span>{{end}}</p>{{end}}{{with .Lead}}<p class="offload-lead">{{.}}</p>{{end}}{{end}}
           <p>{{.Description}}{{if .Summary}} · {{.Summary}}{{end}}</p>{{with .InterfaceDetail}}<p>{{.State}} · {{.Mode}}{{if .Driver}}
             · driver {{.Driver}}{{end}}{{if and .MAC (ne .MAC `n/a`)}} · MAC {{.MAC}}{{end}}</p>{{end}}
         </div><span class="source">{{if .Shell.Live}}Live{{else}}Fixture{{end}} · {{.Source}}</span>
@@ -156,6 +156,7 @@
         <div class="copy-row"><code><span aria-hidden="true">$ </span>sudo systemctl edit vyview.service &amp;&amp; sudo systemctl restart vyview.service</code><button type="button" class="copy-icon-btn" data-copy="sudo systemctl edit vyview.service && sudo systemctl restart vyview.service" aria-describedby="enable-speedtest-title" aria-label="Copy systemctl command" title="Copy systemctl command"><svg aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button></div>
         <p data-copy-status role="status"></p>{{end}}
       </section>{{end}}
+      {{$offloadWhole := and .OffloadView .OffloadView.Whole}}{{if $offloadWhole}}{{template "offload-view" .OffloadView}}{{end}}
       {{if .SummaryMetrics}}<section aria-label="Snapshot summary">
         <div class="kpi-grid interface-kpis">{{range .SummaryMetrics}}<article class="card kpi status-{{.Status}}">
             <h3>{{.Name}}</h3>
@@ -679,7 +680,7 @@
         {{else}}<p class="empty">{{if eq .Scenario `unavailable`}}This fixture source is unavailable.{{else}}No current readings match this view.{{end}}</p>{{end}}</div>
       </section>
       {{end}}
-      {{if not (or (eq .Path `/system`) .SystemEvidence $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab .LeasesTab)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
+      {{if not (or (eq .Path `/system`) .SystemEvidence $configTree $configSet $vitalsTab $bandwidthTab .SingleInterface .MapTab .LeasesTab $offloadWhole)}}<section class="card" id="firewall-rules" aria-labelledby="records-title">
         <div class="card-heading">
           <h2 id="records-title">{{if eq .Path `/system/offload`}}{{or .CurrentView (index .Sections 0).Title}}{{else if eq .Path `/interfaces`}}{{if eq .ViewMode `flat`}}All interfaces
             (flat){{else}}Interface hierarchy{{end}}{{else if .LogCards}}Journal entries{{else}}Records{{end}}</h2>
@@ -931,6 +932,7 @@
       </section>
       {{end}}
       {{end}}
+      {{if and .OffloadView (not .OffloadView.Whole)}}{{template "offload-tables" .OffloadView}}{{end}}
       {{with .ForwardingLinks}}<p>Related forwarding views: {{range $i, $link := .}}{{if $i}} · {{end}}<a href="{{$link.Href}}">{{$link.Title}}</a>{{end}}</p>{{end}}
       {{with .StorageFiles}}<section class="card analytics storage-files" aria-labelledby="storage-files-title">
         <div class="card-heading">

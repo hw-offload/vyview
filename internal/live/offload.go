@@ -157,18 +157,20 @@ var fdoParamDocs = map[string]string{
 	"sec_rate":            "A policer limits traffic sent to the SEC/CAAM engine.",
 }
 
-// offloadPage builds /offload. With block false it never waits for the probe,
-// so the navigation can decide whether to list the page.
+// offloadPage builds /offload: the overview, one view per FDO port, and the
+// views of the hardware all ports share. With block false it never waits for
+// the probe, so the navigation can decide whether to list the page.
 func (p *Provider) offloadPage(ctx context.Context, snap ring.Snapshot, hasSnap, block bool) demo.Page {
 	page := demo.Page{
 		Path:        "/offload",
-		Title:       "HW Offload",
-		Description: "How much traffic the hardware forwards without the CPU, and the state of every offload engine that reports it.",
-		Source:      "FDO generic netlink (ynl), fdo module parameters, dpaa_eth ethtool counters, /proc, debugfs and conntrack",
+		Title:       "Offload",
+		Description: "What forwards the traffic of each port, and how much of it the hardware carries without the CPU.",
+		Source:      "FDO generic netlink (ynl), fdo module parameters, dpaa_eth ethtool counters, /proc, debugfs, conntrack and the saved configuration",
 		TabNotes:    map[string]string{},
 		Summaries:   map[string][]demo.KPI{},
 		Meters:      map[string][]demo.Meter{},
 		SplitMeters: map[string]*demo.SplitMeter{},
+		Offload:     map[string]*demo.OffloadView{},
 	}
 	off, prev, hasOff := p.loadOffloadCached(ctx, block)
 	dt := 0.0
@@ -179,155 +181,66 @@ func (p *Provider) offloadPage(ctx context.Context, snap ring.Snapshot, hasSnap,
 		page.Source += " · snapshot " + off.CollectedAt.UTC().Format("15:04:05 UTC")
 	}
 	ct, hasCT := p.loadConntrackCached(ctx)
+	var root *vyosconfig.Node
+	if cfg, ok := p.loadConfigCached(); ok {
+		root = cfg.Root
+	}
 
-	sections := []demo.Section{
-		offloadSummary(&page, off, prev, hasOff, dt, ct, hasCT),
-	}
-	if hasOff {
-		sections = append(sections,
-			offloadEngine(&page, off),
-			offloadPorts(&page, off, prev, dt),
-			offloadFlows(&page, off),
-			offloadFlowMix(off),
-			offloadFallbacks(&page, off, prev, dt),
-			offloadMemory(&page, off),
-			offloadPunt(off),
-			offloadQueues(off, prev, dt),
-			offloadIRQs(&page, off, prev, dt),
-			offloadSoftnet(off, prev, dt),
-		)
-	}
-	sections = append(sections, offloadCrypto(snap.System.CryptoEngines, off, prev, dt))
-	if hasOff {
-		sections = append(sections, offloadNICs(off))
-	}
-	sections = append(sections, p.offloadKernel(&page, snap, hasSnap, ct, hasCT))
-	for _, s := range sections {
-		if len(s.Records) > 0 {
-			page.Sections = append(page.Sections, s)
+	ports := offloadPortModes(root, off)
+	paged := map[string]bool{}
+	if slices.ContainsFunc(ports, func(m portMode) bool { return m.mode == modeFDO || m.mode == modeVPP }) || off.Engine != nil {
+		page.Sections = append(page.Sections, demo.Section{ID: "overview", Title: "Overview", Root: true})
+		page.Offload["overview"] = offloadOverview(ports, off, prev, hasOff, dt, ct, hasCT)
+		for _, m := range ports {
+			if m.mode != modeFDO || !hasOff {
+				continue
+			}
+			sec := demo.Section{ID: m.name, Title: m.name}
+			if len(paged) == 0 {
+				sec.Group = "FDO ports"
+			}
+			paged[m.name] = true
+			page.Sections = append(page.Sections, sec)
+			page.Offload[m.name] = offloadPortView(m, off, prev, dt)
 		}
 	}
+
+	shared := "Shared hardware"
+	add := func(id, title string, sections ...demo.Section) {
+		sections = slices.DeleteFunc(sections, func(s demo.Section) bool { return len(s.Records) == 0 })
+		if len(sections) == 0 {
+			return
+		}
+		main := sections[0]
+		note := page.TabNotes[main.ID]
+		if main.ID != id {
+			page.Meters[id], page.SplitMeters[id] = page.Meters[main.ID], page.SplitMeters[main.ID]
+			delete(page.Meters, main.ID)
+			delete(page.SplitMeters, main.ID)
+		}
+		var rest []demo.OffloadTable
+		for _, s := range sections[1:] {
+			rest = append(rest, offloadTable(s, page.TabNotes[s.ID]))
+		}
+		if len(rest) > 0 {
+			page.Offload[id] = &demo.OffloadView{Tables: rest}
+		}
+		if note != "" {
+			page.TabNotes[id] = note
+		}
+		main.ID, main.Title, main.Group = id, title, shared
+		shared = ""
+		page.Sections = append(page.Sections, main)
+	}
+	unpaged := off
+	unpaged.DPAAPorts = slices.DeleteFunc(slices.Clone(off.DPAAPorts), func(d probe.DPAAPortDetail) bool { return paged[d.Port] })
+	unpaged.NICs = slices.DeleteFunc(slices.Clone(off.NICs), func(n probe.NICFeatures) bool { return paged[n.Iface] })
+	add("flows", "Flows", offloadFlows(&page, off), offloadFlowMix(off))
+	add("engine", "Engine", offloadEngine(&page, off), offloadMemory(off), offloadPunt(off))
+	add("cpu", "CPU path", p.offloadKernel(&page, snap, hasSnap, ct, hasCT), offloadSoftnet(off, prev, dt), offloadIRQs(&page, off, prev, dt),
+		offloadQueues(unpaged, prev, dt), offloadNICs(unpaged))
+	add("crypto", "Crypto", offloadCrypto(snap.System.CryptoEngines, off, prev, dt))
 	return page
-}
-
-func offloadSummary(page *demo.Page, off, prev probe.OffloadSnapshot, hasOff bool, dt float64, ct probe.ConntrackSnapshot, hasCT bool) demo.Section {
-	sec := demo.Section{ID: "summary", Title: "Summary", Columns: []string{"Reading", "Detail"}}
-	var kpis []demo.KPI
-
-	if hasOff && len(off.PortStats) > 0 {
-		var hwP, cpuP, hwB, cpuB, pHwP, pCpuP, pHwB, pCpuB uint64
-		for _, ps := range off.PortStats {
-			hwP += ps.HWRxPackets + ps.HWTxPackets
-			cpuP += ps.CPURxPackets + ps.CPUTxPackets
-			hwB += ps.HWRxBytes + ps.HWTxBytes
-			cpuB += ps.CPURxBytes + ps.CPUTxBytes
-		}
-		for _, ps := range prev.PortStats {
-			pHwP += ps.HWRxPackets + ps.HWTxPackets
-			pCpuP += ps.CPURxPackets + ps.CPUTxPackets
-			pHwB += ps.HWRxBytes + ps.HWTxBytes
-			pCpuB += ps.CPURxBytes + ps.CPUTxBytes
-		}
-		window := "since the offload module loaded"
-		curHwP, curCpuP, curHwB, curCpuB := float64(hwP), float64(cpuP), float64(hwB), float64(cpuB)
-		if r1, ok1 := counterRate(hwP, pHwP, dt); ok1 {
-			r2, ok2 := counterRate(cpuP, pCpuP, dt)
-			r3, ok3 := counterRate(hwB, pHwB, dt)
-			r4, ok4 := counterRate(cpuB, pCpuB, dt)
-			if ok2 && ok3 && ok4 && r1+r2 > 0 {
-				curHwP, curCpuP, curHwB, curCpuB = r1, r2, r3, r4
-				window = fmt.Sprintf("over the last %.0f s", dt)
-			}
-		}
-		pktPct, pktOK := share(curHwP, curHwP+curCpuP)
-		bytePct, byteOK := share(curHwB, curHwB+curCpuB)
-		kpis = append(kpis,
-			demo.KPI{Name: "Packets in hardware", Value: pctText(pktPct, pktOK), Detail: "of port packets " + window, Status: "info"},
-			demo.KPI{Name: "Bytes in hardware", Value: pctText(bytePct, byteOK), Detail: "of port bytes " + window, Status: "info"},
-		)
-		sec.Records = append(sec.Records,
-			demo.Record{ID: "packets", Name: "Packets forwarded in hardware", Status: "Measured", Related: "/system/offload?tab=ports",
-				Detail: fmt.Sprintf("FMan forwarded %s of the packets seen on FDO ports %s; the rest reached or left the CPU. Totals: %s in hardware, %s through the CPU.", pctText(pktPct, pktOK), window, formatCount(hwP), formatCount(cpuP)),
-				Values: []string{pctText(pktPct, pktOK), formatCount(hwP) + " HW · " + formatCount(cpuP) + " CPU"}},
-			demo.Record{ID: "bytes", Name: "Bytes forwarded in hardware", Status: "Measured", Related: "/system/offload?tab=ports",
-				Detail: fmt.Sprintf("Byte share forwarded by FMan %s.", window),
-				Values: []string{pctText(bytePct, byteOK), formatBytes(hwB) + " HW · " + formatBytes(cpuB) + " CPU"}},
-		)
-		if pktOK {
-			page.SplitMeters["summary"] = &demo.SplitMeter{
-				Title:  "Packets: hardware vs. CPU (" + window + ")",
-				LeftID: "packets", LeftLabel: "Hardware (FMan)", LeftReading: pctText(pktPct, true), LeftDetail: "forwarded without the CPU",
-				RightID: "packets", RightLabel: "CPU (kernel)", RightReading: pctText(100-pktPct, true), RightDetail: "received or sent by the CPU",
-				LeftPct: pktPct,
-			}
-		}
-	}
-
-	if hasOff && off.Engine != nil {
-		e := off.Engine
-		limit := "unlimited"
-		if e.MaxFlows > 0 {
-			limit = formatCount(e.MaxFlows)
-		}
-		label, st, detail := revokeState(e.RevokeState)
-		kst := "ok"
-		switch st {
-		case "Warning":
-			kst = "warning"
-		case "Critical":
-			kst = "critical"
-		}
-		kpis = append(kpis, demo.KPI{Name: "Offload engine", Value: label, Detail: engineName(off) + " · " + detail, Status: kst})
-		kpis = append(kpis, demo.KPI{Name: "Hardware flows", Value: formatCount(e.NumFlows), Detail: "of " + limit + " allowed", Status: "info"})
-		sec.Records = append(sec.Records, demo.Record{ID: "engine", Name: engineName(off), Status: st, Related: "/system/offload?tab=engine",
-			Detail: fmt.Sprintf("Driver %s, microcode %s, %d FMan. %s", e.DriverVersion, e.UcodeVersion, e.NumFMan, detail),
-			Values: []string{label, formatCount(e.NumFlows) + " flows of " + limit}})
-		if f := off.Flows; f != nil && f.Total > 0 && !f.Truncated {
-			pct, _ := share(float64(f.Offloaded), float64(f.Total))
-			sec.Records = append(sec.Records, demo.Record{ID: "flow-share", Name: "FDO flows installed in silicon", Status: "Measured", Related: "/system/offload?tab=flows",
-				Detail: fmt.Sprintf("%d of %d flows FDO tracks are programmed in FMan; the others are pending admission or install.", f.Offloaded, f.Total),
-				Values: []string{fmt.Sprintf("%.1f%%", pct), fmt.Sprintf("%d of %d", f.Offloaded, f.Total)}})
-		}
-		var total uint64
-		for _, r := range fallbackReasons {
-			total += r.get(e.Fallbacks)
-		}
-		sec.Records = append(sec.Records, demo.Record{ID: "fallbacks", Name: "Flows kept in software", Status: "Measured", Related: "/system/offload?tab=fallbacks",
-			Detail: "Flows FDO declined to offload since it loaded, summed over every reason.", Values: []string{formatCount(total), "see Fallbacks"}})
-		if e.MURAMTotal > 0 {
-			used := e.MURAMTotal - min(e.MURAMFree, e.MURAMTotal)
-			pct, _ := share(float64(used), float64(e.MURAMTotal))
-			mst := "ok"
-			if pct >= 85 {
-				mst = "warning"
-			}
-			kpis = append(kpis, demo.KPI{Name: "FMan MURAM", Value: fmt.Sprintf("%.1f%%", pct), Detail: formatBytes(e.MURAMFree) + " free of " + formatBytes(e.MURAMTotal), Status: mst})
-		}
-	} else if hasOff && len(off.Params) > 0 {
-		sec.Records = append(sec.Records, demo.Record{ID: "engine", Name: "FDO engine", Status: "Warning", Related: "/system/offload?tab=engine",
-			Detail: "The fdo module is loaded but did not answer its generic netlink query, so flow, port and MURAM figures are unavailable.",
-			Values: []string{"Not answering", "module parameters only"}})
-	}
-
-	if hasCT && ct.Total > 0 {
-		pct, _ := share(float64(ct.Offloaded), float64(ct.Total))
-		kpis = append(kpis, demo.KPI{Name: "Offloaded connections", Value: fmt.Sprintf("%.1f%%", pct),
-			Detail: fmt.Sprintf("%s HW · %s flowtable · %s kernel", formatCount(uint64(max(ct.HardwareOffload, 0))), formatCount(uint64(max(ct.Offloaded-ct.HardwareOffload, 0))), formatCount(uint64(max(ct.Software, 0)))), Status: "info"})
-		sec.Records = append(sec.Records, demo.Record{ID: "conntrack", Name: "Connections offloaded", Status: "Measured", Related: "/system/offload?tab=kernel",
-			Detail: fmt.Sprintf("%d of %d tracked connections are offloaded: %d to hardware and %d to the kernel flowtable fast path.", ct.Offloaded, ct.Total, ct.HardwareOffload, ct.Offloaded-ct.HardwareOffload),
-			Values: []string{fmt.Sprintf("%.1f%%", pct), fmt.Sprintf("%d of %d", ct.Offloaded, ct.Total)}})
-	}
-	if len(kpis) > 0 {
-		page.Summaries["summary"] = kpis
-	}
-	return sec
-}
-
-func engineName(off probe.OffloadSnapshot) string {
-	if off.Family == "ask" {
-		return "ASK2 offload engine"
-	}
-	return "FDO offload engine"
 }
 
 func offloadEngine(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
@@ -370,65 +283,6 @@ func offloadEngine(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
 	return sec
 }
 
-func offloadPorts(page *demo.Page, off, prev probe.OffloadSnapshot, dt float64) demo.Section {
-	sec := demo.Section{ID: "ports", Title: "Ports", Columns: []string{"HW packets", "HW bytes", "HW rate", "CPU rate", "Armed"}}
-	prevBy := map[string]probe.FDOPortStats{}
-	for _, ps := range prev.PortStats {
-		prevBy[ps.Ifname] = ps
-	}
-	armedBy := map[string]probe.FDOArmedPort{}
-	portIface := map[int]string{}
-	if off.Flows != nil {
-		for _, pf := range off.Flows.ByPort {
-			if pf.Iface != "" {
-				portIface[pf.PortID] = pf.Iface
-			}
-		}
-	}
-	var unnamed []probe.FDOArmedPort
-	for _, a := range off.ArmedPorts {
-		if name := portIface[a.PortID]; name != "" {
-			armedBy[name] = a
-		} else {
-			unnamed = append(unnamed, a)
-		}
-	}
-	for _, ps := range off.PortStats {
-		hwP, cpuP := ps.HWRxPackets+ps.HWTxPackets, ps.CPURxPackets+ps.CPUTxPackets
-		hwB, cpuB := ps.HWRxBytes+ps.HWTxBytes, ps.CPURxBytes+ps.CPUTxBytes
-		pp, ppOK := share(float64(hwP), float64(hwP+cpuP))
-		bp, bpOK := share(float64(hwB), float64(hwB+cpuB))
-		hwRate, cpuRate := "—", "—"
-		if old, ok := prevBy[ps.Ifname]; ok {
-			if r, ok := counterRate(hwB, old.HWRxBytes+old.HWTxBytes, dt); ok {
-				hwRate = formatRate(r * 8)
-			}
-			if r, ok := counterRate(cpuB, old.CPURxBytes+old.CPUTxBytes, dt); ok {
-				cpuRate = formatRate(r * 8)
-			}
-		}
-		armed := "—"
-		if a, ok := armedBy[ps.Ifname]; ok {
-			armed = fmt.Sprintf("port 0x%02x", a.PortID)
-		} else if off.ArmedKnown && len(unnamed) == 0 {
-			armed = "Not armed"
-		}
-		sec.Records = append(sec.Records, demo.Record{ID: "port-" + ps.Ifname, Name: ps.Ifname, Status: "Measured", Related: "/interfaces/" + ps.Ifname,
-			Detail: fmt.Sprintf("Cumulative since load. RX: %s packets in hardware, %s to the CPU. TX: %s packets in hardware, %s from the CPU.",
-				formatCount(ps.HWRxPackets), formatCount(ps.CPURxPackets), formatCount(ps.HWTxPackets), formatCount(ps.CPUTxPackets)),
-			Values: []string{pctText(pp, ppOK), pctText(bp, bpOK), hwRate, cpuRate, armed}})
-	}
-	for _, a := range unnamed {
-		sec.Records = append(sec.Records, demo.Record{ID: fmt.Sprintf("armed-%02x", a.PortID), Name: fmt.Sprintf("FMan port 0x%02x", a.PortID), Status: "Armed",
-			Detail: "RX port armed for offload in fman_pcd; no current flow names its interface.",
-			Values: []string{"—", "—", "—", "—", fmt.Sprintf("port 0x%02x", a.PortID)}})
-	}
-	if off.ArmedKnown {
-		page.TabNotes["ports"] = fmt.Sprintf("%d FMan RX ports armed for offload.", len(off.ArmedPorts))
-	}
-	return sec
-}
-
 func offloadFlows(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
 	sec := demo.Section{ID: "flows", Title: "Top flows", Columns: []string{"Path", "NAT", "Bytes", "Packets", "Age / idle", "FMan port"}}
 	f := off.Flows
@@ -445,12 +299,6 @@ func offloadFlows(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
 	if f == nil {
 		return sec
 	}
-	age := func(s int64) string {
-		if s < 0 {
-			return "—"
-		}
-		return (time.Duration(s) * time.Second).String()
-	}
 	for _, fl := range f.Top {
 		st := "Offloaded"
 		if !fl.Offloaded {
@@ -462,10 +310,18 @@ func offloadFlows(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
 		}
 		in, out := cmp.Or(fl.In, "?"), cmp.Or(fl.Out, "?")
 		sec.Records = append(sec.Records, demo.Record{ID: "flow-" + strconv.FormatUint(fl.ID, 10), Name: fmt.Sprintf("%s %s → %s", fl.Proto, fl.Src, fl.Dst), Status: st,
-			Detail: fmt.Sprintf("%s flow %d from %s to %s; first seen %s ago, last hit %s ago.", fl.Family, fl.ID, in, out, age(fl.AgeSec), age(fl.IdleSec)),
-			Values: []string{in + " → " + out, nat, formatBytes(fl.Bytes), formatCount(fl.Packets), age(fl.AgeSec) + " / " + age(fl.IdleSec), fmt.Sprintf("0x%02x", fl.PortID)}})
+			Detail: fmt.Sprintf("%s flow %d from %s to %s; first seen %s ago, last hit %s ago.", fl.Family, fl.ID, in, out, flowAge(fl.AgeSec), flowAge(fl.IdleSec)),
+			Values: []string{in + " → " + out, nat, formatBytes(fl.Bytes), formatCount(fl.Packets), flowAge(fl.AgeSec) + " / " + flowAge(fl.IdleSec), fmt.Sprintf("0x%02x", fl.PortID)}})
 	}
 	return sec
+}
+
+// flowAge formats an age in seconds; -1 means unknown.
+func flowAge(s int64) string {
+	if s < 0 {
+		return "—"
+	}
+	return (time.Duration(s) * time.Second).String()
 }
 
 func offloadFlowMix(off probe.OffloadSnapshot) demo.Section {
@@ -501,33 +357,7 @@ func offloadFlowMix(off probe.OffloadSnapshot) demo.Section {
 	return sec
 }
 
-func offloadFallbacks(page *demo.Page, off, prev probe.OffloadSnapshot, dt float64) demo.Section {
-	sec := demo.Section{ID: "fallbacks", Title: "Fallbacks", Columns: []string{"Since load", "Rate"}}
-	if off.Engine == nil {
-		return sec
-	}
-	for _, r := range fallbackReasons {
-		v := r.get(off.Engine.Fallbacks)
-		rate := "—"
-		if prev.Engine != nil {
-			if x, ok := counterRate(v, r.get(prev.Engine.Fallbacks), dt); ok {
-				rate = fmt.Sprintf("%.1f/s", x)
-			}
-		}
-		st := "OK"
-		if v > 0 {
-			st = "Observed"
-			if r.warn {
-				st = "Warning"
-			}
-		}
-		sec.Records = append(sec.Records, demo.Record{ID: "fb-" + r.id, Name: r.name, Status: st, Detail: r.doc, Related: "/system/offload?tab=kernel", Values: []string{formatCount(v), rate}})
-	}
-	page.TabNotes["fallbacks"] = "Why FDO kept flows in software. Admission-gate counts are expected; hardware errors and flow-limit hits are not."
-	return sec
-}
-
-func offloadMemory(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
+func offloadMemory(off probe.OffloadSnapshot) demo.Section {
 	sec := demo.Section{ID: "muram", Title: "MURAM", Columns: []string{"Bytes", "Share"}}
 	e := off.Engine
 	if e == nil || e.MURAMTotal == 0 {
@@ -556,10 +386,6 @@ func offloadMemory(page *demo.Page, off probe.OffloadSnapshot) demo.Section {
 		sec.Records = append(sec.Records, demo.Record{ID: fmt.Sprintf("port-%02x", a.PortID), Name: fmt.Sprintf("FMan port 0x%02x", a.PortID), Status: "Armed", Category: "Per port",
 			Detail: fmt.Sprintf("Flow pool %s and management block %s reserved for this armed port.", formatBytes(a.PoolBytes), formatBytes(a.MgmtBytes)),
 			Values: []string{formatBytes(a.PoolBytes + a.MgmtBytes), pctOf(a.PoolBytes + a.MgmtBytes)}})
-	}
-	page.Meters["muram"] = []demo.Meter{
-		{ID: "used", Label: "MURAM used", Reading: formatBytes(used) + " / " + formatBytes(e.MURAMTotal), Value: clampUint64ToInt(used), Capacity: clampUint64ToInt(e.MURAMTotal)},
-		{ID: "flow-table", Label: "Flow table", Reading: formatBytes(e.MURAMFlowBytes), Value: clampUint64ToInt(e.MURAMFlowBytes), Capacity: clampUint64ToInt(e.MURAMTotal)},
 	}
 	return sec
 }
@@ -591,6 +417,51 @@ func offloadPunt(off probe.OffloadSnapshot) demo.Section {
 
 var qmanRejects = []string{"qman cg_tdrop", "qman wred", "qman error cond", "qman early window", "qman late window", "qman fq tdrop", "qman fq retired", "qman orp disabled"}
 
+// portQueues is one dpaa_eth port's queue health, read from ethtool -S.
+type portQueues struct {
+	congestion, status, interrupts string
+	rejects, rxErrors, drops       uint64
+	causes                         []string // non-zero QMan reject counters
+}
+
+func readPortQueues(d, old probe.DPAAPortDetail, hasOld bool, dt float64) portQueues {
+	q := portQueues{congestion: "Clear", status: "Healthy", interrupts: "—"}
+	for _, k := range qmanRejects {
+		q.rejects += d.Counters[k]
+		if d.Counters[k] > 0 {
+			q.causes = append(q.causes, fmt.Sprintf("%s %d", strings.TrimPrefix(k, "qman "), d.Counters[k]))
+		}
+	}
+	q.rxErrors = d.Counters["rx dma error"] + d.Counters["rx frame physical error"] + d.Counters["rx frame size error"] + d.Counters["rx header error"] + d.Totals["rx error"]
+	q.drops = d.Totals["rx dropped"] + d.Totals["tx dropped"] + d.Totals["tx error"]
+	if d.Counters["congested (0/1)"] != 0 {
+		q.congestion, q.status = "Congested", "Warning"
+	} else if n := d.Counters["entered congestion"]; n > 0 {
+		q.congestion = fmt.Sprintf("%d episodes, %d ms", n, d.Counters["congestion time (ms)"])
+	}
+	if q.rejects+q.rxErrors > 0 {
+		q.status = "Warning"
+	}
+	if hasOld {
+		if r, ok := counterRate(d.Totals["interrupts"], old.Totals["interrupts"], dt); ok {
+			q.interrupts = fmt.Sprintf("%.0f", r)
+		}
+	}
+	return q
+}
+
+func frameQueueRanges(ranges []probe.FQRange) []string {
+	var fqs []string
+	for _, fq := range ranges {
+		if fq.First == fq.Last {
+			fqs = append(fqs, fmt.Sprintf("%s %d", fq.Type, fq.First))
+		} else {
+			fqs = append(fqs, fmt.Sprintf("%s %d-%d", fq.Type, fq.First, fq.Last))
+		}
+	}
+	return fqs
+}
+
 func offloadQueues(off, prev probe.OffloadSnapshot, dt float64) demo.Section {
 	sec := demo.Section{ID: "queues", Title: "QMan & BMan", Columns: []string{"Buffers", "Congestion", "QMan rejects", "RX errors", "Drops", "Interrupts/s"}}
 	prevBy := map[string]probe.DPAAPortDetail{}
@@ -601,32 +472,8 @@ func offloadQueues(off, prev probe.OffloadSnapshot, dt float64) demo.Section {
 		if len(d.Totals)+len(d.Counters) == 0 {
 			continue
 		}
-		var rejects uint64
-		var parts []string
-		for _, k := range qmanRejects {
-			rejects += d.Counters[k]
-			if d.Counters[k] > 0 {
-				parts = append(parts, fmt.Sprintf("%s %d", strings.TrimPrefix(k, "qman "), d.Counters[k]))
-			}
-		}
-		rxErr := d.Counters["rx dma error"] + d.Counters["rx frame physical error"] + d.Counters["rx frame size error"] + d.Counters["rx header error"] + d.Totals["rx error"]
-		drops := d.Totals["rx dropped"] + d.Totals["tx dropped"] + d.Totals["tx error"]
-		cong := "Clear"
-		st := "Healthy"
-		if d.Counters["congested (0/1)"] != 0 {
-			cong, st = "Congested", "Warning"
-		} else if n := d.Counters["entered congestion"]; n > 0 {
-			cong = fmt.Sprintf("%d episodes, %d ms", n, d.Counters["congestion time (ms)"])
-		}
-		if rejects+rxErr > 0 {
-			st = "Warning"
-		}
-		irq := "—"
-		if old, ok := prevBy[d.Port]; ok {
-			if r, ok := counterRate(d.Totals["interrupts"], old.Totals["interrupts"], dt); ok {
-				irq = fmt.Sprintf("%.0f", r)
-			}
-		}
+		old, hasOld := prevBy[d.Port]
+		q := readPortQueues(d, old, hasOld, dt)
 		var extra []string
 		if v, ok := d.Counters["hw_offload_unavailable"]; ok {
 			extra = append(extra, fmt.Sprintf("hardware offload unavailable %d", v))
@@ -637,17 +484,10 @@ func offloadQueues(off, prev probe.OffloadSnapshot, dt float64) demo.Section {
 			}
 		}
 		slices.Sort(extra)
-		var fqs []string
-		for _, fq := range d.FQIDs {
-			if fq.First == fq.Last {
-				fqs = append(fqs, fmt.Sprintf("%s %d", fq.Type, fq.First))
-			} else {
-				fqs = append(fqs, fmt.Sprintf("%s %d-%d", fq.Type, fq.First, fq.Last))
-			}
-		}
+		fqs := frameQueueRanges(d.FQIDs)
 		detail := fmt.Sprintf("dpaa_eth %s (%s). Buffers counts what the driver seeded into its BMan pool %s, per CPU %v; it is not the hardware free count.", d.Port, cmp.Or(d.Driver, "driver unknown"), cmp.Or(d.BPID, "?"), d.PerCPU["bpool"])
-		if len(parts) > 0 {
-			detail += " QMan enqueue rejects: " + strings.Join(parts, ", ") + "."
+		if len(q.causes) > 0 {
+			detail += " QMan enqueue rejects: " + strings.Join(q.causes, ", ") + "."
 		}
 		if len(extra) > 0 {
 			detail += " " + strings.Join(extra, ", ") + "."
@@ -655,8 +495,8 @@ func offloadQueues(off, prev probe.OffloadSnapshot, dt float64) demo.Section {
 		if len(fqs) > 0 {
 			detail += " Frame queues: " + strings.Join(fqs, "; ") + "."
 		}
-		sec.Records = append(sec.Records, demo.Record{ID: "dpaa-" + d.Port, Name: d.Port, Status: st, Related: "/interfaces/" + d.Port, Detail: detail,
-			Values: []string{formatCount(d.Totals["bpool"]), cong, formatCount(rejects), formatCount(rxErr), formatCount(drops), irq}})
+		sec.Records = append(sec.Records, demo.Record{ID: "dpaa-" + d.Port, Name: d.Port, Status: q.status, Related: "/interfaces/" + d.Port, Detail: detail,
+			Values: []string{formatCount(d.Totals["bpool"]), q.congestion, formatCount(q.rejects), formatCount(q.rxErrors), formatCount(q.drops), q.interrupts}})
 	}
 	return sec
 }

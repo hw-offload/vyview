@@ -1,0 +1,59 @@
+{{define "offload-view"}}
+{{if .Ports}}<section class="card analytics" aria-labelledby="offload-ports-title">
+  <div class="card-heading"><h2 id="offload-ports-title">Offload per port</h2></div>
+  <ul class="offload-ports">{{range .Ports}}<li class="offload-port offload-{{.Tone}}">
+      <div class="offload-port-head"><h3>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h3>{{with .Code}}<span class="offload-code mono">{{.}}</span>{{end}}</div>
+      <strong>{{.Mode}}</strong>
+      <p class="muted">{{.Detail}}</p>
+      {{with .Warning}}<p class="offload-warning">{{template "status-icon" "warning"}} {{.}}</p>{{end}}
+      <dl>
+        <div><dt>FDO for IPv4</dt><dd>{{.IPv4}}</dd></div>
+        <div><dt>FDO for IPv6</dt><dd>{{.IPv6}}</dd></div>
+        <div><dt>Running</dt><dd>{{.Running}}</dd></div>
+      </dl>
+    </li>{{end}}</ul>
+  {{with .PortsNote}}<p class="muted source-note">{{.}}</p>{{end}}
+</section>{{end}}
+{{if .Splits}}<section class="card analytics" aria-labelledby="offload-share-title">
+  <div class="card-heading"><h2 id="offload-share-title">Hardware and CPU share{{if .Ports}}, FDO ports{{end}}</h2></div>
+  <div class="offload-splits">{{range .Splits}}<div>
+      {{with .Title}}<h3>{{.}}</h3>{{end}}
+      {{if .Known}}<div class="split-legend">
+        <span class="split-side"><span class="split-swatch split-swatch-left" aria-hidden="true"></span>Hardware <strong class="mono">{{.HardwarePct}}</strong> <span class="mono">{{.Hardware}}</span></span>
+        <span class="split-side"><span class="mono">{{.CPU}}</span> <strong class="mono">{{.CPUPct}}</strong> CPU<span class="split-swatch split-swatch-right" aria-hidden="true"></span></span>
+      </div>
+      <svg class="offload-bar" viewBox="0 0 1000 18" preserveAspectRatio="none" role="img" aria-label="{{with .Title}}{{.}}: {{end}}hardware {{.HardwarePct}}, CPU {{.CPUPct}}">
+        <rect class="split-left" x="0" y="0" width="{{printf `%.1f` .HardwareWidth}}" height="18"></rect>
+        <rect class="split-right" x="{{printf `%.1f` .HardwareWidth}}" y="0" width="{{printf `%.1f` .CPUWidth}}" height="18"></rect>
+      </svg>{{else}}<p class="muted">No traffic counted yet.</p>{{end}}
+    </div>{{end}}</div>
+  {{with .SplitNote}}<p class="muted source-note">{{.}}</p>{{end}}
+</section>{{end}}
+{{template "offload-tables" .}}
+{{if .Meters}}<section class="card analytics" aria-labelledby="offload-shared-title">
+  <div class="card-heading"><h2 id="offload-shared-title">Shared hardware</h2></div>
+  <ul class="meter-grid">{{range .Meters}}<li>
+      <div><span>{{.Label}}</span><strong>{{.Reading}}</strong></div>
+      {{if .Capacity}}<meter min="0" max="{{.Capacity}}" value="{{.Value}}" aria-label="{{.Label}}"></meter>{{end}}
+      {{with .Detail}}<p class="muted">{{.}}</p>{{end}}
+    </li>{{end}}</ul>
+  {{with .MeterNote}}<p class="muted source-note">{{.}}</p>{{end}}
+</section>{{end}}
+{{if .Missing}}<section class="card analytics" aria-labelledby="offload-missing-title">
+  <div class="card-heading"><h2 id="offload-missing-title">Not available yet</h2></div>
+  <dl class="offload-missing">{{range .Missing}}<div><dt>{{.Name}}</dt><dd>{{.Detail}}</dd></div>{{end}}</dl>
+</section>{{end}}
+{{end}}
+{{define "offload-tables"}}{{range .Tables}}<section class="card analytics">
+  <div class="card-heading"><h2 id="offload-{{.ID}}-title">{{.Title}}</h2></div>
+  {{with .Note}}<p class="muted tab-note">{{.}}</p>{{end}}
+  {{if .Rows}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="offload-{{.ID}}-title">
+    <table class="offload-table">
+      <thead><tr>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+      <tbody>{{range .Rows}}<tr>
+        <th scope="row">{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if eq .Status "Warning" "Critical"}} <span class="offload-row-status">{{if eq .Status "Critical"}}{{template "status-icon" "critical"}}{{else}}{{template "status-icon" "warning"}}{{end}} {{.Status}}</span>{{end}}{{with .Detail}}<p class="muted">{{.}}</p>{{end}}</th>
+        {{$bar := .Bar}}{{range $i, $value := .Values}}<td class="mono">{{$value}}{{if and $bar (eq $i 0)}}<svg class="offload-bar offload-row-bar" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"><rect class="split-left" x="0" y="0" width="{{printf `%.1f` $bar.HardwareWidth}}" height="8"></rect><rect class="split-right" x="{{printf `%.1f` $bar.HardwareWidth}}" y="0" width="{{printf `%.1f` $bar.CPUWidth}}" height="8"></rect></svg>{{end}}</td>{{end}}
+      </tr>{{end}}</tbody>
+    </table>
+  </div>{{else}}<p class="empty">{{.Empty}}</p>{{end}}
+</section>{{end}}{{end}}

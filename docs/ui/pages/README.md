@@ -49,4 +49,4 @@ The [Information Architecture](../information-architecture.md#3-lens-and-tree-ma
 19. [AI Diagnostics](19-ai-diagnostics.md) — Transient provider credentials, discovered models, preset/custom prompts and optional minimized-context preview; advisory only
 20. [WAN](20-internet.md) — Reachability attribution (ISP / upstream / local), throughput and usage, outage history, public IP, speed tests, and WAN link state
 21. [Containers](21-containers.md) — Podman containers, router interface → network → container map, health and published ports; per-container overview, network, storage, security, config and logs
-22. [HW Offload](22-hw-offload.md) — FDO hardware share of packets, bytes and flows; engine, fallbacks, MURAM, punt policer, QMan/BMan, portals, softnet, CAAM, NIC features and kernel flowtable offload
+22. [Offload](22-hw-offload.md) — Kernel, FDO or VPP per port; hardware share, flows and queue health per FDO port; fallbacks, engine, MURAM, CPU path and crypto

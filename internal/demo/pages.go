@@ -138,6 +138,7 @@ type Page struct {
 	LeasesTab                        string
 	DataStore                        *DataStore // Settings: retained history file and how an operator clears it
 	LogSummary                       *LogSummary
+	Offload                          map[string]*OffloadView // /system/offload layout by tab ID
 }
 
 type StorageFiles struct {
@@ -249,7 +250,8 @@ type Section struct {
 	ID, Title string
 	Columns   []string
 	Records   []Record
-	Root      bool // the root node's own content: shown at the bare page path, never listed as a child view
+	Root      bool   // the root node's own content: shown at the bare page path, never listed as a child view
+	Group     string // heading above this child view and the ones after it
 }
 
 type Series struct {
@@ -466,6 +468,7 @@ type RecordGroup struct {
 
 type Tab struct {
 	Title, Href, Icon string
+	Group             string // heading drawn above this link
 	Current           bool
 }
 
@@ -525,6 +528,7 @@ type PageView struct {
 	SystemEvidence                 bool
 	GroupSpan                      int // Name, Status and the section's columns
 	LogCards                       *LogCardsView
+	OffloadView                    *OffloadView
 }
 
 func (v PageView) CompactViews() []Tab {
@@ -705,7 +709,7 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		}
 		for _, tab := range page.Sections {
 			if !tab.Root {
-				v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: subviewIcon(tab.ID), Current: v.TabID == tab.ID})
+				v.Tabs = append(v.Tabs, Tab{Title: tab.Title, Href: link(page.Path, "tab", tab.ID), Icon: tabIcon(page.Path, tab.ID), Group: tab.Group, Current: v.TabID == tab.ID})
 			}
 		}
 		if len(v.Tabs) > 1 || (len(v.Tabs) > 0 && len(v.Tabs) < len(page.Sections)) {
@@ -745,6 +749,11 @@ func pageView(page Page, shared Shell, query url.Values) (PageView, error) {
 		v.ClearZone = link(page.Path, "tab", v.TabID, "q", v.Query, "sort", v.Sort)
 	}
 	v.SummaryMetrics = page.Summaries[v.TabID]
+	offload, err := offloadView(page.Offload[v.TabID], func(tab string) string { return link(page.Path, "tab", tab) }, evidenceLink)
+	if err != nil {
+		return v, err
+	}
+	v.OffloadView = offload
 	for _, panel := range page.Evidence[v.TabID] {
 		pv := EvidencePanelView{EvidencePanel: panel}
 		for _, record := range panel.Rows {

@@ -287,8 +287,8 @@ test('System opens component details on dedicated routes', async ({ page }) => {
     await expect(main.getByRole('navigation', { name: /^(System components|Offload evidence)$/ })).toHaveCount(0)
     await expect(rail.getByRole('link', { name: title.toLowerCase(), exact: true })).toHaveAttribute('aria-current', 'page')
     if (slug === 'offload') {
-      await rail.getByRole('link', { name: 'MURAM', exact: true }).click()
-      await expect(page).toHaveURL(/\/system\/offload\?tab=muram$/)
+      await rail.getByRole('link', { name: 'eth1', exact: true }).click()
+      await expect(page).toHaveURL(/\/system\/offload\?tab=eth1$/)
     }
     await rail.getByRole('link', { name: 'system', exact: true }).click()
     await expect(page).toHaveURL(/\/system$/)
@@ -370,9 +370,9 @@ test('mobile System opens the dashboard and keeps the remaining views reachable'
   await expect(page).toHaveURL(/\/system\/storage$/)
   await page.getByText('View: Storage', { exact: true }).click()
   await views.getByRole('link', { name: 'offload', exact: true }).click()
-  await page.getByText('View: Summary', { exact: true }).click()
-  await views.getByRole('link', { name: 'MURAM', exact: true }).click()
-  await expect(page).toHaveURL(/\/system\/offload\?tab=muram$/)
+  await page.getByText('View: offload', { exact: true }).click()
+  await views.getByRole('link', { name: 'eth1', exact: true }).click()
+  await expect(page).toHaveURL(/\/system\/offload\?tab=eth1$/)
 })
 
 test('conntrack and nat remain separate destinations outside the System component tree', async ({ page }) => {
@@ -597,6 +597,36 @@ test('zone matrix and offload meters open the corresponding evidence', async ({ 
   await page.goto('/dataplane')
   await page.getByRole('link', { name: 'Hardware share' }).click()
   await expect(page.getByRole('heading', { name: 'Hardware path · details' })).toBeVisible()
+})
+
+test('Offload shows what forwards each port before anything else', async ({ page }) => {
+  for (const width of [1440, 1000, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/system/offload')
+    const main = page.getByRole('main')
+    const first = main.getByRole('region').first()
+    await expect(first).toHaveAccessibleName('Offload per port')
+    const tiles = first.locator('.offload-port')
+    await expect(tiles).toHaveCount(5)
+    for (const [index, name, mode] of [[0, 'eth0', 'Kernel'], [1, 'eth1', 'FDO'], [4, 'eth4', 'VPP']]) {
+      await expect(tiles.nth(index).getByRole('heading', { name, exact: true })).toBeVisible()
+      await expect(tiles.nth(index).locator('strong')).toHaveText(mode)
+    }
+    await expect(tiles.nth(2)).toContainText('Set to FDO, running Kernel')
+    await expect(first.getByRole('link')).toHaveCount(3) // Kernel and VPP ports have no page
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await expect(tiles.nth(0).getByRole('link')).toHaveCount(0)
+    await tiles.nth(1).getByText('Running', { exact: true }).click({ force: true }) // The whole tile is the link
+    await expect(page).toHaveURL(/\/system\/offload\?tab=eth1$/)
+    await expect(main.getByRole('heading', { name: 'eth1 offload', level: 1 })).toBeVisible()
+    await expect(main.getByRole('img', { name: 'Received: hardware 98.3%, CPU 1.7%' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    for (const url of ['/system/offload', '/system/offload?tab=eth1', '/system/offload?tab=engine', '/system/offload?scoutTheme=light']) {
+      await page.goto(url)
+      const audit = await new AxeBuilder({ page }).analyze()
+      expect(audit.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
+    }
+  }
 })
 
 test('services list the local DNS entries and who can resolve them', async ({ page }) => {
