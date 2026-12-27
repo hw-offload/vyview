@@ -62,21 +62,13 @@ func configTags(n *vyosconfig.Node, name string) map[string]*vyosconfig.Node {
 	return tags
 }
 
-// armedByIface names armed FMan ports from the flows that enter them. An idle
-// port has no flows, so it stays in unnamed.
+// armedByIface splits the armed FMan ports into those the device tree gives an
+// interface and the rest.
 func armedByIface(off probe.OffloadSnapshot) (named map[string]probe.FDOArmedPort, unnamed []probe.FDOArmedPort) {
-	ifaces := map[int]string{}
-	if off.Flows != nil {
-		for _, pf := range off.Flows.ByPort {
-			if pf.Iface != "" {
-				ifaces[pf.PortID] = pf.Iface
-			}
-		}
-	}
 	named = map[string]probe.FDOArmedPort{}
 	for _, a := range off.ArmedPorts {
-		if name := ifaces[a.PortID]; name != "" {
-			named[name] = a
+		if a.Iface != "" {
+			named[a.Iface] = a
 		} else {
 			unnamed = append(unnamed, a)
 		}
@@ -321,7 +313,7 @@ func offloadOverview(ports []portMode, off, prev probe.OffloadSnapshot, hasOff b
 			if len(ids) == 1 {
 				noun = "FMan port " + ids[0] + " is"
 			}
-			v.PortsNote += " " + noun + " armed, but no current flow tells which interface that is."
+			v.PortsNote += " " + noun + " armed, but the device tree does not tell which interface that is."
 		}
 	}
 	missing := func(name, detail string) {

@@ -16,7 +16,7 @@ flowchart LR
         Y["ynl --family fdo<br/>get-info, get-muram,<br/>get-port-stats, dump-flows, dump-sas"]
         M["/sys/module/fdo/parameters"]
         D["debugfs: fman_pcd/0/fe_port,<br/>CAAM ctl counters, dpaa_wgfp/stats"]
-        E["ethtool -S / -k,<br/>/sys/class/net/*/fqids, bpids"]
+        E["ethtool -S / -k,<br/>/sys/class/net/*/fqids, bpids,<br/>device tree FMan ports"]
         P["/proc/interrupts, /proc/net/softnet_stat,<br/>/proc/crypto"]
     end
     Y & M & D & E & P --> O["GET /v1/offload"]
@@ -39,7 +39,7 @@ VyOS Frontier runs each Ethernet port in one of three modes. The overview shows 
 | VPP | S2 | `vpp settings interface ethN` | Not collected; the page says so |
 
 - VyOS refuses FDO and VPP on the same port.
-- `fe_port` lists FMan port IDs, not interface names. A name comes from flows that enter the port, so an armed port without flows has no name. While any armed port has no name, the other ports read **Not known** instead of **Kernel**.
+- `fe_port` lists FMan port IDs, not interface names. The probe names them from the device tree: the first `fsl,fman-ports` phandle of the interface's MAC node is its RX port, and that port's `cell-index` is the ID. This follows a renamed interface, which a fixed board map would not. While any armed port has no name, the other ports read **Not known** instead of **Kernel**.
 - When the configuration and the running state differ, the port shows both, for example "Set to FDO, running Kernel".
 
 ## Views
@@ -79,7 +79,6 @@ These additions refine the page above. Each one appears only after its source ha
 | --- | --- | --- | --- |
 | Hardware and CPU throughput history per port | Overview, FDO port | Stored FDO `get-port-stats` samples | Stack hardware and CPU; leave gaps where a sample is missing |
 | Largest flows per port | FDO port | FDO `dump-flows` | Keep the largest flows of each port instead of 20 for the router |
-| Fixed FMan port to interface map | Overview, FDO port | Board map, as in VyOS `show_offload.py` | Replaces naming armed ports from their flows |
 | VPP running state per port | Overview | VPP service state and its AF_XDP sockets | Show VPP as running only when both confirm it |
 | Hardware shaper and policer drops | FDO port | `tc` class and filter statistics | Show only counters marked as hardware-offloaded |
 | MAC statistics: frames, bytes, FCS errors, undersize, oversize, jabber, fragments and the frame-size histogram | FDO port | `ethtool` standard statistics groups on the FMan MAC | Separate wire-level MAC counters from FDO hardware-forwarded counters; never add them into the offload share |

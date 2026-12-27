@@ -45,7 +45,7 @@ Derived from `vyos-1x` (`src/op_mode/*.py`, `python/vyos/*`, HEAD `148dd2b2f`). 
 | PPP/PPPoE stats | `show_ppp_stats` | accel-ppp CLI | accel-ppp CLI TCP/unix socket (`accel-cmd` protocol) | verify; else exec |
 | Hardware accel (QAT/CAAM) | `show_acceleration.py` | `lspci`, QAT debugfs | `/sys/bus/pci/devices`, debugfs files; CAAM via debugfs | file parse |
 | Registered kernel crypto drivers | — | Linux Crypto API registry | `/proc/crypto` (unprivileged slow host snapshot; recognized driver families, no workload attribution) | file parse |
-| FDO (formerly ASK2) flows, ports, MURAM, SAs | none (not in VyOS) | n/a | FDO generic netlink family `fdo` (legacy `ask`); `/sys/module/fdo/parameters`; debugfs `fman_pcd/0/fe_port` | exec allowlisted `ynl --output-json` (`get-info`, `get-muram`, `get-port-stats`, `dump-flows`, `dump-sas` only); native genetlink is the target |
+| FDO (formerly ASK2) flows, ports, MURAM, SAs | none (not in VyOS) | n/a | FDO generic netlink family `fdo` (legacy `ask`); `/sys/module/fdo/parameters`; debugfs `fman_pcd/0/fe_port`, its port IDs named from the device tree (`/sys/class/net/<if>/device/of_node/fsl,fman-ports`, then the port's `cell-index`) | exec allowlisted `ynl --output-json` (`get-info`, `get-muram`, `get-port-stats`, `dump-flows`, `dump-sas` only); native genetlink is the target |
 | DPAA FMan/QMan/BMan per port | none | `ethtool -S` | `/sys/class/net/<if>/fqids`, `bpids`; QMan/BMan portal lines in `/proc/interrupts` | exec allowlisted `ethtool -S`; file parse |
 | NIC offload features, softnet | none | `ethtool -k` | ethtool netlink `ETHTOOL_MSG_FEATURES_GET`; `/proc/net/softnet_stat` | exec allowlisted `ethtool -k`; file parse |
 

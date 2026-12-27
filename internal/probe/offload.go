@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,7 @@ type FDOParam struct {
 // FDOArmedPort is one RX port armed for FDO in fman_pcd's fe_port node.
 type FDOArmedPort struct {
 	PortID    int    `json:"port_id"`
+	Iface     string `json:"iface,omitempty"` // from the device tree; empty when it names no interface
 	PoolBytes uint64 `json:"pool_bytes,omitempty"`
 	MgmtBytes uint64 `json:"mgmt_bytes,omitempty"`
 }
@@ -383,6 +385,12 @@ func (c *offloadCollector) collect(ctx context.Context, now time.Time) OffloadSn
 		if raw, err := readLimited(filepath.Join(env.debug, "fman_pcd", "0", "fe_port"), 64<<10); err == nil {
 			snap.ArmedKnown = true
 			snap.ArmedPorts = ParseFEPort(raw)
+			if len(snap.ArmedPorts) > 0 {
+				ifaces := fmanRXPorts(env.sys)
+				for i := range snap.ArmedPorts {
+					snap.ArmedPorts[i].Iface = ifaces[snap.ArmedPorts[i].PortID]
+				}
+			}
 		}
 	})
 
@@ -527,6 +535,44 @@ func discoverDPAAPortsIn(sys string) []string {
 	}
 	slices.Sort(ports)
 	return ports
+}
+
+// fmanRXPorts maps FMan RX port IDs to interface names from the device tree the
+// kernel bound them with: an interface's device is its MAC node, the first
+// fsl,fman-ports phandle of that node is its RX port (drivers/net/ethernet/
+// freescale/fman/mac.c), and the port's cell-index is its ID (fman_port.c).
+func fmanRXPorts(sys string) map[int]string {
+	ifaces := map[int]string{}
+	for _, iface := range discoverDPAAPortsIn(sys) {
+		mac, err := filepath.EvalSymlinks(filepath.Join(sys, "class", "net", iface, "device", "of_node"))
+		if err != nil {
+			continue
+		}
+		rx, ok := readCell(filepath.Join(mac, "fsl,fman-ports"))
+		if !ok {
+			continue
+		}
+		ports, _ := filepath.Glob(filepath.Join(filepath.Dir(mac), "port@*"))
+		for _, port := range ports {
+			if phandle, ok := readCell(filepath.Join(port, "phandle")); !ok || phandle != rx {
+				continue
+			}
+			if id, ok := readCell(filepath.Join(port, "cell-index")); ok {
+				ifaces[int(id)] = iface
+			}
+			break
+		}
+	}
+	return ifaces
+}
+
+// readCell reads the first 32-bit big-endian cell of a device tree property.
+func readCell(path string) (uint32, bool) {
+	raw, ok := readSmall(path)
+	if !ok || len(raw) < 4 {
+		return 0, false
+	}
+	return binary.BigEndian.Uint32([]byte(raw[:4])), true
 }
 
 func physicalInterfaces(sys string) []string {

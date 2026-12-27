@@ -189,12 +189,30 @@ func TestOffloadCollectorReadsOnlyAllowlistedSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	params := filepath.Join(sys, "module", "fdo", "parameters")
+	// Phandles and port numbers as in the compiled Mono Gateway device tree.
+	fman := filepath.Join(sys, "firmware", "devicetree", "base", "soc", "fman@1a00000")
+	for _, p := range []struct{ node, phandle, cell string }{
+		{"port@8d000", "\x00\x00\x00\x30", "\x00\x00\x00\x0d"},
+		{"port@ad000", "\x00\x00\x00\x31", "\x00\x00\x00\x2d"},
+		{"port@90000", "\x00\x00\x00\x34", "\x00\x00\x00\x10"},
+		{"port@91000", "\x00\x00\x00\x38", "\x00\x00\x00\x11"},
+	} {
+		write(filepath.Join(fman, p.node, "phandle"), p.phandle)
+		write(filepath.Join(fman, p.node, "cell-index"), p.cell)
+	}
+	write(filepath.Join(fman, "ethernet@ea000", "fsl,fman-ports"), "\x00\x00\x00\x30\x00\x00\x00\x31")
+	write(filepath.Join(fman, "ethernet@f0000", "fsl,fman-ports"), "\x00\x00") // cut short: names nothing
+	for port, mac := range map[string]string{"eth1": "ethernet@ea000", "eth3": "ethernet@f0000"} {
+		if err := os.Symlink(filepath.Join(fman, mac), filepath.Join(net, port, "device", "of_node")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params :=filepath.Join(sys, "module", "fdo", "parameters")
 	write(filepath.Join(params, "max_flows"), "4096\n")
 	write(filepath.Join(params, "nat44_offload"), "Y\n")
 	write(filepath.Join(params, "punt_rate_stats"), "port=0x10 profile=1 green=1 yellow=0 red=0 red_total=0\n")
 	write(filepath.Join(params, "fault_fe_add_tcp"), "1\n")
-	write(filepath.Join(debug, "fman_pcd", "0", "fe_port"), "port 0x0d pool 0x1/512 B\n")
+	write(filepath.Join(debug, "fman_pcd", "0", "fe_port"), "port 0x0d pool 0x1/512 B\nport 0x10 pool 0x2/512 B\n")
 	ctl := filepath.Join(debug, "1700000.crypto", "ctl")
 	write(filepath.Join(ctl, "rq_dequeued"), "42\n")
 	write(filepath.Join(ctl, "ob_bytes_encrypted"), "1000\n")
@@ -258,7 +276,8 @@ func TestOffloadCollectorReadsOnlyAllowlistedSources(t *testing.T) {
 			t.Fatalf("fault injection parameter exported: %+v", p)
 		}
 	}
-	if len(snap.Params) != 2 || len(snap.PuntStats) != 1 || !snap.ArmedKnown || len(snap.ArmedPorts) != 1 || snap.ArmedPorts[0].PortID != 0x0d {
+	if len(snap.Params) != 2 || len(snap.PuntStats) != 1 || !snap.ArmedKnown || len(snap.ArmedPorts) != 2 ||
+		snap.ArmedPorts[0].PortID != 0x0d || snap.ArmedPorts[0].Iface != "eth1" || snap.ArmedPorts[1].PortID != 0x10 || snap.ArmedPorts[1].Iface != "" {
 		t.Fatalf("params/armed: %+v %+v %+v", snap.Params, snap.PuntStats, snap.ArmedPorts)
 	}
 	if len(snap.DPAAPorts) != 2 || snap.DPAAPorts[0].BPID != "12" || snap.DPAAPorts[0].Totals["bpool"] != 96 || snap.DPAAPorts[0].Driver != "fsl_dpaa_mac" {

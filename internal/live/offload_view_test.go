@@ -73,7 +73,7 @@ func offloadSamples() (cur, prev probe.OffloadSnapshot) {
 		CollectedAt: t0.Add(10 * time.Second), Family: "fdo",
 		Engine:     &probe.ASK2Info{DriverVersion: "2.1.0", UcodeVersion: "210.10.1", NumFlows: 3, RevokeState: &state},
 		ArmedKnown: true,
-		ArmedPorts: []probe.FDOArmedPort{{PortID: 0x0d, PoolBytes: 512}, {PortID: 0x10}},
+		ArmedPorts: []probe.FDOArmedPort{{PortID: 0x0d, Iface: "eth1", PoolBytes: 512}, {PortID: 0x10, Iface: "eth3"}},
 		Flows: &probe.FDOFlowSummary{Total: 3, Offloaded: 3, ByPort: []probe.FDOPortFlows{{PortID: 0x0d, Iface: "eth1", Flows: 2}, {PortID: 0x10, Iface: "eth3", Flows: 1}},
 			Top: []probe.FDOFlow{
 				{ID: 1, Proto: "TCP", Src: "192.0.2.5:4000", Dst: "203.0.113.9:443", In: "eth1", Bytes: 2048, AgeSec: 60, IdleSec: -1},
@@ -133,9 +133,26 @@ func TestOffloadOverviewShowsEachPortMode(t *testing.T) {
 	}
 }
 
-func TestOffloadIdleArmedPortIsNotReportedAsKernel(t *testing.T) {
+func TestOffloadIdlePortsShowTheirRunningMode(t *testing.T) {
 	cur, prev := offloadSamples()
-	cur.Flows = nil // nothing names the armed FMan ports
+	cur.Flows = nil
+	p := offloadProvider(t, offloadConfig, cur, prev)
+	page, err := p.Page(context.Background(), "/system/offload", "live", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, port := range page.Offload["overview"].Ports {
+		got = append(got, port.Name+" "+port.Running)
+	}
+	if want := []string{"eth0 Kernel", "eth1 FDO", "eth2 Kernel", "eth3 FDO", "eth4 Not known"}; !slices.Equal(got, want) {
+		t.Errorf("running without flows = %v, want %v", got, want)
+	}
+}
+
+func TestOffloadUnnamedArmedPortIsNotReportedAsKernel(t *testing.T) {
+	cur, prev := offloadSamples()
+	cur.ArmedPorts = []probe.FDOArmedPort{{PortID: 0x0d}, {PortID: 0x10}}
 	p := offloadProvider(t, offloadConfig, cur, prev)
 	page, err := p.Page(context.Background(), "/system/offload", "live", "")
 	if err != nil {
@@ -147,7 +164,7 @@ func TestOffloadIdleArmedPortIsNotReportedAsKernel(t *testing.T) {
 			t.Errorf("%s: running %q, warning %q; want not known", port.Name, port.Running, port.Warning)
 		}
 	}
-	if want := "FMan ports 0x0d, 0x10 are armed, but no current flow tells which interface that is."; !strings.Contains(v.PortsNote, want) {
+	if want := "FMan ports 0x0d, 0x10 are armed, but the device tree does not tell which interface that is."; !strings.Contains(v.PortsNote, want) {
 		t.Errorf("ports note = %q", v.PortsNote)
 	}
 }
