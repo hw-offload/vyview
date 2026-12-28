@@ -89,6 +89,8 @@ func parseVRRPJournal(raw []byte, invocation string) (map[string]VRRPJournal, er
 		group string
 		process
 	}
+	// The journal loop below fills states for later lines; the rule misses writes that follow the range loops.
+	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 	states := make(map[roleKey]string)
 	groups := make(map[string]VRRPJournal)
 	leave := func(key roleKey, at time.Time, role string, unrecorded bool) {
