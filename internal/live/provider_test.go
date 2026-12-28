@@ -268,7 +268,7 @@ func TestVRRPVirtualIPsInInterfaceInventoryAndNavigation(t *testing.T) {
 		`href="/interfaces/vip/SINGLE-VIP/198.51.100.1" title="SINGLE-VIP"`)
 	body := render(path, http.StatusOK, "<h1>LAN-GW</h1>", "Not bound", vip+"/24", "eth0",
 		"VRRP members", ">Priority</th>", ">90 · configured</td>", ">BACKUP</td>", ">192.0.2.10 (local)</a>",
-		">192.0.2.2</a>", ">ACTIVE</td>", ">70 · advertised</td>", "1.5 s ago", `<p class="page-lead">Heartbeat from 192.0.2.2 every 1 s; BACKUP routers take over after 3.727 s of silence.</p>`,
+		">192.0.2.2</a>", ">ACTIVE</td>", ">70 · advertised</td>", "1.5 s ago", `<p class="page-lead">Heartbeat from 192.0.2.2 every 1 s; this router takes over after 3.648 s of silence.</p>`,
 		`<p class="page-lead">Keepalived journal: 192.0.2.2 last advertised ACTIVE at 2026-11-16 21:41:15 UTC with priority 70.</p>`,
 		">192.0.2.3</a>", ">Not ACTIVE</td>", "No heartbeat: BACKUP, INIT, FAULT or offline",
 		`data-metric="vrrp:LAN-GW:4"`,
@@ -280,7 +280,7 @@ func TestVRRPVirtualIPsInInterfaceInventoryAndNavigation(t *testing.T) {
 	if lead := strings.Index(body, `class="page-lead"`); lead < 0 || lead > strings.Index(body, "VRRP members") {
 		t.Error("heartbeat timing and journal facts are not a standalone lead above the members table")
 	}
-	for _, unwanted := range []string{"MASTER", "Local router", "Configured priority", "Advertised priority", ">192.0.2.4</a>", "(local)</a>\n<td>ACTIVE", "take over after 3.727 s of silence</td>", "priority 70</td>"} {
+	for _, unwanted := range []string{"MASTER", "Local router", "Configured priority", "Advertised priority", ">192.0.2.4</a>", "(local)</a>\n<td>ACTIVE", "takes over after 3.648 s of silence</td>", "priority 70</td>"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("VIP page contains %q", unwanted)
 		}
@@ -289,7 +289,7 @@ func TestVRRPVirtualIPsInInterfaceInventoryAndNavigation(t *testing.T) {
 	series, ok := p.QuerySeries(context.Background(), "vrrp:LAN-GW:4", "live")
 	chart, isNullable := series.(ring.NullableSeries)
 	if !ok || !isNullable || len(chart.Series) != 1 || chart.Series[0].Label != "192.0.2.2" ||
-		len(chart.Thresholds) != 1 || chart.Thresholds[0].Value != 3726 {
+		len(chart.Thresholds) != 1 || chart.Thresholds[0].Value != 3648 {
 		t.Fatalf("VRRP heartbeat series = %+v, %v", series, ok)
 	}
 	if want := heartbeatNow.Add(-5*time.Minute - time.Minute).Truncate(time.Second); len(liveSince) == 0 || liveSince[len(liveSince)-1].Before(want) {

@@ -45,8 +45,8 @@ func (p *Provider) vrrpChartTarget(metric string, snap probe.VRRPSnapshot) (serv
 
 // vrrpAgeCap keeps a silent sender's line just above the takeover threshold instead of
 // climbing without bound and flattening every live heartbeat.
-func vrrpAgeCap(ad probe.VRRPAdvertiser) float64 {
-	return float64(2 * vrrpDownInterval(ad) / time.Millisecond)
+func vrrpAgeCap(ad probe.VRRPAdvertiser, priority int) float64 {
+	return float64(2 * vrrpDownInterval(ad, priority) / time.Millisecond)
 }
 
 func (p *Provider) vrrpSeries(ctx context.Context, metric, rangeID string) (any, bool) {
@@ -62,7 +62,7 @@ func (p *Provider) vrrpSeries(ctx context.Context, metric, rangeID string) (any,
 	if err != nil {
 		return nil, false
 	}
-	_, lines, ok := p.vrrpChartTarget(metric, snap)
+	group, lines, ok := p.vrrpChartTarget(metric, snap)
 	if !ok {
 		return nil, false
 	}
@@ -79,9 +79,9 @@ func (p *Provider) vrrpSeries(ctx context.Context, metric, rangeID string) (any,
 	}
 	for i, line := range lines {
 		out.Series = append(out.Series, ring.ColumnarMeta{Label: line.addr.String(), Color: chartColor(i)})
-		out.Values = append(out.Values, vrrpHeartbeatAges(line.ad, out.Timestamps, step))
+		out.Values = append(out.Values, vrrpHeartbeatAges(line.ad, vrrpPriority(group), out.Timestamps, step))
 		if i == 0 {
-			out.Thresholds = []ring.Threshold{{Value: float64(vrrpDownInterval(line.ad) / time.Millisecond), Label: "Takeover after"}}
+			out.Thresholds = []ring.Threshold{{Value: float64(vrrpDownInterval(line.ad, vrrpPriority(group)) / time.Millisecond), Label: "Takeover after"}}
 		}
 	}
 	if len(out.Series) == 0 {
@@ -98,8 +98,8 @@ func chartColor(i int) string {
 
 // vrrpHeartbeatAges reports, per bucket ending at each timestamp, the longest time without a
 // heartbeat: the largest inter-arrival gap closed inside the bucket or the age at its end.
-func vrrpHeartbeatAges(ad probe.VRRPAdvertiser, timestamps []float64, step time.Duration) []*float64 {
-	ceiling := vrrpAgeCap(ad)
+func vrrpHeartbeatAges(ad probe.VRRPAdvertiser, priority int, timestamps []float64, step time.Duration) []*float64 {
+	ceiling := vrrpAgeCap(ad, priority)
 	out := make([]*float64, len(timestamps))
 	arrivals := ad.Arrivals
 	next := 0
@@ -141,10 +141,10 @@ func (p *Provider) vrrpTickMetrics(ctx context.Context) map[string][]float64 {
 		if metric == "" || out[metric] != nil {
 			continue
 		}
-		_, lines, _ := p.vrrpChartTarget(metric, snap)
+		group, lines, _ := p.vrrpChartTarget(metric, snap)
 		values := make([]float64, 0, len(lines))
 		for _, line := range lines {
-			values = append(values, min(float64(snap.Now.Sub(line.ad.LastSeen).Milliseconds()), vrrpAgeCap(line.ad)))
+			values = append(values, min(float64(snap.Now.Sub(line.ad.LastSeen).Milliseconds()), vrrpAgeCap(line.ad, vrrpPriority(group))))
 		}
 		if len(values) > 0 {
 			out[metric] = values

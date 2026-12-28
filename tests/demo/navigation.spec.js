@@ -629,6 +629,24 @@ test('Offload shows what forwards each port before anything else', async ({ page
   }
 })
 
+test('VRRP page of the ACTIVE router leads with what it knows and what it cannot', async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const theme of ['dark', 'light']) {
+      await page.goto(`/interfaces/vip/LAN-VRRP/192.0.2.1?scoutTheme=${theme}`)
+      const main = page.getByRole('main')
+      const status = main.getByRole('region', { name: 'This router is ACTIVE and holds 192.0.2.1' })
+      await expect(status.getByRole('listitem')).toHaveCount(3)
+      await expect(status.getByRole('heading', { name: 'Is a standby ready? Can’t be seen from here' })).toBeVisible()
+      await expect(main.getByRole('region', { name: 'If this router fails' })).toContainText('3.73 s')
+      await expect(main.locator('vy-chart')).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      const audit = await new AxeBuilder({ page }).analyze()
+      expect(audit.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([])
+    }
+  }
+})
+
 test('services list the local DNS entries and who can resolve them', async ({ page }) => {
   await page.goto('/services?tab=dns')
   await expect(page.getByRole('row', { name: /nas-01/ })).toContainText('192.0.2.20, 2001:db8:4f2a::20')

@@ -2756,6 +2756,68 @@ button {
 .offload-port:has(a:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .offload-port a:focus-visible { outline: none; }
 
+.vrrp-line {
+  display: flex;
+  gap: 12px;
+}
+
+.vrrp-line > .status-icon { flex: none; width: 20px; height: 20px; }
+.vrrp-line.tone-ok > .status-icon { color: var(--ok); }
+.vrrp-line.tone-warning > .status-icon { color: var(--warn); }
+.vrrp-line.tone-critical > .status-icon { color: var(--crit); }
+.vrrp-line.tone-info > .status-icon { color: var(--accent); }
+.vrrp-line.tone-unknown > .status-icon { color: var(--unknown); }
+
+.vrrp-status h3,
+.vrrp-takeover h3 { color: var(--text); }
+
+.vrrp-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px 32px;
+  margin: 16px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.vrrp-takeover {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px 32px;
+}
+
+.vrrp-waits {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+}
+
+.vrrp-waits > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+}
+
+.vrrp-waits dd { margin: 0; font-weight: 700; }
+.vrrp-waits .vrrp-wait-bar { grid-column: 1 / -1; font-weight: 400; }
+
+.vrrp-wait-bar svg {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin-bottom: 4px;
+  background: var(--surface-2);
+  outline: 1px solid var(--border);
+}
+
+.vrrp-wait-bar rect { fill: var(--accent); }
+
+.vrrp-ago {
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .offload-splits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));

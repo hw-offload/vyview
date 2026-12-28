@@ -114,6 +114,7 @@ type SplitMeter struct {
 type Page struct {
 	Path, Title, Description, Source string
 	Lead                             []string // standalone facts shown as their own lines under the description
+	VRRP                             *VRRPView
 	Sections                         []Section
 	StorageFiles                     *StorageFiles
 	Series                           map[string]*Series

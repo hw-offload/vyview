@@ -178,7 +178,8 @@ func (l *vrrpListener) snapshot(since int64, now time.Time) VRRPSnapshot {
 func startVRRPListener(ctx context.Context) *vrrpListener {
 	l := newVRRPListener(time.Now())
 	opened := false
-	if c, err := net.ListenPacket("ip4:"+strconv.Itoa(vrrpProtocol), "0.0.0.0"); err == nil {
+	var listen net.ListenConfig
+	if c, err := listen.ListenPacket(ctx, "ip4:"+strconv.Itoa(vrrpProtocol), "0.0.0.0"); err == nil {
 		p := ipv4.NewPacketConn(c)
 		if p.SetControlMessage(ipv4.FlagInterface|ipv4.FlagTTL, true) == nil {
 			opened = true
@@ -193,7 +194,7 @@ func startVRRPListener(ctx context.Context) *vrrpListener {
 			_ = c.Close()
 		}
 	}
-	if c, err := net.ListenPacket("ip6:"+strconv.Itoa(vrrpProtocol), "::"); err == nil {
+	if c, err := listen.ListenPacket(ctx, "ip6:"+strconv.Itoa(vrrpProtocol), "::"); err == nil {
 		p := ipv6.NewPacketConn(c)
 		if p.SetControlMessage(ipv6.FlagInterface|ipv6.FlagHopLimit, true) == nil {
 			opened = true

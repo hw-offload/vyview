@@ -47,6 +47,7 @@ type VRRPGroup struct {
 	// AdvertiseInterval is the configured heartbeat interval in seconds; 0 means the default 1 s.
 	AdvertiseInterval int
 	HelloSource       netip.Addr
+	Version           int // VRRP version for IPv4 heartbeats; IPv6 always uses 3
 	Addresses         []VRRPAddress
 	Peers             []netip.Addr
 	Disabled          bool
@@ -390,14 +391,22 @@ func CollectVRRP(cfgRoot *vyosconfig.Node, ifaces []collect.Interface) []VRRPGro
 		ifaceByName[it.Name] = it
 	}
 
+	version := 2 // Keepalived's default
+	if global := findCfgChild(vrrp, "global-parameters"); global != nil {
+		if v := findCfgChild(global, "version"); v != nil && v.Value == "3" {
+			version = 3
+		}
+	}
+
 	var out []VRRPGroup
 	for _, grp := range vrrp.Children {
 		if !strings.HasPrefix(grp.Name, "group ") {
 			continue
 		}
 		vg := VRRPGroup{
-			Name:  strings.TrimPrefix(grp.Name, "group "),
-			State: "BACKUP",
+			Name:    strings.TrimPrefix(grp.Name, "group "),
+			State:   "BACKUP",
+			Version: version,
 		}
 		for _, sub := range grp.Children {
 			switch sub.Name {

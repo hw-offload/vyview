@@ -1,0 +1,11 @@
+{{define "vrrp-view"}}<section class="card analytics vrrp-status" aria-labelledby="vrrp-status-title">
+  <div class="vrrp-line tone-{{.Tone}}">{{template "status-icon" .Tone}}<div><h2 id="vrrp-status-title">{{.Headline}}</h2>{{with .Detail}}<p class="muted">{{.}}</p>{{end}}</div></div>
+  <ul class="vrrp-facts">{{range .Facts}}<li class="vrrp-line tone-{{.Tone}}">{{template "status-icon" .Tone}}<div><h3>{{.Title}}</h3><p class="muted">{{.Detail}}{{with .Command}} <code>{{.}}</code>{{end}}{{with .After}} {{.}}{{end}}</p></div></li>{{end}}</ul>
+</section>
+{{with .Takeover}}<section class="card analytics" aria-labelledby="vrrp-takeover-title">
+  <div class="card-heading"><div><h2 id="vrrp-takeover-title">If this router fails</h2><p class="muted">{{.Note}}</p></div></div>
+  <div class="vrrp-takeover">
+    <dl class="vrrp-waits">{{range .Waits}}<div><dt>{{.Label}}</dt><dd class="mono">{{.Time}}</dd><dd class="vrrp-wait-bar"><svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect width="{{printf `%.1f` .Pct}}" height="1"></rect></svg><span class="muted">{{.Detail}}</span></dd></div>{{end}}</dl>
+    <div><h3>{{.LastTitle}}</h3>{{with .Ago}}<p class="vrrp-ago">{{.}}</p>{{end}}{{range .Last}}<p class="muted">{{.}}</p>{{end}}</div>
+  </div>
+</section>{{end}}{{end}}

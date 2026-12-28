@@ -161,7 +161,9 @@ func (f Fixtures) LogsPage(ctx context.Context, q logs.PageQuery, scenario strin
 
 func (Fixtures) Page(_ context.Context, path, rangeID, scenario string) (Page, error) {
 	var page Page
-	if strings.HasPrefix(path, "/interfaces/") {
+	if path == fixtureVIPPath {
+		page = fixtureVIP()
+	} else if strings.HasPrefix(path, "/interfaces/") {
 		var found bool
 		page, found = interfaceDetail(strings.TrimPrefix(path, "/interfaces/"), rangeID)
 		if !found {

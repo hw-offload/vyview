@@ -106,9 +106,14 @@ func (p *Provider) interfaceVIPPage(ctx context.Context, path string, snap ring.
 		if !liveOK {
 			note += " The heartbeat listener is unavailable."
 		}
-		members, lead := vrrpMembers(vip, vrrpLocalAddress(vip, vips, snap.Interfaces.Interfaces), journal, live, liveOK, localAddrs(snap.Interfaces.Interfaces))
+		source, local := vrrpLocalAddress(vip, vips, snap.Interfaces.Interfaces), localAddrs(snap.Interfaces.Interfaces)
+		members, lead := vrrpMembers(vip, source, journal, live, liveOK, local)
+		status := vrrpStatus(vip, source, journal, live, liveOK, local, snap.Interfaces.Neighbors)
+		if role, _, _ := vrrpLocalRole(vip.group, journal); status != nil && role != services.VRRPStopped {
+			lead = nil // the status panel states the same facts
+		}
 		page := demo.Page{
-			Path: vip.path(), Title: vip.group.Name, Description: "VRRP virtual IP. " + note, Lead: lead,
+			Path: vip.path(), Title: vip.group.Name, Description: "VRRP virtual IP. " + note, Lead: lead, VRRP: status,
 			Source: "VyOS configuration, Linux Netlink, VRRP heartbeats & Keepalived journal",
 			Sections: []demo.Section{{
 				ID: "binding", Title: "Virtual IP binding", Columns: []string{"Configured address", "Interface"},
@@ -117,7 +122,9 @@ func (p *Provider) interfaceVIPPage(ctx context.Context, path string, snap ring.
 				}},
 			}, members, vrrpSwitchHistory(journal.groups[vip.group.Name], journal.available)},
 		}
-		if metric := vip.metric(); metric != "" && liveOK {
+		// A router that is ACTIVE or stopped has a heartbeat chart only once another router was heard.
+		plottable := status == nil || len(vrrpAdvertisers(vip.group, vip.IP.Is6(), live, local)) > 0
+		if metric := vip.metric(); metric != "" && liveOK && plottable {
 			page.Series = map[string]*demo.Series{"binding": {
 				Title: "Heartbeat · time since last VRRP advertisement", Unit: "ms",
 				Metric: metric, Mode: "line", Ranges: []string{"live", "1h"},
@@ -209,10 +216,42 @@ func vrrpAdvertisers(group services.VRRPGroup, v6 bool, snap probe.VRRPSnapshot,
 	return out
 }
 
-// vrrpDownInterval is RFC 9568's Master_Down_Interval: three intervals plus the priority skew.
-func vrrpDownInterval(ad probe.VRRPAdvertiser) time.Duration {
+// vrrpSkew is RFC 9568's Skew_Time for a router of the given priority. Version 2
+// (RFC 3768) spreads it over one second whatever the interval.
+func vrrpSkew(version, priority int, interval time.Duration) time.Duration {
+	if version == 2 {
+		interval = time.Second
+	}
+	return time.Duration(256-priority) * interval / 256
+}
+
+// vrrpDownInterval is RFC 9568's Active_Down_Interval: how long a router of the given
+// priority waits for the sender's next heartbeat. The skew uses the waiting router's own priority.
+func vrrpDownInterval(ad probe.VRRPAdvertiser, priority int) time.Duration {
 	interval := time.Duration(ad.IntervalMS) * time.Millisecond
-	return 3*interval + time.Duration(256-ad.Priority)*interval/256
+	return 3*interval + vrrpSkew(ad.Version, priority, interval)
+}
+
+// vrrpPriority is the group's configured priority; Keepalived and VyOS default to 100.
+func vrrpPriority(group services.VRRPGroup) int {
+	if priority, err := strconv.Atoi(group.Priority); err == nil {
+		return priority
+	}
+	return 100
+}
+
+// vrrpLocalRole returns this router's role with its start time and the reason when it takes no part.
+func vrrpLocalRole(group services.VRRPGroup, journal cachedVRRPJournal) (role string, since time.Time, detail string) {
+	evidence := journal.groups[group.Name]
+	switch {
+	case group.Disabled:
+		return "INIT", time.Time{}, "Disabled in configuration"
+	case journal.available && !journal.running:
+		return services.VRRPStopped, time.Time{}, "keepalived.service is not running"
+	case evidence.LocalRole == "":
+		return "Unknown", evidence.RoleSince, ""
+	}
+	return evidence.LocalRole, evidence.RoleSince, ""
 }
 
 func vrrpLocalAddress(vip interfaceVIP, vips []interfaceVIP, ifaces []collect.Interface) netip.Addr {
@@ -254,15 +293,9 @@ func vrrpMembers(vip interfaceVIP, source netip.Addr, journal cachedVRRPJournal,
 	if source.IsValid() {
 		name = source.String() + " (local)"
 	}
-	role, since, detail := evidence.LocalRole, evidence.RoleSince, ""
-	switch {
-	case group.Disabled:
-		role, since, detail = "INIT", time.Time{}, "Disabled in configuration"
-	case journal.available && !journal.running:
-		role, since, detail = services.VRRPStopped, time.Time{}, "keepalived.service is not running"
-	case role == "":
-		role = "Unknown"
-	}
+	role, since, detail := vrrpLocalRole(group, journal)
+	// Keepalived joins the multicast group, so silence proves nothing while it takes no part here.
+	receiving := role == services.VRRPActive || role == services.VRRPBackup || role == "Unknown" && local[vip.IP]
 	// One Priority column: a router never hears its own adverts, so the local value is configured and peers' are advertised.
 	configuredPriority := cmp.Or(group.Priority, "100") + " · configured"
 	if group.Priority == "" {
@@ -301,14 +334,19 @@ func vrrpMembers(vip interfaceVIP, source netip.Addr, journal cachedVRRPJournal,
 		var notes []string
 		ad, heard := advertisers[addr]
 		switch {
-		case heard && live.Now.Sub(ad.LastSeen) <= vrrpDownInterval(ad):
+		case heard && live.Now.Sub(ad.LastSeen) <= vrrpDownInterval(ad, vrrpPriority(group)):
 			status = services.VRRPActive
 			notes = append(notes, "Heartbeat heard")
-			lead = append(lead, fmt.Sprintf("Heartbeat from %s every %s; BACKUP routers take over after %s of silence.", addr,
-				vrrpSeconds(time.Duration(ad.IntervalMS)*time.Millisecond), vrrpSeconds(vrrpDownInterval(ad))))
+			line := fmt.Sprintf("Heartbeat from %s every %s", addr, vrrpSeconds(time.Duration(ad.IntervalMS)*time.Millisecond))
+			if role == services.VRRPBackup {
+				line += fmt.Sprintf("; this router takes over after %s of silence", vrrpSeconds(vrrpDownInterval(ad, vrrpPriority(group))))
+			}
+			lead = append(lead, line+".")
 			if ad.Priority == 0 {
 				status, notes = "Leaving ACTIVE", []string{"Advertised priority 0 to hand over ACTIVE"}
 			}
+		case liveOK && !receiving:
+			notes = append(notes, "No heartbeat, but this router may not receive any while it takes no part")
 		case liveOK && live.Now.Sub(live.ListeningSince) >= 3*interval+time.Second:
 			status = "Not ACTIVE"
 			notes = append(notes, "No heartbeat: BACKUP, INIT, FAULT or offline")
@@ -321,6 +359,9 @@ func vrrpMembers(vip interfaceVIP, source netip.Addr, journal cachedVRRPJournal,
 			priority, seen = strconv.Itoa(ad.Priority)+" · advertised", vrrpAgo(live.Now.Sub(ad.LastSeen), ad.LastSeen)
 		}
 		if observed, ok := evidence.Peers[addr]; ok {
+			if !heard && observed.Priority > 0 {
+				priority = fmt.Sprintf("%d · last heard %s", observed.Priority, observed.SeenAt.UTC().Format(time.DateOnly))
+			}
 			verb := "advertised ACTIVE"
 			if observed.Priority == 0 {
 				verb = "relinquished ACTIVE"
